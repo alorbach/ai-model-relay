@@ -1,0 +1,552 @@
+src/asr-coordinator-routes.js
+  s_a693de8e77e04c::t_7aab1dc2ff893d 244,246,250
+  s_a693de8e77e04c::t_5621d85fd6b886 56-57,102,105-106,109-121,123,126-127,129-146,148-149,151-154,185,190-191,204,227,251,256,258-260,262-263,265
+  s_a693de8e77e04c::t_011b654338bc07 13,61,186,188,192-203,206-207,212,293,295
+  s_a693de8e77e04c::t_80fe9c35627bc8 25-27,30-54,304
+  s_a693de8e77e04c::t_58cbf5cc051e9a 1-12,14-24,28-29,55,58-60,62-101,103-104,107-108,122,124-125,128,147,150,155-184,187,189,205,208-211,213-226,228-243,245,247-249,252-255,257,261,264,266-292,294,296-303
+sandbox/blender/project_archive.py
+  s_a693de8e77e04c::t_4ef40b83ef2ba8 32-41,46-77,87,89-98,151
+  s_a693de8e77e04c::t_2a7df76501d570 14-16,184,187
+  s_a693de8e77e04c::t_030fad58ec3d1f 42-45,78-86,88
+  s_a693de8e77e04c::t_efe3aa54d2cfcb 1-13,17-31,99-150,152-179,182-183,185-186,188
+  s_a693de8e77e04c::t_c5236a463dd8ca 180-181
+src/asr-sandbox.js
+  s_a693de8e77e04c::t_231e9fea884bf6 69-75
+  s_a693de8e77e04c::t_eda05623d7ca6c 1-38,40-68,76-124
+  s_a693de8e77e04c::t_e97af44e3a0e9b 39
+test/remotion-registry.test.py
+  s_a693de8e77e04c::t_0a74786d86e60b 1-43
+sandbox/remotion/bootstrap.py
+  s_a693de8e77e04c::t_29bfa99cffa76d 2-29,31-40,42-52,57-71
+  s_a693de8e77e04c::t_9456c969afdb99 41
+  s_a693de8e77e04c::t_999cf103e58e33 1
+  s_a693de8e77e04c::t_58f2e50043388b 30,53-56
+docs/render-blender-sandbox.md
+  s_a693de8e77e04c::t_889195ad5c68f7 50
+  s_a693de8e77e04c::t_5cf73a85cd88ca 29,61
+  s_a693de8e77e04c::t_1c65819b063a01 25
+sandbox/remotion/.dockerignore
+  s_a693de8e77e04c::t_29bfa99cffa76d 1-8
+sandbox/asr/asr.py
+  s_a693de8e77e04c::t_eda05623d7ca6c 1-85
+asr-provision-report.md
+  s_a693de8e77e04c::t_0a7ca3bfc8eeb2 1-12,18-76,101-157
+  s_a693de8e77e04c::t_0c77313193180f 13-17,77,82-88
+  s_a693de8e77e04c::t_1cc641e9ad9b8a 78-81,89-100
+sandbox/encode/Dockerfile
+  s_a693de8e77e04c::t_f9a1ba2113620f 1-6
+test/blender-project-archive.test.py
+  s_a693de8e77e04c::t_030fad58ec3d1f 13,128-131,142,144-169
+  s_a693de8e77e04c::t_d8525c1647e616 1-12,14-41,43-44,49-83,85,100,117-118,123-124,141,170,177,181,184-195,205-211
+  s_a693de8e77e04c::t_d0f53bbc29de99 42,45-48
+  s_a693de8e77e04c::t_55c39b51140bf9 84
+  s_a693de8e77e04c::t_642855cd1f6d2b 86-88,97-99
+  s_a693de8e77e04c::t_990e5b7317353f 101-103,114-116
+  s_a693de8e77e04c::t_42fd33198f337a 119-122
+  s_a693de8e77e04c::t_706930a503331a 125-127
+  s_a693de8e77e04c::t_a03a27dfb0a7f4 132-134,138-140
+  s_a693de8e77e04c::t_ad9f5efb349a2b 143
+  s_a693de8e77e04c::t_f77632bd11a14e 171-176
+  s_a693de8e77e04c::t_324e9609259a37 178-180
+  s_a693de8e77e04c::t_cdb1d90917ffd8 182-183
+  s_a693de8e77e04c::t_5c9685fd192539 196-198,202-204
+  s_fde101fb1aff99::t_87092c3856b7de 89-96,104-113,135-137,199-201
+test/encode-coordinator-lifecycle.test.js
+  s_a693de8e77e04c::t_f1dbadc0e25178 1-20,22-24,29,31-61,68-136,172-174
+  s_a693de8e77e04c::t_8c73ed2667bad7 21,25-28,30,62-67,137-171
+asr-provision-work/asr-provision.Dockerfile
+  s_a693de8e77e04c::t_93e1965582b81c 3
+  s_a693de8e77e04c::t_b357acf16aeb72 1-2,4-14
+scripts/relay-server-e2e-smoke.js
+  s_a693de8e77e04c::t_94bd744442c2ca 45-57
+  s_a693de8e77e04c::t_0a8bb0f126aed7 59-60
+  s_a693de8e77e04c::t_e7020896567190 20-21,208-209
+  s_a693de8e77e04c::t_48abaa53aa1dbd 43-44
+  s_a693de8e77e04c::t_fe46ffcc9fed83 11,74
+  s_a693de8e77e04c::t_cd59a3e567248a 172
+  s_a693de8e77e04c::t_117549b4fd05e3 1-10,12-19,22-42,58,61-73,75-171,173-207,210-216
+test/blender-project-archive.test.js
+  s_a693de8e77e04c::t_d8525c1647e616 1-23
+asr-provision-cuda-probe.json
+  s_a693de8e77e04c::t_22507a1467f91e 1
+test/encode-sandbox-smoke.test.js
+  s_a693de8e77e04c::t_ff87b115bdd8f3 7,19,34-36,39
+  s_a693de8e77e04c::t_4b5162598b60c3 1-6,8,10-12,14-18,20-22,24-33,37-38,40-42
+  s_a693de8e77e04c::t_c0997bc0f816c0 9,13,23
+test/remotion-registry.test.js
+  s_a693de8e77e04c::t_a05b969ac3cb99 89
+  s_a693de8e77e04c::t_0a74786d86e60b 10,72-86,88,90-95
+  s_a693de8e77e04c::t_6c5754f381e2da 87
+  s_a693de8e77e04c::t_eb30e7cae3d25d 1-9,11-71,96-144
+test/blender-settings.test.js
+  s_a693de8e77e04c::t_a05b08083f4c76 45,49-56
+test/upscale-sandbox.test.js
+  s_a693de8e77e04c::t_b8186395ff9d78 1-39
+docs/asr-coordinator-e2e.md
+  s_a693de8e77e04c::t_4bd1db859993df 1-33,38-45,63-68,74-83
+  s_a693de8e77e04c::t_1aa61aad1448b9 34
+  s_a693de8e77e04c::t_0fce868dc98454 46-53,62
+  s_a693de8e77e04c::t_b54683737f94d3 69-73
+  s_a693de8e77e04c::t_1163734e13e67a 59-61
+  s_a693de8e77e04c::t_936f16ef51a937 35-37,54-58
+src/render-artifact-store.js
+  s_a693de8e77e04c::t_61a46bae325b66 217,286,300-303,444
+  s_a693de8e77e04c::t_555a01553a79c0 118-120,257,307-315,448,499-502,504-505
+  s_a693de8e77e04c::t_d0dd2fedb9f161 172,287
+  s_a693de8e77e04c::t_7ad274b0539a67 512
+src/server.js
+  s_a693de8e77e04c::t_697fe1353eb846 16,974,1851,1855
+  s_a693de8e77e04c::t_abd847fb0d0867 18,1812,1870
+  s_a693de8e77e04c::t_4aa87e8f200f13 19,980,986,1813-1814,1871
+  s_a693de8e77e04c::t_10b282544cf777 1843
+  s_a693de8e77e04c::t_7a3a8e6b3b2a5c 976-979
+  s_a693de8e77e04c::t_f7a16cde5755c0 20,1807-1809,1811
+  s_a693de8e77e04c::t_0d7e2c9a17e5c7 1810
+docs/asr-sandbox.md
+  s_a693de8e77e04c::t_eda05623d7ca6c 1-2,6-45,53-62
+  s_a693de8e77e04c::t_d29805e7dc11ea 3-5
+  s_a693de8e77e04c::t_d516dd4e771d75 49,63
+  s_a693de8e77e04c::t_231e9fea884bf6 46-48,50-52
+package.json
+  s_a693de8e77e04c::t_37990e2798626a 13-14
+test/blender-partial.test.js
+  s_a693de8e77e04c::t_4d1789ee546f95 68-77
+test/url-import-integration.test.js
+  s_a693de8e77e04c::t_7209f9449190e9 1-13,16-29,33-34,36-78,80-106,109-117,119,121-213,263-268
+  s_a693de8e77e04c::t_b82b167a148f71 14-15,30-32,35,79,107-108,118,120,214-262
+sandbox/blender/.dockerignore
+  s_a693de8e77e04c::t_dc31220fbf46b0 5
+test/multipart-upload-lifecycle.test.js
+  s_a693de8e77e04c::t_a058f192fcb794 1-85
+test/render-encode-video-checks.py
+  s_a693de8e77e04c::t_3f6784a5fcbae2 42-43,53,56,61
+  s_a693de8e77e04c::t_36b06e8b6ba6ed 15,62-72
+  s_a693de8e77e04c::t_5a5bcf1f49daa2 3,9,23-40
+  s_a693de8e77e04c::t_b7604eb570137a 1-2,4-8,10-14,16-22,41,44-52,54-55,57-60,73-91
+sandbox/remotion-registry/bootstrap.py
+  s_a693de8e77e04c::t_579dae66384d00 1-5,7-11,27-36,38-50
+  s_a693de8e77e04c::t_b6459080a56d45 6,12-26,37
+test/asr-coordinator-lifecycle.test.js
+  s_a693de8e77e04c::t_8ec83c9e880e19 25,128-129
+  s_a693de8e77e04c::t_6b09a6c1c3e813 31-32,120-127,130-173
+  s_a693de8e77e04c::t_b956e56a232203 1-16,18-24,26-30,33-35,38,40-45,47-52,59-64,67-81,83,85-119,174-177
+  s_a693de8e77e04c::t_1afc2e197f5f4a 17,36-37,39,46,53-58,65-66,82,84
+src/render-blender-sandbox.js
+  s_a693de8e77e04c::t_bd16cbe99f5d2c 84-87
+  s_a693de8e77e04c::t_9705019fd6f011 88
+  s_a693de8e77e04c::t_d1db98cb506ede 81,89
+sandbox/encode/encode.py
+  s_a693de8e77e04c::t_f9a1ba2113620f 1-60
+sandbox/asr/test_asr.py
+  s_a693de8e77e04c::t_e9eb170ba2f849 1-39
+sandbox/remotion/package.json
+  s_a693de8e77e04c::t_29bfa99cffa76d 1-12
+sandbox/remotion-registry/Dockerfile.installer
+  s_a693de8e77e04c::t_579dae66384d00 1-8
+docs/gpu-jobs-client.md
+  s_a693de8e77e04c::t_98953aab972b6b 1-10,28-71,73-77,79-105,132-143,158-160,174-182,184,187-215
+  s_a693de8e77e04c::t_3cc36a5eaf9a0c 185-186
+  s_a693de8e77e04c::t_5279bd514599c0 72
+  s_a693de8e77e04c::t_ea226597a4e64c 78
+  s_a693de8e77e04c::t_a4b9926f2f440e 11-27
+  s_a693de8e77e04c::t_673300798ffb14 106-131
+  s_a693de8e77e04c::t_e4cba2e9a5957e 144-157,161-173,183
+src/multipart-render-upload.js
+  s_a693de8e77e04c::t_ef3e60e900b953 155
+  s_a693de8e77e04c::t_11b407d55581c1 136,153
+  s_a693de8e77e04c::t_c87029a6c07ac6 162-167
+  s_a693de8e77e04c::t_501c814a46fe15 1-125,127,129-130,132-135,137-152,154,156-158,168-173
+  s_a693de8e77e04c::t_a72b7bee929286 126,128
+  s_a693de8e77e04c::t_615b72240331b9 131,159-161
+test/render-file-imports.test.js
+  s_a693de8e77e04c::t_58e681d62a11e7 1-13,21-158
+  s_a693de8e77e04c::t_4d9894ecdf4454 14-20
+sandbox/remotion-registry/install.cjs
+  s_a693de8e77e04c::t_579dae66384d00 1-6,12-13,17-42
+  s_a693de8e77e04c::t_b6459080a56d45 7-11,14-16,43
+src/multipart-upload-lifecycle.js
+  s_a693de8e77e04c::t_6c667301ec7ba2 52
+  s_a693de8e77e04c::t_a058f192fcb794 1-51,53-59
+src/render-blender-routes.js
+  s_a693de8e77e04c::t_cc9953d5f4e611 97,220,259-261,318
+  s_a693de8e77e04c::t_8b024bd875121c 69,72,185-194
+  s_a693de8e77e04c::t_15238ea5b64ac9 221
+  s_a693de8e77e04c::t_0373892ba4021f 117,134
+  s_a693de8e77e04c::t_7ad274b0539a67 76,292,294,324,357-359,361,373,377
+  s_a693de8e77e04c::t_5b0a72f6bbf9ba 39-62,106,124,141,147-148,156-157,168,395-397
+  s_a693de8e77e04c::t_72fa6c7cdf013f 149-153,227,233
+  s_a693de8e77e04c::t_d52d22e14ded92 402-403
+  s_a693de8e77e04c::t_6537d0f02c2023 409-410
+  s_a693de8e77e04c::t_f7a16cde5755c0 15,30,37,71,73-75,77-81,86,245-246,391,411
+  s_a693de8e77e04c::t_7c7f51866a79d9 326,381
+  s_a693de8e77e04c::t_fbafb49e9f3753 133,198,216,222,251,331,356,382
+docs/blender-resource-settings.md
+  s_a693de8e77e04c::t_60ad2aaf8659a7 74-76
+  s_a693de8e77e04c::t_5cf73a85cd88ca 18-20,41-59,62-65
+  s_a693de8e77e04c::t_de0b164c9c2c13 60-61
+docs/render-upload-store.md
+  s_a693de8e77e04c::t_5cf73a85cd88ca 3,46,64,90,109,130,132
+  s_a693de8e77e04c::t_de0b164c9c2c13 62
+src/relay-settings.js
+  s_a693de8e77e04c::t_09cc2ac9f07fd4 43-47,76,79,86-93,104,115,409,597-598
+src/encode-coordinator-routes.js
+  s_a693de8e77e04c::t_653f776fe9fc75 18-28,303
+  s_a693de8e77e04c::t_b834f244a33008 9,41-42,230
+  s_a693de8e77e04c::t_a4adc33ac017e0 8,36,48,50-51,239-242
+  s_a693de8e77e04c::t_77c8b9a3793b26 100,132-133
+  s_a693de8e77e04c::t_ef5cf7b74d7bd1 211
+  s_a693de8e77e04c::t_b64b7a74666bef 33,40,43-44,52,56,64,91,180,236,258,264
+  s_a693de8e77e04c::t_679f4d05eb4547 37-38,183-185,187-194,202-206,286-287,293
+  s_a693de8e77e04c::t_03724f18770f75 198,201,243,245,248
+  s_a693de8e77e04c::t_b2fe77f6bd24be 1-7,10-17,29-32,34-35,39,45-47,49,53-55,57-63,65-90,92-99,101-131,134-179,181-182,186,195-197,199-200,207-210,212-229,231-235,237-238,244,246-247,249-257,259-263,265-285,288-292,294-302
+src/render-encode-sandbox.js
+  s_a693de8e77e04c::t_f9a1ba2113620f 1-14,16-23,25,28,35,37,48-52,54-60,62-74,89-90,92,94-95,98,102-120,122-125,128-134
+  s_a693de8e77e04c::t_02d450f770599f 99,101
+  s_a693de8e77e04c::t_f18766ef1eef7a 24,26,29-34,38-47,61,96-97,121,126-127
+  s_a693de8e77e04c::t_08f389be86f47d 15,36
+  s_a693de8e77e04c::t_2ef11e39735fa8 27,53,75-88,91,93,100
+test/blender-partial-routes.test.js
+  s_a693de8e77e04c::t_9b47cce1d4faca 10-12,57,109,142-190,192
+  s_a693de8e77e04c::t_deb67c71cc5eed 25-28,60-62,94,110-141,191,199-200,212
+relay-server-e2e-smoke-result.json
+  s_a693de8e77e04c::t_6cf168a334ffd6 1,4-13,17-39,41-45,47-51,53-75,105-107,110
+  s_a693de8e77e04c::t_086a212b54dec8 3,14-16,40,46,52,88,93,108-109
+  s_a693de8e77e04c::t_5b3971a9b617bd 76-85
+  s_a693de8e77e04c::t_3c17325a0273fb 2,86-87,89-92,94-104
+sandbox/remotion/gpu.cjs
+  s_a693de8e77e04c::t_74d9e09052d8de 1-54
+src/render-blender-partial.js
+  s_a693de8e77e04c::t_cc9953d5f4e611 199
+sandbox/blender/stream-bootstrap.py
+  s_a693de8e77e04c::t_b3006776a94c7e 7,14,23-27
+  s_a693de8e77e04c::t_dc31220fbf46b0 6
+sandbox/upscale/upscale.py
+  s_a693de8e77e04c::t_e500840a61ef46 1-8,10-68,92-103,105-113,115-163,165-177,179-181,183-184,189-192,194-229
+  s_a693de8e77e04c::t_b8186395ff9d78 193
+  s_a693de8e77e04c::t_c3d99f1ca11406 9,69-91,104,114,164,178,182,185-188
+asr-provision-verification.json
+  s_a693de8e77e04c::t_7818b3b2f6bc1b 2,20,24-30,34-73
+  s_a693de8e77e04c::t_8726c61978e662 1,3-19,21-23,31-33,74
+src/render-upload-store.js
+  s_a693de8e77e04c::t_555a01553a79c0 111-113,412,416-424,557-560,562-563
+  s_a693de8e77e04c::t_0c35a10eadc27d 270,274,436-439,570-573
+  s_a693de8e77e04c::t_c1f05c8854551c 394-403,425,431-433,435,440-446,455-459,549,584
+  s_a693de8e77e04c::t_d0dd2fedb9f161 185,404
+  s_a693de8e77e04c::t_eec378f19d008e 434,447-454
+test/render-encode-sandbox.test.js
+  s_a693de8e77e04c::t_681ac2d5612182 1-15,17-23,25-29,32-38,46-52,55-56,58-64,96-98
+  s_a693de8e77e04c::t_7ff30bef0ca469 16,24,39-40,53-54,57
+  s_a693de8e77e04c::t_bb681db30b3b6e 41,65-95
+  s_a693de8e77e04c::t_02d450f770599f 42-45
+  s_a693de8e77e04c::t_3e13af90eec0cf 30-31
+sandbox/upscale/Dockerfile
+  s_a693de8e77e04c::t_b8186395ff9d78 1-14
+scripts/relay-server-e2e-lifecycle.js
+  s_a693de8e77e04c::t_3ab862df6b9c50 19,21,23-24
+  s_a693de8e77e04c::t_fe46ffcc9fed83 17-18,20,22,25-27,127
+  s_a693de8e77e04c::t_e7020896567190 1-16,28-63,65-70,72-111,114-119,124-126
+  s_a693de8e77e04c::t_94bd744442c2ca 112-113
+  s_a693de8e77e04c::t_582d417f820a6c 64,71,120-123
+sandbox/remotion/project_zip.py
+  s_a693de8e77e04c::t_29bfa99cffa76d 1-25,29-30,33-86,88-90
+  s_a693de8e77e04c::t_3f73a9cbb6854f 26-28
+  s_a693de8e77e04c::t_d2af30fd539d1e 31-32,87
+test/sandbox-python.test.js
+  s_a693de8e77e04c::t_cf22de48c1144a 17
+  s_a693de8e77e04c::t_e5f211177bd1ed 1-16,18-20
+docs/encode-coordinator.md
+  s_a693de8e77e04c::t_58d48cab087a80 86-93,106-107
+  s_a693de8e77e04c::t_1bd077e5dbbdea 38-42
+  s_a693de8e77e04c::t_671e2bc350ea33 1-7,14-37,43-66,70-85,94-105,108-120
+  s_a693de8e77e04c::t_d163a7ca8850dd 8-13,67-69
+src/upscale-sandbox.js
+  s_a693de8e77e04c::t_e500840a61ef46 1-37
+docs/render-storage-budget.md
+  s_a693de8e77e04c::t_6537d0f02c2023 1-62
+test/safe-https-download.test.js
+  s_a693de8e77e04c::t_09158d406583f9 1-122
+sandbox/remotion-registry/Dockerfile.gateway
+  s_a693de8e77e04c::t_579dae66384d00 1-9
+docs/remotion-registry-components.md
+  s_a693de8e77e04c::t_579dae66384d00 1-21,31-35,39-70
+  s_a693de8e77e04c::t_b6459080a56d45 22-30,36-38
+docs/configuration.md
+  s_a693de8e77e04c::t_3fe66f61fb6c2d 17,22-23
+test/asr-sandbox.test.js
+  s_a693de8e77e04c::t_e9eb170ba2f849 1-38,40-89,95-96
+  s_a693de8e77e04c::t_231e9fea884bf6 90-91,93-94
+  s_a693de8e77e04c::t_28e5c510707bda 39
+  s_a693de8e77e04c::t_da1104e98f8e90 92
+docs/render-encode-sandbox.md
+  s_a693de8e77e04c::t_02d450f770599f 17-22
+  s_a693de8e77e04c::t_681ac2d5612182 1-16,23-35,53-56,65-68
+  s_a693de8e77e04c::t_32bc10ae0a3786 38-49,69-94
+  s_a693de8e77e04c::t_68063fb5577991 36-37,50-52,57-64
+docs/upscale-sandbox.md
+  s_a693de8e77e04c::t_b8186395ff9d78 1-30,35-62
+  s_a693de8e77e04c::t_1aaffa51d8f8ff 31-34
+src/safe-https-download.js
+  s_a693de8e77e04c::t_1263c810131acf 48,163-166
+  s_a693de8e77e04c::t_a475dbcfadd636 173
+  s_a693de8e77e04c::t_8b8239cc80cd76 1-47,49-162,167-172,174-186
+docs/local-encode.md
+  s_a693de8e77e04c::t_662917b85f8867 3,13
+src/render-remotion-sandbox.js
+  s_a693de8e77e04c::t_74d9e09052d8de 1-45,48,50-53,56,66,68,70,92-104,107-109,112,114-135,137,139-140,142-146,148-152,154-180,182-189
+  s_a693de8e77e04c::t_86fc46a3e26e63 46-47,49,54-55,57-65,67,69,71-91,105-106,110-111,113,147,153,181
+  s_a693de8e77e04c::t_ac7a4cc1c8c1d5 136,138,141
+src/render-url-import-routes.js
+  s_a693de8e77e04c::t_e894d42531954f 1-31,33,35-37,39-131
+  s_a693de8e77e04c::t_697fe1353eb846 38
+  s_a693de8e77e04c::t_5c2c9e0451081c 32,34
+asr-provision-smoke-result.json
+  s_a693de8e77e04c::t_5a992bd2680570 3-6,11-13,16,18,21-23,26-28,31-33,36-38,41-43,46-48,51-53,56-58,61-73,78,80-85,88,91,113-143,192,195
+  s_a693de8e77e04c::t_743eb349c04c97 1,7,9-10,14-15,17,19-20,24-25,29-30,34-35,39-40,44-45,49-50,54-55,59-60,74-77,79,86-87,89-90,92-99,101-102,104-109,111-112,144-148,150-191,193-194,196-198
+  s_a693de8e77e04c::t_cfde808b10145c 2,8,100,103,110,149
+docs/relay-server-e2e-acceptance.md
+  s_a693de8e77e04c::t_5c5ad0f850d7fb 3
+  s_a693de8e77e04c::t_646e0e31b9cf8e 44
+  s_a693de8e77e04c::t_01565ea55f5ceb 1-2,4-40
+  s_a693de8e77e04c::t_48abaa53aa1dbd 41-43
+  s_a693de8e77e04c::t_3ab862df6b9c50 45-46
+test/render-url-import-routes.test.js
+  s_a693de8e77e04c::t_cdd303b3635da0 1-111
+asr-provision-smoke.js
+  s_a693de8e77e04c::t_111e3a73cde0e1 59-60
+  s_a693de8e77e04c::t_625d9aa90672dc 1-40,49-53,55-56,58,61-64,66-79,81-82,84-85,91-97,99-101
+  s_a693de8e77e04c::t_4f5f809ce34efc 41,57,83
+  s_a693de8e77e04c::t_f0901d6d848af2 42-48,54,80,86-90,98
+  s_a693de8e77e04c::t_6010938e6ecba4 65
+test/encode-coordinator-routes.test.js
+  s_a693de8e77e04c::t_c24d55f3dfbabc 11,29-30,44-50,145-153
+  s_a693de8e77e04c::t_92fd822182061e 54,102,117-118,130
+  s_a693de8e77e04c::t_89038493de2c1c 12,55-59,96-101,103-110,170
+  s_a693de8e77e04c::t_4f70935895349f 1-7,9-10,13-18,21-28,31-43,51-53,60-95,111-116,119-129,131-144,154-169,171-172
+  s_a693de8e77e04c::t_d1dac7126242be 8,19-20
+test/remotion-project.test.py
+  s_a693de8e77e04c::t_d2af30fd539d1e 31-34,72-76
+  s_a693de8e77e04c::t_ac7a4cc1c8c1d5 1-30,35-46,52-71,77-84
+  s_a693de8e77e04c::t_3f73a9cbb6854f 47-51
+test/multipart-controller-integration.test.js
+  s_a693de8e77e04c::t_9b73ee08becd96 75-78,104-108
+  s_a693de8e77e04c::t_9c2e550e6a7a75 1-60,65-71,73,79-103,109-191
+  s_a693de8e77e04c::t_dc893c0aae8d1d 62
+  s_a693de8e77e04c::t_0cf302c963e185 61,63-64,72,74
+  s_a693de8e77e04c::t_a1d26284de15de 192
+asr-provision-work/asr-provision-fetch.py
+  s_a693de8e77e04c::t_b357acf16aeb72 1-16,19-66
+  s_a693de8e77e04c::t_93e1965582b81c 17-18
+docs/multipart-upload-shutdown-integration.md
+  s_a693de8e77e04c::t_6c667301ec7ba2 1-34,37-46,50,55-66,68-71
+  s_a693de8e77e04c::t_5e6e2efba1ab9f 35-36,47-49,51-54,67,72-73
+test/blender-routes.test.js
+  s_a693de8e77e04c::t_0373892ba4021f 69,71
+docs/blender-project-zip.md
+  s_a693de8e77e04c::t_68ec4568964ad3 1-43,47-59
+  s_a693de8e77e04c::t_2a7df76501d570 44-46
+  s_a693de8e77e04c::t_5403010bc9dcaf 66-67
+  s_a693de8e77e04c::t_a77578c227fafe 60-65,68-71
+sandbox/remotion/Dockerfile
+  s_a693de8e77e04c::t_29bfa99cffa76d 1-15
+docs/registry-isolation-validation.md
+  s_a693de8e77e04c::t_6866ca96857cf8 1-97
+test/blender-stream-routes.test.js
+  s_a693de8e77e04c::t_378d0e7c55b8cf 122-123,145
+asr-coordinator-smoke-result.json
+  s_a693de8e77e04c::t_28d2a77929e4eb 1,4-7,52
+  s_a693de8e77e04c::t_16c48f3363565d 2,8,12,14-51
+  s_a693de8e77e04c::t_2f0fce8328dfb0 3,9-11,13
+scripts/asr-coordinator-smoke.js
+  s_a693de8e77e04c::t_7b900025656a1c 19-49
+  s_a693de8e77e04c::t_7ce2da51f126e8 165-167,169-183,185-186
+  s_a693de8e77e04c::t_da1f5fb3c1959a 52,164
+  s_a693de8e77e04c::t_7b77bb44b504b3 1-9,11-15,53-69,74-104,106-163,168,187-189
+  s_a693de8e77e04c::t_1ac8d7787ec8e5 16-18,50-51,70-73,105,184,191
+  s_a693de8e77e04c::t_0fc6d2cfea1858 10
+  s_a693de8e77e04c::t_cf980f72e2fa13 190
+  s_a693de8e77e04c::t_5a39a00cbf2878 192
+test/multipart-controller-rollback-failure.test.js
+  s_a693de8e77e04c::t_856a090a976567 1-127
+test/asr-coordinator-routes.test.js
+  s_a693de8e77e04c::t_2ccfec431fe9df 1-54,56-127
+  s_a693de8e77e04c::t_08f8aa78a1a8f9 55
+test/relay-server-e2e-lifecycle.test.js
+  s_a693de8e77e04c::t_646e0e31b9cf8e 128
+  s_a693de8e77e04c::t_d00356269ff34e 7-8,74-77,83-94,96,104-108,110-112,116,123-127
+  s_a693de8e77e04c::t_f1efd44dd6522a 1-6,10-73,129
+  s_a693de8e77e04c::t_fe46ffcc9fed83 9,78-82,95,97-103,109,117,120-121
+  s_a693de8e77e04c::t_3ab862df6b9c50 113-115,118-119,122
+sandbox/asr/.dockerignore
+  s_a693de8e77e04c::t_eda05623d7ca6c 1-5
+test/asr-coordinator-smoke.test.js
+  s_a693de8e77e04c::t_1aa61aad1448b9 1-2,8-30,96-116
+  s_a693de8e77e04c::t_57f7826d04e40b 3-5,32,60-95
+  s_a693de8e77e04c::t_a9ca9960863ef3 6-7
+  s_a693de8e77e04c::t_024c79164cfdb3 31
+  s_a693de8e77e04c::t_c822f6338ce914 33-35,57-59
+  s_ca97d9b274d822::t_33975798e673ee 36-56
+src/status-page/app.js
+  s_a693de8e77e04c::t_4a9c23132c9f31 2714,2716,2793
+  s_a693de8e77e04c::t_f45f53ed6a2214 838-839,2624,2715,2718-2720,2786
+  s_a693de8e77e04c::t_9ef45af2c4679c 745-750,833-837,2618-2623,2717,2781,2785,4087
+sandbox/upscale/test_upscale.py
+  s_a693de8e77e04c::t_1aaffa51d8f8ff 3-4,51,54-133
+  s_a693de8e77e04c::t_b8186395ff9d78 1-2,5-50,52-53,134-137
+scripts/encode-sandbox-smoke.js
+  s_a693de8e77e04c::t_32bc10ae0a3786 57-65
+  s_a693de8e77e04c::t_dca8fe6bcd0678 55
+  s_a693de8e77e04c::t_4b5162598b60c3 8-9,12,14,18,28-29,31,36-38,40-42,44-45,47-48,50-53,78-80
+  s_a693de8e77e04c::t_b7604eb570137a 1-7,10-11,35,49,54,56,66-77
+  s_a693de8e77e04c::t_ff87b115bdd8f3 13,15-17,19-27,30,32-34,39,43,46
+test/multipart-render-upload.test.js
+  s_a693de8e77e04c::t_be71403670fe9f 5,165-179,181-226
+  s_a693de8e77e04c::t_7f6e1b9a771038 180
+  s_a693de8e77e04c::t_a72b7bee929286 84-111
+  s_a693de8e77e04c::t_4efcff2c6fce55 1-4,6-83,112-164,227-232
+scripts/encode-coordinator-smoke.js
+  s_a693de8e77e04c::t_671e2bc350ea33 1-90
+sandbox/remotion-registry/gateway.cjs
+  s_a693de8e77e04c::t_6ecfb79afbea67 1-8,31-38,40-124
+  s_a693de8e77e04c::t_b6459080a56d45 11-29
+  s_a693de8e77e04c::t_579dae66384d00 39
+  s_a693de8e77e04c::t_c61081dd00440a 9-10,30
+src/render-upload-routes.js
+  s_a693de8e77e04c::t_2563296496468a 8,87-89,120-144,148-149,151-172,174-187,197-213,215-217,219-223,225-249,425,429,448
+  s_a693de8e77e04c::t_de81b84dda0a82 145-147,150,188-196
+  s_a693de8e77e04c::t_a05b08083f4c76 106
+  s_a693de8e77e04c::t_c87029a6c07ac6 354,408,427-428,432-437
+  s_a693de8e77e04c::t_934b5941a03f1f 218
+  s_a693de8e77e04c::t_28f256fa7cc65b 10-11,76,330-331,352,358-366
+  s_a693de8e77e04c::t_d42567f6d57947 173,214,224
+  s_a693de8e77e04c::t_f7a16cde5755c0 71
+scripts/asr-coordinator-smoke-lifecycle.js
+  s_a693de8e77e04c::t_57f7826d04e40b 44,54
+  s_a693de8e77e04c::t_246a21933034f2 3-5,13,16,18,24-43,45-53,55-59
+  s_a693de8e77e04c::t_1aa61aad1448b9 105-106,117
+  s_a693de8e77e04c::t_6bc3bb4f9796d2 1-2,6,19,22,60-104,107-116,118-132
+  s_a693de8e77e04c::t_d1adeb17ea9f87 7-12
+  s_a693de8e77e04c::t_467a9ecf301c90 14-15
+  s_a693de8e77e04c::t_ab1cd125f53ac9 17
+  s_a693de8e77e04c::t_2a1900d6850725 20-21
+  s_a693de8e77e04c::t_c4f834259b0575 23
+  s_a693de8e77e04c::t_94239f8a23392b 133
+sandbox/remotion/render.cjs
+  s_a693de8e77e04c::t_74d9e09052d8de 1-17,20-34
+  s_a693de8e77e04c::t_999cf103e58e33 18-19
+test/status-blender-settings.test.js
+  s_a693de8e77e04c::t_6081a44fecf9aa 31-32,36,47
+  s_a693de8e77e04c::t_3b81b60e33090c 34,37-46
+  s_a693de8e77e04c::t_a246cd34a20a02 33
+  s_a693de8e77e04c::t_7667ced44d5d8f 35
+  s_a693de8e77e04c::t_5e3f2313fa7f1e 48-64
+test/render-import-ttl.test.js
+  s_a693de8e77e04c::t_338382e6f63009 1-125,165-172
+  s_a693de8e77e04c::t_7215c54c2310e3 126-164
+sandbox/encode/verify.py
+  s_a693de8e77e04c::t_1e257055fa3b12 64-68,73-78,117-167,174-176,204
+  s_a693de8e77e04c::t_c5e5ae46ae2610 97-111,172
+  s_a693de8e77e04c::t_b49104cd749449 1-63,69-72,79-96,112-116,168-171,173,177-203,205-208
+docs/render-remotion-sandbox.md
+  s_a693de8e77e04c::t_1ff771031a5426 15-21,24-28,101,120-122
+  s_a693de8e77e04c::t_9c8b45682eaff0 23
+  s_a693de8e77e04c::t_b1c8a82739603d 1-14,22,29-100,102-119,123-125
+sandbox/asr/Dockerfile
+  s_a693de8e77e04c::t_eda05623d7ca6c 1-13
+scripts/blender-project-smoke.js
+  s_a693de8e77e04c::t_866271573684c5 1-6,8-31,33-53,62,64-68
+  s_a693de8e77e04c::t_967db43af42913 7,54-61
+  s_a693de8e77e04c::t_75e9d20c80c7eb 32,63
+sandbox/blender/build.ps1
+  s_a693de8e77e04c::t_ab41ddf2fb98aa 19
+sandbox/blender/Dockerfile
+  s_a693de8e77e04c::t_b3006776a94c7e 7
+docs/asr-coordinator.md
+  s_a693de8e77e04c::t_a7f8ee4c8c2b08 1-2,5,10-51,54-69,72-81,84-86,92
+  s_a693de8e77e04c::t_41b4b73a99a1b5 52-53,70-71,82-83
+  s_a693de8e77e04c::t_4bd1db859993df 6-9,87-91
+  s_a693de8e77e04c::t_b2a457ed97c77c 3-4
+sandbox/remotion-registry/lock.cjs
+  s_a693de8e77e04c::t_6ecfb79afbea67 1-76
+test/render-storage-budget.test.js
+  s_a693de8e77e04c::t_1ad6960c5f58dc 38-59,61-62,65,68,70,72-76,148-153,174-194,218-219
+  s_a693de8e77e04c::t_7c7f51866a79d9 60,63-64,66-67,69,71,280,295-326,393,397
+  s_a693de8e77e04c::t_56ca4ad9a18943 412,416-459
+  s_a693de8e77e04c::t_5325e5d2344845 275,411
+  s_a693de8e77e04c::t_b0b6c5f2dec9b9 13-15,235-273,276,278-279,281-294
+  s_a693de8e77e04c::t_de71bfc21b4589 327-369
+  s_a693de8e77e04c::t_443b63d988478e 1-12,16-37,77-147,154-173,195-217,220-234,391,460-466
+  s_a693de8e77e04c::t_69167f589819fd 274,277,370-390,392,394-396,398-410,413-415
+test/remotion-sandbox.test.js
+  s_a693de8e77e04c::t_ac7a4cc1c8c1d5 1-4,6-18,24-30,32-52,54,56-57,60-66,69,72-73,80-85
+  s_a693de8e77e04c::t_1ff771031a5426 5,19-23,31,53,55,58-59,67-68,70-71,74-79
+src/render-storage-budget.js
+  s_a693de8e77e04c::t_50056002c1f14d 1-9,12-22,24-26,39-61
+  s_a693de8e77e04c::t_d0dd2fedb9f161 10-11,23,27-38
+docs/multipart-render-upload.md
+  s_a693de8e77e04c::t_5e6e2efba1ab9f 55
+  s_a693de8e77e04c::t_81fbf1c634f31e 1-2,4-24,27-54,56-57
+  s_a693de8e77e04c::t_58793f284a5fec 3
+  s_a693de8e77e04c::t_6c667301ec7ba2 25-26
+asr-provision-image-model.json
+  s_a693de8e77e04c::t_abcf9532a503f8 1-42
+asr-provision-image-requirements.lock
+  s_a693de8e77e04c::t_2d25f606223b5e 1-26
+asr-provision-image-wheels.json
+  s_a693de8e77e04c::t_3e03604528535b 1-316
+asr-provision-model.json
+  s_a693de8e77e04c::t_6bfdc2c9fe03fb 1-42
+asr-provision-requirements.lock
+  s_a693de8e77e04c::t_e7932b92e63af1 1-26
+asr-provision-smoke-de-zira-result.json
+  s_a693de8e77e04c::t_008b76f18cda52 1-150
+asr-provision-wheels.json
+  s_a693de8e77e04c::t_6b77b39b6ff677 1-316
+asr-provision-work/asr-provision-input.lock
+  s_a693de8e77e04c::t_712bdbdea45317 1-26
+asr-provision-work/asr-provision-worker.py
+  s_a693de8e77e04c::t_bcf1312f862cec 1-85
+sandbox/remotion/package-lock.json
+  s_a693de8e77e04c::t_9ca61bef6fac1f 1-2617
+asr-provision-image-worker.py
+  s_0ea402ecd4b05d::t_15eb60c5727db2 1-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7bb717a113a27f7b1657e90d64574d439180adc8",
+  "prompts": {},
+  "sessions": {
+    "s_0ea402ecd4b05d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2291f-f9bf-7661-9c92-484d05c3a5cd",
+        "model": "unknown"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    },
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    },
+    "s_ca97d9b274d822": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22940-cced-7a33-b3cb-4bdcad0dd5f1",
+        "model": "unknown"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    },
+    "s_fde101fb1aff99": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2292a-acaf-7891-b10d-36a451088aab",
+        "model": "unknown"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
