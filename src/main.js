@@ -8,7 +8,7 @@ const packageInfo = require('../package.json');
 const codex = require('./codex');
 const { PRODUCT_NAME, SHORT_NAME, LEGACY_PRODUCT_NAME } = require('./brand');
 const { appendLog, safeError } = require('./diagnostics');
-const { killProcessTree } = require('./cuda-torch-venv');
+const { stopBridgeChild } = require('./bridge-shutdown');
 const security = require('./security');
 const securePairingCode = require('./secure-pairing-code');
 const { buildTrayMenuTemplate, shortText, formatElapsed } = require('./tray-menu');
@@ -176,34 +176,17 @@ async function handlePairingCodeSaveRequest(child, message) {
 	}
 }
 
+let bridgeStopPromise = null;
 function stopBridge() {
+	if (bridgeStopPromise) return bridgeStopPromise;
 	if (!serverProcess) {
 		return Promise.resolve();
 	}
 	const child = serverProcess;
-	serverProcess = null;
-	return new Promise((resolve) => {
-		const timeout = setTimeout(() => {
-			killProcessTree(child);
-			resolve();
-		}, 2500);
-		child.once('exit', () => {
-			clearTimeout(timeout);
-			resolve();
-		});
-		try {
-			killProcessTree(child);
-		} catch (error) {
-			appendLog('main', 'Bridge server kill failed during stop.', { error: safeError(error) });
-			try {
-				child.kill();
-			} catch (killError) {
-				appendLog('main', 'Bridge server fallback kill failed during stop.', { error: safeError(killError) });
-				clearTimeout(timeout);
-				resolve();
-			}
-		}
-	});
+	bridgeStopPromise = stopBridgeChild(child).then(() => {
+		if (serverProcess === child) serverProcess = null;
+	}).finally(() => { bridgeStopPromise = null; });
+	return bridgeStopPromise;
 }
 
 function startBridge() {
@@ -447,15 +430,19 @@ process.on('unhandledRejection', (reason) => {
 	refreshTray();
 });
 
-app.on('before-quit', () => {
-	if (serverProcess) {
-		try {
-			serverProcess.kill();
-		} catch (error) {
-			appendLog('main', 'Bridge server kill failed during quit.', { error: safeError(error) });
-		}
-		serverProcess = null;
-	}
+let quitInProgress = false;
+let quitComplete = false;
+app.on('before-quit', (event) => {
+	if (quitComplete || !serverProcess) return;
+	event.preventDefault();
+	if (quitInProgress) return;
+	quitInProgress = true;
+	stopBridge().then(() => { quitComplete = true; app.quit(); }).catch((error) => {
+		quitInProgress = false;
+		lastServerError = 'Bridge shutdown failed; the desktop remains open.';
+		appendLog('main', 'Bridge shutdown could not be confirmed during quit.', { error: safeError(error) });
+		refreshTray();
+	});
 });
 
 app.on('window-all-closed', (event) => {

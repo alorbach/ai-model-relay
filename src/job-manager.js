@@ -46,6 +46,13 @@ function imageConcurrencyKey(job) {
 	return `model:${safeJobMetadata(job && job.model, 160).toLowerCase()}`;
 }
 
+function usesLocalGpu(job) {
+	// ASR chooses/re-probes its device after dequeue from current settings and
+	// free VRAM. A cached CPU choice (or CPU fallback) is not a CPU-only execution
+	// contract, so reserve the slot for its entire run, including CPU fallback.
+	return job.resource === 'gpu' || ['local-upscale', 'local-image', 'local-asr', 'local-encode'].includes(job.provider);
+}
+
 function jobMatchesOrigin(job, origin) {
 	const expected = String(origin || '').trim();
 	if (!expected) return true;
@@ -115,7 +122,7 @@ function collectMediaArtifacts(result) {
 	const localArtifact = result && result.artifact && typeof result.artifact === 'object' ? result.artifact : null;
 	const localBytes = localArtifact && Buffer.isBuffer(localArtifact.bytes) ? localArtifact.bytes : null;
 	const localMime = String(localArtifact && localArtifact.mime_type || '').toLowerCase();
-	const localArtifacts = localBytes && localBytes.length && localBytes.length <= 64 * 1024 * 1024 && ['image/png', 'image/jpeg', 'image/webp'].includes(localMime)
+	const localArtifacts = localBytes && localBytes.length && localBytes.length <= 64 * 1024 * 1024 && ['image/png', 'image/jpeg', 'image/webp', 'video/mp4'].includes(localMime)
 		? [artifactWithDimensions(localMime, localBytes)]
 		: [];
 	const response = result && result.response && typeof result.response === 'object' ? result.response : {};
@@ -188,7 +195,10 @@ function collectDebugLogs(result) {
 }
 
 class JobManager {
+	#quarantineReleaseCapability;
 	constructor(options = {}) {
+		if (options.quarantineReleaseCapability !== undefined && typeof options.quarantineReleaseCapability !== 'symbol') throw new TypeError('Quarantine release requires a local Symbol capability.');
+		this.#quarantineReleaseCapability = options.quarantineReleaseCapability;
 		this.maxConcurrent = clampMaxConcurrent(options.maxConcurrent);
 		this.retentionMs = clampPositiveInt(options.retentionMs, DEFAULT_RECENT_RETENTION_MS);
 		this.maxRecent = clampPositiveInt(options.maxRecent, DEFAULT_MAX_RECENT);
@@ -210,18 +220,38 @@ class JobManager {
 	}
 
 	run(meta, runner) {
+		// Legacy runners without termination evidence keep their existing contract.
+		// An explicit negative termination result is never treated as completion.
+		try { return this._enqueue(meta, runner, false).promise; }
+		catch (error) { return Promise.reject(error); }
+	}
+
+	/** Internal coordinator API. Explicit GPU termination evidence is mandatory. */
+	enqueue(meta, runner) { return this._enqueue(meta, runner, true); }
+
+	_enqueue(meta, runner, strictGpu) {
 		if (typeof runner !== 'function') {
-			return Promise.reject(new Error('A job runner function is required.'));
+			throw new TypeError('A job runner function is required.');
+		}
+		if (!meta || typeof meta !== 'object' || Array.isArray(meta)) throw new TypeError('Job metadata is required.');
+		const ownerHash = meta.ownerHash === undefined ? '' : meta.ownerHash;
+		if (typeof ownerHash !== 'string' || (ownerHash && !/^[0-9a-f]{64}$/.test(ownerHash))) throw new TypeError('Owner binding must be a lowercase SHA-256 identity.');
+		if (ownerHash) {
+			let origin;
+			try { origin = new URL(meta.origin); } catch (error) { throw new TypeError('Owner-bound jobs require a canonical origin.'); }
+			if (!['http:', 'https:'].includes(origin.protocol) || origin.origin !== meta.origin) throw new TypeError('Owner-bound jobs require a canonical origin.');
 		}
 		const now = this.now();
 		const job = {
 			id: this.nextId++,
 			requestId: String(meta.requestId || ''),
 			origin: String(meta.origin || '').trim(),
+			ownerHash,
 			type: String(meta.type || 'job'),
 			model: String(meta.model || ''),
 			provider: safeJobMetadata(meta.provider),
 			providerLabel: safeJobMetadata(meta.providerLabel),
+			resource: String(meta.resource || ''),
 			workflow: safeJobMetadata(meta.workflow),
 			skills: Array.from(new Set((Array.isArray(meta.skills) ? meta.skills : []).map((skill) => safeJobMetadata(skill, 80)).filter(Boolean))),
 			status: 'queued',
@@ -236,6 +266,7 @@ class JobManager {
 			finished: false,
 			runner,
 		};
+		job.requireTerminationConfirmation = usesLocalGpu(job) && (strictGpu || meta.requireTerminationConfirmation === true);
 
 		const promise = new Promise((resolve, reject) => {
 			job.resolve = resolve;
@@ -244,13 +275,14 @@ class JobManager {
 		this.queue.push(job);
 		this.emitChange();
 		this.drain();
-		return promise;
+		return { id: job.id, promise };
 	}
 
 	canStart(job) {
 		if (this.running.size >= this.maxConcurrent) {
 			return false;
 		}
+		if (usesLocalGpu(job) && Array.from(this.running.values()).some(usesLocalGpu)) return false;
 		if (job.type === 'upscale') {
 			/* One CUDA upscale job per Relay/GPU. Other CPU/API work may continue. */
 			return !Array.from(this.running.values()).some((runningJob) => runningJob.type === 'upscale' && imageConcurrencyKey(runningJob) === imageConcurrencyKey(job));
@@ -281,7 +313,13 @@ class JobManager {
 		this.emitChange();
 
 		Promise.resolve()
-			.then(() => job.runner({
+			.then(() => {
+				// The manager never needs the closure again once it starts. In
+				// particular, quarantine must not retain captured upload buffers.
+				let runner = job.runner;
+				job.runner = null;
+				if (job.cancelled || job.finished) return { success: false, category: 'cancelled', code: 'local_job_cancelled', message: 'The job was cancelled before its runner started.', termination_confirmed: true };
+				try { return runner({
 				jobId: job.id,
 				requestId: job.requestId,
 				type: job.type,
@@ -289,13 +327,22 @@ class JobManager {
 				signal: job.abortController.signal,
 				appendSessionInput: (stream, chunk) => this.appendSessionInput(job, stream, chunk),
 				appendSessionOutput: (stream, chunk) => this.appendSessionOutput(job, stream, chunk),
-			}))
+				setProgress: (value) => {
+					if (job.finished || !Number.isFinite(value)) return;
+					const progress = Math.max(0, Math.min(100, Math.floor(value)));
+					if (progress === job.progress) return;
+					job.progress = progress;
+					this.emitChange();
+				},
+				}); } finally { runner = null; }
+			})
 			.then((result) => {
 				if (job.finished) return;
+				if (this._requiresQuarantine(job, result)) { this._quarantine(job); return; }
 				if (job.cancelled) {
 					const cancelled = result && result.category === 'cancelled'
 						? { ...result, success: false }
-						: { success: false, category: 'cancelled', code: 'local_job_cancelled', message: 'The local Relay job was cancelled; source bytes were preserved.' };
+						: { success: false, category: 'cancelled', code: 'local_job_cancelled', message: 'The local Relay job was cancelled; source bytes were preserved.', ...(result && result.termination_confirmed === true ? { termination_confirmed: true } : {}) };
 					this.finish(job, 'cancelled', cancelled);
 					job.resolve(cancelled);
 					return;
@@ -305,8 +352,9 @@ class JobManager {
 			})
 			.catch((error) => {
 				if (job.finished) return;
+				if (this._requiresQuarantine(job, error)) { this._quarantine(job); return; }
 				if (job.cancelled) {
-					const result = { success: false, category: 'cancelled', code: 'local_job_cancelled', message: 'The local Relay job was cancelled; source bytes were preserved.' };
+					const result = { success: false, category: 'cancelled', code: 'local_job_cancelled', message: 'The local Relay job was cancelled; source bytes were preserved.', ...(error && error.termination_confirmed === true ? { termination_confirmed: true } : {}) };
 					this.finish(job, 'cancelled', result);
 					job.resolve(result);
 					return;
@@ -316,24 +364,86 @@ class JobManager {
 			});
 	}
 
+	_requiresQuarantine(job, result) {
+		return usesLocalGpu(job) && ((result && result.termination_confirmed === false) || (job.requireTerminationConfirmation && (!result || result.termination_confirmed !== true)));
+	}
+
+	_quarantine(job) {
+		// Resolving the coordinator's promise does NOT release the resource slot.
+		// This state is in-memory only: the coordinator must persist quarantine and
+		// block startup after a crash until all prior worker exits are established.
+		if (job.cancelTimer) { clearTimeout(job.cancelTimer); job.cancelTimer = null; }
+		job.runner = null;
+		job.quarantined = true;
+		job.status = 'quarantined';
+		job.errorMessage = 'Worker termination is unconfirmed; the GPU reservation requires supervised recovery.';
+		this.emitChange();
+		job.resolve({ success: false, category: 'quarantine', code: 'local_gpu_termination_unconfirmed', message: job.errorMessage, termination_confirmed: false, quarantined: true });
+	}
+
+	/** Trusted recovery only, NEVER map caller-supplied booleans to this API.
+	 * The capability holder must independently establish every worker's exit.
+	 * Returning true here is an operator assertion, not OS-level verification. */
+	releaseQuarantine(jobId, evidence = {}) {
+		if (!this._recoveryAuthorized(evidence)) return false;
+		const job = this.running.get(Number(jobId));
+		if (!job || !job.quarantined) return false;
+		job.quarantined = false;
+		this.finish(job, job.cancelled ? 'cancelled' : 'failed', { success: false, category: job.cancelled ? 'cancelled' : 'runtime', code: 'local_gpu_quarantine_released', message: 'Worker termination was confirmed during supervised recovery.', termination_confirmed: true });
+		return true;
+	}
+
+	_recoveryAuthorized(evidence) {
+		return !!this.#quarantineReleaseCapability && !!evidence && evidence.capability === this.#quarantineReleaseCapability && evidence.terminationConfirmed === true;
+	}
+
+	/** Same supervised evidence contract as releaseQuarantine(). Use only when
+	 * a cancelled GPU worker is proven dead but its JS runner never settles.
+	 * A timeout or an AbortSignal alone is never proof of worker termination. */
+	recoverCancelledJob(jobId, evidence = {}) {
+		if (!this._recoveryAuthorized(evidence)) return false;
+		const job = this.running.get(Number(jobId));
+		if (!job || job.finished || job.quarantined || job.status !== 'cancelling' || !job.cancelled || !usesLocalGpu(job)) return false;
+		const result = { success: false, category: 'cancelled', code: 'local_gpu_cancel_recovered', message: 'Worker termination was confirmed during supervised cancellation recovery.', termination_confirmed: true };
+		this.finish(job, 'cancelled', result);
+		job.resolve(result);
+		return true;
+	}
+
+	_cancelOwnerMatches(job, owner) {
+		return !job.ownerHash || !!owner && owner.ownerHash === job.ownerHash && owner.origin === job.origin;
+	}
+
+	/** Id-bound cancellation; caller authenticates and derives this owner first. */
+	cancelOwned(jobId, owner = {}) {
+		const numericId = Number(jobId);
+		const job = this.running.get(numericId) || this.queue.find((entry) => entry.id === numericId);
+		if (!job || !job.ownerHash || !this._cancelOwnerMatches(job, owner)) return false;
+		return this.cancel(numericId, owner);
+	}
+
 	/** Cancel by Relay-local id without exposing artifacts or source bytes. */
-	cancel(jobId) {
+	cancel(jobId, owner) {
 		const numericId = Number(jobId);
 		const queuedIndex = this.queue.findIndex((job) => job.id === numericId);
 		if (queuedIndex >= 0) {
+			if (!this._cancelOwnerMatches(this.queue[queuedIndex], owner)) return false;
 			const [job] = this.queue.splice(queuedIndex, 1);
 			job.cancelled = true;
 			job.abortController.abort();
-			const result = { success: false, category: 'cancelled', code: 'local_job_cancelled', message: 'The local Relay job was cancelled before CUDA execution; source bytes were preserved.' };
+			const result = { success: false, category: 'cancelled', code: 'local_job_cancelled', message: 'The local Relay job was cancelled before CUDA execution; source bytes were preserved.', termination_confirmed: true };
 			this.finish(job, 'cancelled', result);
 			job.resolve(result);
 			return true;
 		}
 		const job = this.running.get(numericId);
-		if (!job || job.cancelled) return false;
+		if (!job || job.cancelled || job.quarantined || !this._cancelOwnerMatches(job, owner)) return false;
 		job.cancelled = true;
 		job.status = 'cancelling';
 		job.abortController.abort();
+		// Releasing a CUDA slot before its runner exits can overlap live GPU work.
+		// A stuck GPU runner deliberately keeps the slot until process completion.
+		if (usesLocalGpu(job)) { this.emitChange(); return true; }
 		if (job.cancelTimer) clearTimeout(job.cancelTimer);
 		job.cancelTimer = setTimeout(() => {
 			if (job.finished || !this.running.has(job.id)) return;
@@ -350,7 +460,7 @@ class JobManager {
 		const expectedType = String(type || '').trim();
 		const expectedProvider = String(provider || '').trim();
 		if (!value) return false;
-		const matches = (job) => job.requestId === value && (!expectedType || job.type === expectedType) && (!expectedProvider || job.provider === expectedProvider) && jobMatchesOrigin(job, origin);
+		const matches = (job) => !job.ownerHash && job.requestId === value && (!expectedType || job.type === expectedType) && (!expectedProvider || job.provider === expectedProvider) && jobMatchesOrigin(job, origin);
 		const queued = this.queue.find(matches);
 		const running = Array.from(this.running.values()).find(matches);
 		return this.cancel((queued || running || {}).id);
@@ -388,7 +498,8 @@ class JobManager {
 	}
 
 	finish(job, status, failure) {
-		if (!job || job.finished) return;
+		if (!job || job.finished || job.quarantined) return;
+		job.runner = null;
 		job.finished = true;
 		if (job.cancelTimer) {
 			clearTimeout(job.cancelTimer);
@@ -441,6 +552,7 @@ class JobManager {
 			sessionInput: job.sessionInput,
 			debugLogs: collectDebugLogs(failure),
 			artifacts: job.artifacts || [],
+			progress: job.progress,
 		});
 		this.pruneRecent();
 		this.emitChange();
@@ -496,6 +608,8 @@ class JobManager {
 		if (job.errorMessage) {
 			compacted.error_message = job.errorMessage;
 		}
+		if (Number.isFinite(job.progress)) compacted.progress_percent = job.progress;
+		if (job.quarantined) { compacted.quarantined = true; compacted.termination_confirmed = false; compacted.requires_operator_recovery = true; }
 		if (job.sessionOutput) {
 			compacted.session_output = job.sessionOutput;
 		}
@@ -512,6 +626,7 @@ class JobManager {
 	}
 
 	artifact(jobId, index, origin = '') {
+		this.pruneRecent();
 		const artifacts = this.artifacts.get(String(jobId));
 		const item = artifacts && artifacts[Number(index)];
 		if (!item) {
@@ -530,6 +645,7 @@ class JobManager {
 	}
 
 	artifactByRequestId(requestId, origin = '') {
+		this.pruneRecent();
 		const value = String(requestId || '').trim();
 		if (!value) return null;
 		const recent = this.recent.find((job) => job.requestId === value && jobMatchesOrigin(job, origin));

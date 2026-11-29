@@ -27,7 +27,19 @@ X-Alorbach-Request-Id: <request-id>
 
 ## Body Limit
 
-The maximum JSON request body is 12 MiB. This is intended to support normal chat payloads and image prompts, not binary uploads. It is independent of chat `max_tokens`.
+The maximum JSON request body is 12 MiB. This is intended to support normal chat payloads and image prompts, not binary uploads. It is independent of chat `max_tokens`. The new [encode routes](local-encode.md) reject both JSON and binary execution requests with HTTP 503 until an isolated sandbox backend is available, before reading their body.
+
+## `POST /v1/relay/jobs/encode`
+
+Disabled pending sandbox integration. Paired JSON/binary requests receive HTTP 503 with `code: "sandbox_backend_unavailable"` before body reading or execution; there is no host fallback or enable switch. The companion `POST /v1/relay/jobs/encode/cancel` route returns the same result. See [Encode execution policy](local-encode.md).
+
+## Blender CUDA sandbox jobs
+
+The operator-configured `POST /v1/relay/jobs/render/blender` accepts a bounded inline Python scene, returns in-memory 202 admission, and provides owner-scoped polling, cancellation and PNG downloads. It uses the same in-process GPU lane as local-upscale/image. Defaults are disabled; Python runs only in Docker. See [configuration, request contract and limits](render-blender-sandbox.md). Durable crash recovery and multi-GB/`.blend` jobs are outside this service.
+
+## `GET /v1/relay/render/capabilities`
+
+Authenticated, cached host detection for Blender, Node/Remotion, FFmpeg/NVENC, packages in the configured Relay-ASR environment, the existing upscale cache, and GPU VRAM. Requires the paired origin/token and accepts no query parameters. Tool installation/listing is distinguished from tested execution and sandbox availability. See [Render tool capabilities](render-capabilities.md) for evidence fields, probe limits and operator configuration.
 
 ## Chat and media `max_tokens`
 

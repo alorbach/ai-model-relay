@@ -1,0 +1,182 @@
+# Blender CUDA sandbox service
+
+`src/render-blender-sandbox.js` runs scene Python and `.blend` files only inside Docker. `src/render-blender-routes.js` connects it to the existing JobManager GPU lane used by local-upscale/image/ASR. HTTP execution is disabled by default and requires fixed local operator configuration. Docker RAM/CPU limits do not provide a verified GPU VRAM quota. Python can replace render handlers, render settings and device preferences, so dimensions/samples are not a GPU security boundary. The operator explicitly accepts this shared-GPU resource risk when allowing Python. Unconfirmed container removal quarantines both the runner and its JobManager GPU reservation. No host execution fallback exists.
+
+## Operator configuration and HTTP API
+
+Set these in the **Relay server process environment** before starting a separately configured instance. The current running Relay is not changed by editing the repository:
+
+```powershell
+$env:AI_MODEL_RELAY_BLENDER_SANDBOX_ENABLED = '1'
+$env:AI_MODEL_RELAY_BLENDER_ALLOW_PYTHON = '1'
+$env:AI_MODEL_RELAY_BLENDER_DOCKER = 'C:\Program Files\Docker\Docker\resources\bin\docker.exe'
+$env:AI_MODEL_RELAY_BLENDER_IMAGE = '<immutable local sha256 image ID>'
+$env:AI_MODEL_RELAY_BLENDER_TIMEOUT_MS = '60000'
+```
+
+Only a paired caller with canonical `Origin` and header `X-Alorbach-Bridge-Token` may use this service. Query parameters/tokens, alternate auth mechanisms, paths, URLs, Docker options and unknown fields are rejected. Re-pairing changes ownership: old jobs and PNGs cannot be inherited with a new token.
+
+`POST /v1/relay/jobs/render/blender`, `Content-Type: application/json`, exact `Content-Length`, no chunked transfer:
+
+```json
+{"request_id":"scene-001","payload":{"script":"import bpy\n# construct a scene here\n","backend":"cuda","frames":1,"size":256,"samples":8}}
+```
+
+Returns HTTP **202** with `job.id`, `job.status_url`, `job.cancel_url`. `GET status_url` returns state and PNG artifact URLs; `POST cancel_url` with an empty body requests cancellation; `GET` each artifact URL returns `image/png`. All these requests require the same origin and pairing credential. Submission also appears in the existing live JobManager queue. The ordinary status page may show job metadata for its origin, but scene source and generated PNGs are never added to its diagnostic/artifact store.
+
+The same owner + `request_id` + normalized payload returns the same job (202, `replayed: true`) for its retained lifetime, including concurrent retries. A changed payload returns 409. A retry during upload preparation waits for admission and receives the original admission failure if preparation fails. IDs are process-local: **202 confirms in-memory admission, not restart recovery**. An HTTP disconnect after admission does not cancel; retry the identical request to discover its job. Streaming artifact bytes are stored on private disk, but job lookup, durable idempotency and automatic restart recovery are not implemented. The user explicitly deferred recovery work. Run one Relay process and do not restart it to recover an uncertain GPU reservation: first independently stop/inspect all relevant containers. Other applications and other Relay instances are outside this in-process GPU exclusion.
+
+Legacy inline bounds: script UTF-8 bytes ≤256 KiB; JSON ≤2 MiB (for escaped source); two concurrent five-second body readers; four unfinished jobs per owner; 32 retained jobs globally including completed jobs; completed/cancelled/failed records expire 15 minutes after finishing, pruned on requests. New requests return 429 if history/queue is full; records are not prematurely discarded to make room. Legacy PNG memory is capped at 64 MiB; older PNGs can be evicted before metadata expiry. Inline source is retained only while queued/running and is released after cancellation/completion. Status/download/cancel accept no body. The additive upload API below supports `.blend`, uploaded Python, rectangular frames and ZIP/MP4 output. External filesystem assets, network dependencies, OptiX and Eevee remain unavailable.
+
+## Streaming uploaded scenes and animation
+
+Build the current image (it includes `stream-bootstrap.py` and container-local FFmpeg), pin its immutable ID, and configure **both** the existing upload service and a separate private artifact root. Roots and all their ancestors must have operator-only ACLs; the confirmation flags attest this requirement, because portable Node APIs cannot verify Windows ACLs.
+
+```powershell
+$env:ALORBACH_RELAY_RENDER_UPLOADS_ENABLED = '1'
+$env:ALORBACH_RELAY_RENDER_UPLOADS_ROOT = 'C:\PrivateRelay\uploads'
+$env:ALORBACH_RELAY_RENDER_UPLOADS_PRIVATE_ROOT_CONFIRMED = '1'
+$env:AI_MODEL_RELAY_BLENDER_ARTIFACT_ROOT = 'C:\PrivateRelay\blender-artifacts'
+$env:AI_MODEL_RELAY_BLENDER_ARTIFACT_PRIVATE_ROOT_CONFIRMED = '1'
+$env:AI_MODEL_RELAY_BLENDER_STREAM_TIMEOUT_MS = '1800000'
+```
+
+Upload and finalize a scene through `/v1/relay/render/uploads` as described in [render-upload-store.md](render-upload-store.md), then submit its `upload.id` under the **same Origin and pairing token**:
+
+```json
+{"request_id":"animation-001","payload":{"upload_id":"00000000-0000-4000-8000-000000000001","input_type":"blend","backend":"cuda","frame_start":1,"frame_end":300,"frame_step":1,"width":1080,"height":1920,"fps":30,"samples":8,"output_format":"both"}}
+```
+
+`input_type` is `blend` or `python`. A `.blend` must include its needed assets (pack them in Blender); no host paths or supplemental archive extraction are supported. `.blend` loading uses `--disable-autoexec` and `use_scripts=False`; Python scene execution still requires the existing local operator opt-in. This prevents automatic Python execution from ordinary blend files, but does not turn the shared GPU into an isolated resource.
+
+`output_format` is `png_zip` (default), `mp4`, or `both`. The first returns one ZIP with `frame-000001.png`, etc.; the second returns one H.264/yuv420p MP4; `both` returns one ZIP containing the PNG sequence and `animation.mp4`. Frame entry numbers are sequential output ordinals; requested Blender frame numbers come from the inclusive start/end/step range. FPS sets the output playback rate. The manifest contains one `artifacts/result` URL, MIME type, byte length and SHA-256. Downloads are streamed with `Content-Disposition: attachment`. Publication waits for strict streaming integrity checks; scene-generated content still does not prove its artistic meaning or that Python used the intended scene. The host never extracts these archives or chooses paths from their contents.
+
+Defaults and bounds:
+
+- Scene upload: finalized and owner-bound, at most **256 MiB**. Production input streams directly from the leased upload store into Docker stdin with an eight-byte length; no whole-file Buffer is assembled. The upload stays pinned while queued/running and is released after settlement, so deletion/TTL cleanup cannot race execution.
+- Frame range defaults to 1..1, step 1; indices 1..1,000,000; maximum 300 output frames. Width/height default 1080×1920; each 64..3840, at most 8,294,400 pixels. MP4 requires even dimensions. FPS 1..60 (default 30); samples 1..128 (default 8). Backend is CUDA only.
+- Streaming render runtime default **30 minutes**, operator-configurable from 1 ms to 60 minutes with `AI_MODEL_RELAY_BLENDER_STREAM_TIMEOUT_MS`; legacy inline timeout remains 60 seconds by default. Timeout includes input transfer and rendering. Separate Docker control/removal calls are bounded, and clean video verification has its own five-minute container deadline.
+- Container remains at 2 CPUs, 4 GiB memory+swap cap, 128 PIDs, no networking, no host mounts, read-only root, non-root UID/GID 10001 and default seccomp. Input staging uses 512 MiB `/tmp` tmpfs; output uses 768 MiB `/output` tmpfs; per-file cap 512 MiB. **tmpfs consumes container RAM**, not reserved disk. This intentionally does not claim multi-GB `.blend` input support or an independently quota-enforced Docker disk volume.
+- One PNG is produced at a time (at most 32 MiB), copied in 64 KiB blocks into a nonseekable ZIP stream and/or FFmpeg stdin, then deleted. All 300 frames and the complete ZIP are never accumulated in Node memory or container tmpfs. Video output is limited to 512 MiB; FFprobe inside the container checks the exact encoded frame count to reject early `-fs` termination. The combined download is limited to 3 GiB by both the runner and private artifact store. Docker stderr is drained/discarded with a 64 MiB cap; it is never returned as source/log data.
+- Artifact store reserves the maximum output **before Docker starts**; default logical limits are 12 GiB globally and 6 GiB per owner. After successful publication, accounting shrinks to the actual immutable output plus the small settings record; active jobs retain their full maximum. Queued cancellation creates no artifact reservation; confirmed failures remove their workspaces. Unconfirmed container termination keeps worker/quarantine reservations. Artifact retention is 15 minutes, with cleanup on subsequent submissions. Logical payload quotas exclude metadata/filesystem overhead and are not a free-disk-space guarantee.
+
+`src/render-blender-integrity.js` validates while bytes stream to a pending artifact-store file; failure prevents its atomic publication. It accepts only this producer's uncompressed ZIP64 stream: fixed entry names/order/count, exact local/data-descriptor/central-directory/end records, no encryption/compression, matching sizes and CRCs, no trailers or symlink entries. PNGs require exact declared RGB8 dimensions, chunk CRCs, complete chunk order, and streaming zlib output with the exact expected pixel-row byte count and valid filter bytes. APNG animation chunks (`acTL`, `fcTL`, `fdAT`) are rejected. Other ancillary chunks remain bounded opaque bytes; no host EXIF/text decoder is invoked. Deflate bombs fail when their bounded expected pixel count is exceeded. The validator uses bounded pipe/read buffers, rather than collecting an archive or full decoded image.
+
+MP4 box structure is checked while the video bytes stream into a **separate clean verifier container**. This container never executes scene code, imports Blender or receives GPU access. It has network `none`, read-only root, non-root user, no host mounts/capabilities, two CPUs, a 1 GiB memory+swap cap, 576 MiB tmpfs and a 512 MiB video file cap. FFprobe verifies exactly one H.264/yuv420p video track, exact dimensions, nominal/average FPS, decoded frame count and total duration. Every frame's presentation timestamp and duration must follow the declared constant cadence, allowing microsecond rounding and at most 1/1000-frame timing tolerance. `video-checks.py` bounds probe output while reading to 256 KiB plus one overflow-detection byte, kills overflow, and applies a two-minute subprocess deadline before decoding JSON. FFmpeg then decodes every frame with fatal-error handling. This stages only the bounded MP4, never the full ZIP/PNG sequence. Its daemon-confirmed removal is required too; unconfirmed removal fails closed. A scene writing arbitrary bytes directly to fd3 and exiting zero cannot publish a completed artifact.
+
+No recovery actions, service changes or computer restart are part of this API. Store locks and active-worker markers fail closed after interruption; an operator must independently verify the former process/container is stopped before manual reconciliation. Automatic recovery remains deferred.
+
+### Streaming HTTP validation (2026-11-29)
+
+Final image built from the checksum-verified official archive: `sha256:7bc0ada5d1fc6ec9938aff1b47427c8fbc9ba3cf9efeee10715283ed946a799d`. On Windows Docker Desktop/WSL2 with RTX3060, an isolated ephemeral HTTP server exercised actual owner-bound chunk upload/finalize, shared GPU scheduling, CUDA rendering, streaming ZIP/PNG integrity checks, independent clean-container MP4 decoding, artifact-store publication and streamed downloads. The table records image `362adfeb…` before the subsequent APNG/timing/probe-output review fixes; the final image additionally passed the same three-frame HTTP render with strict per-frame timing checks in 4.433 seconds. The current running Relay and other services were not restarted or reconfigured.
+
+| Input/output | Frames/resolution | FPS/samples | Wall time | Download bytes |
+| --- | --- | --- | --- | --- |
+| Python, PNG ZIP + MP4 | 300 × 1080×1920 | 30 / 1 | 161.937 s | 767,555,201 |
+| `.blend`, PNG ZIP + MP4 | 3 × 1080×1920 | 30 / 1 | 4.425 s | 7,933,474 |
+| Python, direct MP4 | 3 × 1080×1920 | 30 / 1 | 4.351 s | 270,517 |
+| Python, PNG ZIP | 3 × 1080×1920 | 30 / 1 | 4.309 s | 7,662,793 |
+
+These are simple own synthetic scenes, not a performance guarantee for arbitrary scenes or high sample counts. All ZIP CRCs, PNG dimensions and requested frame counts were checked without host extraction; direct MP4 dimensions/fps/frame count were independently checked with host FFprobe. The complete 300-frame artifact was additionally revalidated against the final APNG/PNG/ZIP parser and the final image's bounded cadence-aware clean video verifier in 13.085 seconds, without rerendering. Each created render/verifier container was independently confirmed absent afterward. Actual scene Python deliberately writing forged ZIP bytes or a structurally plausible invalid MP4 to fd3 and exiting zero produced failed jobs with no published artifact; all their containers were independently absent too. The bootstrap requires an available CUDA device and disables CPU fallback. GPU resource isolation is still not claimed.
+
+Run `node test/blender-stream-routes.test.js` for mocks. The mock exercises streamed input/output beyond pipe-buffer size, four queued cancellations and three failures without reservation leaks, owner access, idempotency, admission failure replay and cleanup-failure shutdown readiness. `test/blender-stream-integrity.test.js` covers fragmented valid ZIP/PNG, CRC/path/count/trailer corruption, pixel/filter bounds, deflate bombs and forged MP4 rejection; the preparation/sandbox tests cover pre-container failures, removal confirmation, timeout/cancellation, rejected create with daemon-verified absence, and daemon-loss quarantine. For real tests set `RELAY_BLENDER_STREAM_E2E=1`, `RELAY_SMOKE_DOCKER`, `RELAY_SMOKE_IMAGE`, and an existing private `RELAY_STREAM_OUTPUT` parent. Optional `RELAY_STREAM_FRAMES=300`, `RELAY_STREAM_OUTPUT_FORMAT=png_zip|mp4|both`, and `RELAY_STREAM_BLEND_INPUT=<absolute .blend>` select the case; `RELAY_STREAM_FRAUD=1` tests actual scene fd3 forgery with exit zero. `scripts/blender-blend-fixture.js` creates the small own blend fixture inside a separate networkless/read-only/no-host-mount container. The fixture generator buffers this small test fixture; the HTTP execution path streams actual uploaded scene files.
+
+## Contract and trust boundary
+
+The construction-time switch is named `labTrustedPythonOnly` for compatibility with the earlier smoke runner; the HTTP coordinator derives it exclusively from local `AI_MODEL_RELAY_BLENDER_ALLOW_PYTHON=1`. This flag is rejected in request payloads and cannot be toggled by clients. The operator configures an absolute `dockerExecutable`, an immutable local `imageId` matching `sha256:<64 lowercase hex>` and a timeout (1–3600000 ms, default 60000 for inline jobs). The legacy HTTP coordinator provides an already-opened Readable over its owner-validated inline script, not a filesystem path. The standalone legacy runner also supports an internal `openScene(workspace_id, {signal})` callback, whose caller must establish ownership; a UUID alone grants no authority. The runner never mounts or traverses host store paths. The following payload/PNG contract describes the compatible legacy path; the new upload contract is described above.
+
+Payload accepts only:
+
+```js
+{ workspace_id: '<lowercase UUID v4>', backend: 'cuda', frames: 1, size: 256, samples: 8 }
+```
+
+Frames: 1–3; square dimension: 64–512; samples: 1–32. Unknown fields and all other backends fail validation. CUDA was smoke-tested. OptiX is unavailable in the tested Docker Desktop/WSL2 configuration (error 7804, missing OptiX runtime); Eevee remains unvalidated and is rejected. Availability describes local configuration, not a fresh daemon/GPU readiness probe. The authenticated render-capabilities response includes this under `blender_sandbox`; its separate host-detection sandbox flags still describe only host probing.
+
+Input acquisition and reading are bounded to 5 seconds each, and source is limited to 256 KiB. The host only reads bytes; it never imports or evaluates scene Python. The fixed bootstrap inside the image receives a four-byte unsigned big-endian length followed by exact UTF-8 source over Docker stdin. Arbitrary Python runs only inside the container. No host bind mounts or volumes are supplied at all. This avoids Windows mount/reparsepoint output-extraction ambiguity.
+
+Output uses bounded stdout lines `RELAY_FRAME:{"index":1,"data":"<base64>"}`. Host collection is limited to 8 MiB stdout and 1 MiB stderr. Frames are limited to 2 MiB each, exact expected indices, canonical base64, complete chunk boundaries/order, every chunk CRC32, mandatory IHDR/IDAT/IEND, supported RGB/RGBA 8-bit noninterlaced headers, bounded zlib decompression with exact pixel-row byte count and valid filter bytes, and no trailers. Unknown critical chunks are rejected; all ancillary metadata is stripped before returning the PNG. Returned bytes remain untrusted: the host does not trust rendering claims emitted by the scene. A malicious scene can forge its own result bytes. Downstream publishing/preview requires the artifact layer's own validation. No tar extraction, client-selected output paths, host filesystem traversal, symlink following, or reparsepoint handling is performed by this runner.
+
+## Fixed container controls
+
+- Explicit local Docker endpoint: Windows Docker Desktop Linux engine named pipe, or Linux `/var/run/docker.sock`. No remote daemon configuration is inherited.
+- `--pull never`; operator must build and explicitly pin the immutable local image ID.
+- Non-root UID/GID 10001; read-only root filesystem; no capabilities; no-new-privileges; Docker's default seccomp (never unconfined).
+- Network `none`; no mounts of the Docker socket, credentials, store, or other host folders.
+- GPU device 0; 2 CPUs; 4 GiB memory and equal memory+swap limit; PID limit 128; shared memory 64 MiB; no core dumps; per-file size limit 16 MiB.
+- `/tmp` bounded 512 MiB tmpfs; `/output` bounded 64 MiB tmpfs; both nosuid/nodev/noexec. Container log driver `none` prevents unbounded daemon log files.
+- Docker CLI runs without a shell, with a minimal environment that excludes user Docker configuration, contexts, proxies, and credentials.
+
+GPU device access still shares the host driver and does not provide a VRAM quota or hard GPU-time preemption. This is a container boundary, not a proof against GPU/driver/kernel vulnerabilities. External host assets, arbitrary packages, network dependencies and scene files larger than the stated input limit remain outside the contract. The controls listed immediately above describe the legacy inline path; the bounded streaming tmpfs/file-size settings are listed in its own section.
+
+## Cancellation and termination
+
+The runner attaches to a previously created random-name container. Cancellation, timeout, CLI error, excess output, invalid output, and normal completion all converge on **daemon `container rm --force <generated-name>`**, which removes the entire container including scene subprocesses. Killing only `docker.exe` never counts as stopping Blender. Removal acknowledgement must succeed and name the expected container, or a fresh successful daemon inventory using the exact generated-name filter must independently show it absent. A rejected create can therefore fail cleanly when no container was created; a CLI error/error string alone never establishes absence. If absence remains uncertain, `termination_confirmed: false` is returned and further runs are rejected by quarantine.
+
+On normal render completion the runner also requires an inspected exited/not-running state, exit code zero and no OOM kill. Container removal happens before any result is returned. The smoke script independently checks that Docker inspection reports the container absent after normal completion, cancellation and timeout, including a synthetic scene that spawns `/bin/sleep`.
+
+## Build from official sources
+
+Use the supplied build script with an **operator-provided existing official archive and checksum list**; the archive is intentionally not committed to Git:
+
+```powershell
+.\sandbox\blender\build.ps1 -ArchivePath 'C:\Downloads\blender-4.5.9-linux-x64.tar.xz' -ChecksumPath 'C:\Downloads\blender-4.5.9.sha256' -BuildParent 'C:\Users\AL\Documents\Codex\dedicated-blender-builds'
+```
+
+The script checks the official-list hash and immutable pinned hash before creating a unique build context, copies the user-provided archive into that context, builds, and prints the immutable image ID. It never downloads or installs host drivers. The Dockerfile rechecks the archive hash before extraction. The longer manual equivalent is below.
+
+Build in a dedicated directory outside the repository. Copy the tracked `sandbox/blender/Dockerfile`, `.dockerignore`, `bootstrap.py`, `stream-bootstrap.py`, `verify-video.py`, and `video-checks.py` there. Download only:
+
+- [Official Blender 4.5.9 Linux x64 archive](https://download.blender.org/release/Blender4.5/blender-4.5.9-linux-x64.tar.xz)
+- [Official checksum list](https://download.blender.org/release/Blender4.5/blender-4.5.9.sha256)
+
+Expected archive SHA256: `dcdc3eca6c9825bb35a8033b689c053f3cb5a9b0cd2a61b2eac2a49436b4ad3d`. Verify against the downloaded official checksum list before building. The Dockerfile independently verifies this hash again before extraction.
+
+Pinned official base: `ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b`.
+
+```powershell
+$buildPath = 'C:\Users\AL\Documents\Codex\your-dedicated-blender-build'
+New-Item -ItemType Directory -Force -Path $buildPath | Out-Null
+Copy-Item sandbox\blender\Dockerfile,sandbox\blender\.dockerignore,sandbox\blender\bootstrap.py,sandbox\blender\stream-bootstrap.py,sandbox\blender\verify-video.py,sandbox\blender\video-checks.py -Destination $buildPath
+curl.exe --fail --location https://download.blender.org/release/Blender4.5/blender-4.5.9-linux-x64.tar.xz -o "$buildPath\blender-4.5.9-linux-x64.tar.xz"
+curl.exe --fail --location https://download.blender.org/release/Blender4.5/blender-4.5.9.sha256 -o "$buildPath\blender-4.5.9.sha256"
+$expected = ((Get-Content "$buildPath\blender-4.5.9.sha256" | Where-Object { $_ -match 'blender-4.5.9-linux-x64.tar.xz$' }) -split '\s+')[0]
+$actual = (Get-FileHash "$buildPath\blender-4.5.9-linux-x64.tar.xz" -Algorithm SHA256).Hash.ToLower()
+if ($actual -ne $expected -or $actual -ne 'dcdc3eca6c9825bb35a8033b689c053f3cb5a9b0cd2a61b2eac2a49436b4ad3d') { throw 'Blender checksum mismatch' }
+docker build --pull --tag relay-blender-prototype:4.5.9 $buildPath
+docker image inspect relay-blender-prototype:4.5.9 --format '{{.Id}}'
+```
+
+Record the returned image ID in operator configuration. The tested image on 2026-11-29 was `sha256:10f27f612c8191ce3fc150b848ea4c91f0a5b84b36f275c19b17a58730699bca`. A rebuild may have a different ID: Ubuntu library packages intentionally come from current signed official repositories, so this is a source/hash-verifiable build procedure, not a byte-for-byte reproducible distro snapshot. Do not substitute a mutable tag in runner configuration. No host driver installation or WSL OptiX library workaround is part of this build.
+
+## Validation
+
+```powershell
+node test\render-blender-sandbox.test.js
+$env:RELAY_SMOKE_DOCKER = 'C:\Program Files\Docker\Docker\resources\bin\docker.exe'
+$env:RELAY_SMOKE_IMAGE = '<immutable image ID from docker image inspect>'
+$env:RELAY_SMOKE_OUTPUT = 'C:\Users\AL\Documents\Codex\your-dedicated-smoke-output'
+node scripts\blender-sandbox-smoke.js
+```
+
+The smoke is an explicit local operator action, with an own synthetic scene; serialize it with other GPU work. On 2026-11-29, Windows Docker Desktop/WSL2 RTX3060:
+
+- Mock tests passed for strict validation, fixed arguments, absent host mounts, bounded input/output, missing/duplicate output, timeout, cancellation, whole-container removal and quarantine.
+- Real stdin-only runner: two 256×256 CUDA frames completed, `success: true`, `termination_confirmed: true`.
+- Real cancellation and real timeout against a scene spawning a sleep subprocess both returned controlled failures with `termination_confirmed: true`.
+- Independent daemon inspection confirmed **No such object** after each of the three runs. No test containers remained.
+- No reboot, host driver modification, service modification, weakened seccomp, host Python evaluation, or HTTP integration was used.
+
+The HTTP coordinator now implements owner-scoped in-memory admission, shared JobManager scheduling, validated PNG retention and cancel/shutdown forwarding. Persistent GPU scheduling/quarantine and daemon-loss/orphan recovery remain explicitly deferred. The older trusted-lab results above predate this HTTP integration.
+
+### GPU-memory-limit feature probe (2026-11-29)
+
+Official NVIDIA Toolkit 1.20.1 release notes introduce `NVIDIA_GPU_MEMORY_REQUEST` and `NVIDIA_GPU_MEMORY_LIMIT` with driver R615+: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/release-notes.html
+
+The host driver reports 617.14 and Docker Desktop advertises an NVIDIA runtime, but the installed toolkit version was not discoverable through ordinary executable paths in Docker Desktop's WSL distribution. A no-allocation container probe setting REQUEST=32/LIMIT=64 MiB started without an error, exposed no identifiable injected NVIDIA application profile, and `nvidia-smi` still reported the full 12288 MiB physical GPU. This is **not evidence that limits are enforced** (the physical-memory query alone cannot decide enforcement). No allocation/stress test or runtime/driver upgrade was performed. The runner therefore does not claim GPU memory isolation and rejects Python execution by default; operator opt-in explicitly accepts this limitation.
+
+### Post-review validation
+
+After adding the construction-time trusted-lab gate and full PNG validation, the real smoke was repeated successfully on 2026-11-29: two CUDA frames passed chunk/CRC/IDAT/inflate validation and had all ancillary metadata stripped; cancellation and timeout both confirmed full container removal including the synthetic subprocess case. These are trusted local lab results, not evidence of untrusted-Python GPU resource isolation. Default construction without the lab gate still refuses scene execution before store access or Docker invocation.
+
+The paired HTTP integration was then tested on a separate ephemeral local server, using the same immutable image: CUDA render and PNG download succeeded; a preexisting upscale held Blender queued; owner/idempotency, queued cancellation, running cancellation and runtime timeout passed. Independent Docker inspections confirmed all three created containers absent. Mock tests additionally cover malformed/oversize inputs, wrong credentials, cross-owner cancellation/download, conflicting concurrent retries, quarantine retaining the GPU slot, and shutdown waiting for removal or rejecting readiness when termination is uncertain. Run `node test/blender-routes.test.js` for mocks; set `RELAY_BLENDER_E2E=1`, `RELAY_SMOKE_DOCKER` and `RELAY_SMOKE_IMAGE` for the real test (requires Docker pipe/socket access). It neither reconfigures nor restarts the running Relay.

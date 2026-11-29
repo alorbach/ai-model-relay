@@ -11,6 +11,10 @@ const mediaAnalysis = require('./media-analysis');
 const musicAnalysis = require('./music-analysis');
 const localUpscale = require('./local-upscale');
 const localImage = require('./local-image');
+const { createRenderCapabilities } = require('./render-capabilities');
+const { createRenderUploadRoutes, renderUploadConfigFromEnv } = require('./render-upload-routes');
+const { createBlenderRoutes, blenderConfigFromEnv } = require('./render-blender-routes');
+const { attachBridgeShutdown } = require('./bridge-shutdown');
 const security = require('./security');
 const { statusPageHtml } = require('./status-page');
 const { resetTempDebugLogs } = require('./temp-debug-logs');
@@ -133,7 +137,7 @@ function sseHeaders(origin = '') {
 	if (origin) {
 		headers['Access-Control-Allow-Origin'] = origin;
 		headers['Access-Control-Allow-Credentials'] = 'true';
-		headers['Access-Control-Allow-Headers'] = 'Content-Type, X-Alorbach-Bridge-Token, X-Alorbach-Request-Id, X-Alorbach-Job-Token, X-Alorbach-Request-Hash, X-Alorbach-Upscale-Payload';
+		headers['Access-Control-Allow-Headers'] = 'Content-Type, X-Alorbach-Bridge-Token, X-Alorbach-Request-Id, X-Alorbach-Job-Token, X-Alorbach-Request-Hash, X-Alorbach-Upscale-Payload, X-Alorbach-Encode-Payload';
 		headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS';
 		headers['Access-Control-Allow-Private-Network'] = 'true';
 		headers.Vary = 'Origin';
@@ -389,7 +393,7 @@ function sendJson(res, statusCode, payload, origin, additionalHeaders = {}) {
 	if (origin) {
 		headers['Access-Control-Allow-Origin'] = origin;
 		headers['Access-Control-Allow-Credentials'] = 'true';
-		headers['Access-Control-Allow-Headers'] = 'Content-Type, X-Alorbach-Bridge-Token, X-Alorbach-Request-Id, X-Alorbach-Job-Token, X-Alorbach-Request-Hash, X-Alorbach-Upscale-Payload';
+		headers['Access-Control-Allow-Headers'] = 'Content-Type, X-Alorbach-Bridge-Token, X-Alorbach-Request-Id, X-Alorbach-Job-Token, X-Alorbach-Request-Hash, X-Alorbach-Upscale-Payload, X-Alorbach-Encode-Payload';
 		headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS';
 		headers['Access-Control-Allow-Private-Network'] = 'true';
 		headers.Vary = 'Origin';
@@ -487,6 +491,7 @@ function readBody(req, maxBytes) {
 				reject(error);
 			}
 		});
+		req.once('aborted', () => reject(new Error('Request upload was aborted.')));
 	});
 }
 
@@ -509,6 +514,7 @@ function readBinaryBody(req, maxBytes) {
 		});
 		req.on('end', () => { if (!rejected) resolve(Buffer.concat(chunks)); });
 		req.on('error', (error) => { if (!rejected) reject(error); });
+		req.once('aborted', () => reject(new Error('Binary upload was aborted.')));
 	});
 }
 
@@ -960,6 +966,16 @@ async function route(req, res, context) {
 	}
 
 	const url = new URL(req.url, 'http://127.0.0.1');
+	if (await context.renderUploads.handle(req, res, url)) return;
+	if (await context.blenderRoutes.handle(req, res, url)) return;
+	if (req.method === 'GET' && url.pathname === '/v1/relay/render/capabilities') {
+		if (rejectQueryToken(req, res, url, 'render capabilities')) return;
+		const pairedOrigin = requirePairing(req, res, bridgeSecurity);
+		if (!pairedOrigin) return;
+		if (url.search) { sendErrorJson(req, res, 400, { success: false, category: 'validation', message: 'Render capabilities accepts no query parameters.' }, pairedOrigin); return; }
+		sendJson(res, 200, { ...await context.renderCapabilities.snapshot(), blender_sandbox: context.blenderRoutes.availability() }, pairedOrigin);
+		return;
+	}
 	if (req.method === 'OPTIONS') {
 		if (STATUS_PAGE_MUTATORS.has(url.pathname)) {
 			if (url.pathname === '/v1/relay/test') {
@@ -1156,8 +1172,18 @@ async function route(req, res, context) {
 		return;
 	}
 
-	/* Dedicated signed binary path. It deliberately precedes readBody(), whose
-	 * 12 MiB JSON ceiling remains unchanged for all existing endpoints. */
+	// Uploaded-media execution is sandbox-only. Native FFmpeg restrictions do
+	// not provide OS isolation, and no sandbox backend is connected yet.
+	// Reject before either body reader, even if an encoder is injected/configured.
+	if (req.method === 'POST' && ['/v1/relay/jobs/encode', '/v1/relay/jobs/encode/cancel'].includes(url.pathname)) {
+		// All rejection paths close unread uploads, including authentication failures.
+		res.setHeader('Connection', 'close');
+		if (rejectQueryToken(req, res, url, 'encode')) return;
+		const pairedOrigin = requirePairing(req, res, bridgeSecurity);
+		if (!pairedOrigin) return;
+		sendErrorJson(req, res, 503, { success: false, category: 'configuration', code: 'sandbox_backend_unavailable', message: 'Encoding is disabled until an isolated sandbox backend is available. Host execution is not permitted.' }, pairedOrigin);
+		return;
+	}
 	if (req.method === 'POST' && url.pathname === '/v1/relay/jobs/upscale') {
 		const pairedOrigin = requirePairing(req, res, bridgeSecurity);
 		if (!pairedOrigin) return;
@@ -1565,7 +1591,6 @@ async function route(req, res, context) {
 		sendErrorJson(req, res, 400, { success: false, message: 'Signed WordPress job token, request hash, and request id are required.' }, pairedOrigin, { requestId: body.request_id });
 		return;
 	}
-
 	if (url.pathname === '/v1/chat' || url.pathname === '/v1/relay/jobs/chat') {
 		const isRelayRoute = url.pathname === '/v1/relay/jobs/chat';
 		const resolved = isRelayRoute ? relayPayloadFor(context, 'chat', body.payload || {}) : { payload: body.payload || {} };
@@ -1768,11 +1793,21 @@ function createServer(options = {}) {
 	context.backends = options.backends || null;
 	context.rebuildBackends();
 	context.statusCache = options.statusCache || createStatusCache(context, (status, capabilities) => { context.statusEvents.broadcast('status', statusPayload(context, { includePairedOrigins: true })); context.statusEvents.broadcast('capabilities', capabilitiesPayload(context)); });
+	context.renderCapabilities = options.renderCapabilities || createRenderCapabilities({ ...(options.renderTools || {}), ffmpegPath: options.encode && options.encode.executable || options.renderTools && options.renderTools.ffmpegPath, cachedCapabilities: () => context.statusCache.capabilities ? context.statusCache.capabilities() : {} });
+	context.renderUploads = createRenderUploadRoutes({ config: options.renderUploads, security: context.security, requirePairing });
+	context.blenderRoutes = createBlenderRoutes({ config: options.blenderSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads });
+	let initialRefreshTimer;
 	if (options.backgroundRefresh !== false) {
-		const initialRefreshTimer = setTimeout(() => context.statusCache.refresh(), 1000);
+		initialRefreshTimer = setTimeout(() => context.statusCache.refresh(), 1000);
 		if (typeof initialRefreshTimer.unref === 'function') initialRefreshTimer.unref();
 	}
+	let stopping = false;
 	const server = http.createServer((req, res) => {
+		if (stopping) {
+			res.writeHead(503, { Connection: 'close' });
+			res.end();
+			return;
+		}
 		route(req, res, context).catch((error) => {
 			appendLog('server', 'Unhandled route failure.', {
 				error: safeError(error),
@@ -1789,6 +1824,19 @@ function createServer(options = {}) {
 		});
 	});
 	server.jobManager = context.jobManager;
+	server.closeRenderUploads = () => context.renderUploads.close();
+	let shutdownPromise;
+	server.prepareShutdown = () => {
+		if (!shutdownPromise) {
+			stopping = true;
+			clearTimeout(initialRefreshTimer);
+			server.close();
+			server.closeAllConnections();
+			shutdownPromise = context.blenderRoutes.close().then(() => context.renderUploads.close());
+		}
+		return shutdownPromise;
+	};
+	server.on('close', () => { context.blenderRoutes.close().then(() => context.renderUploads.close()).catch(() => {}); });
 	server.on('listening', () => {
 		const address = server.address();
 		if (address && address.port) context.listenPort = address.port;
@@ -1801,6 +1849,8 @@ function startServer(options = {}) {
 	resetTempDebugLogs();
 	const server = createServer({
 		...options,
+		renderUploads: options.renderUploads !== undefined ? options.renderUploads : renderUploadConfigFromEnv(),
+		blenderSandbox: options.blenderSandbox !== undefined ? options.blenderSandbox : blenderConfigFromEnv(),
 		persistPairingFailures: options.persistPairingFailures !== false,
 	});
 	return new Promise((resolve, reject) => {
@@ -1821,10 +1871,12 @@ function startServer(options = {}) {
 	}
 	const portArg = process.argv.find((arg) => arg.indexOf('--port=') === 0);
 	const port = portArg ? Number(portArg.replace('--port=', '')) : undefined;
-	(async () => {
+	const startup = (async () => {
 		await waitForPairingCodeInitialization();
 		return startServer({ port });
-	})().then((result) => {
+	})();
+	if (typeof process.send === 'function') attachBridgeShutdown(process, startup.then(result => result.server));
+	startup.then((result) => {
 		safeProcessSend({ type: 'ready', port: result.port, pairingCode, persistentPairingCode }, { logName: 'server' });
 		process.stdout.write(PRODUCT_NAME + ' listening on http://127.0.0.1:' + result.port + '\n');
 		if (!persistentPairingCode) process.stdout.write('Pairing code: ' + pairingCode + '\n');

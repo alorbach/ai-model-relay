@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!bootstrap.py
+!stream-bootstrap.py
+!verify-video.py
+!video-checks.py
+!blender-4.5.9-linux-x64.tar.xz
