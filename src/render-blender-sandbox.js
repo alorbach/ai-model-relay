@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { inflateSync } = require('zlib');
 const { pipeline } = require('stream/promises');
-const { Transform } = require('stream');
+const { Transform, Writable } = require('stream');
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const IMAGE = /^sha256:[a-f0-9]{64}$/;
 const OUTPUT_LIMIT = 8 * 1024 * 1024;
@@ -62,11 +62,26 @@ function validate(payload) {
 	if ((typeof id !== 'string' || !UUID.test(id)) || backend !== 'cuda' || !Number.isInteger(frames) || frames < 1 || frames > 3 || !Number.isInteger(size) || size < 64 || size > 512 || !Number.isInteger(samples) || samples < 1 || samples > 32) return null;
 	return { id, frames, size, samples };
 }
-function validateStreamSettings(payload) {
+// Operator limits are separate from scene data and copied before execution.
+function sandboxLimits(value = {}) {
+	const defaults = { cpu_limit: 2, cpu_threads: 2, cpu_shares: 128, nice: 10, gpu_frame_pause_ms: 100, max_frames: 300, max_input_bytes: 256 * 1024 ** 2, memory_bytes: 5 * 1024 ** 3, max_output_bytes: 3 * 1024 ** 3 };
+	const bounds = { cpu_limit: [0.25, 8], cpu_threads: [1, 32], cpu_shares: [2, 1024], nice: [0, 19], gpu_frame_pause_ms: [0, 10000], max_frames: [1, 3600], max_input_bytes: [1024 ** 2, 8 * 1024 ** 3], memory_bytes: [5 * 1024 ** 3, 16 * 1024 ** 3], max_output_bytes: [1024 ** 2, 40 * 1024 ** 3], timeout_ms: [1, 86400000] };
+	if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid-limits');
+	const result = { ...defaults };
+	for (const [key, [min, max]] of Object.entries(bounds)) {
+		if (value[key] === undefined) continue;
+		const n = value[key];
+		if (!Number.isFinite(n) || n < min || n > max || (key === 'cpu_limit' ? !Number.isInteger(n * 4) : !Number.isSafeInteger(n))) throw new Error('invalid-limits');
+		result[key] = n;
+	}
+	if (result.max_input_bytes % (1024 ** 2) || result.memory_bytes % (1024 ** 3) || result.memory_bytes < result.max_input_bytes + 4 * 1024 ** 3) throw new Error('invalid-limits');
+	return Object.freeze(result);
+}
+function validateStreamSettings(payload, limits) {
 	if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).some(k => !['upload_id', 'input_type', 'frame_start', 'frame_end', 'frame_step', 'width', 'height', 'fps', 'samples', 'backend', 'output_format'].includes(k))) return null;
 	const { upload_id, input_type, frame_start = 1, frame_end = 1, frame_step = 1, width = 1080, height = 1920, fps = 30, samples = 8, backend = 'cuda', output_format = 'png_zip' } = payload;
 	const integer = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
-	if (!UUID.test(upload_id || '') || !['blend', 'python'].includes(input_type) || backend !== 'cuda' || !['png_zip', 'mp4', 'both'].includes(output_format) || !integer(frame_start, 1, 1000000) || !integer(frame_end, frame_start, 1000000) || !integer(frame_step, 1, 1000000) || Math.floor((frame_end - frame_start) / frame_step) + 1 > 300 || !integer(width, 64, 3840) || !integer(height, 64, 3840) || width * height > 8294400 || !integer(fps, 1, 60) || !integer(samples, 1, 128) || (output_format !== 'png_zip' && (width % 2 || height % 2))) return null;
+	if (!UUID.test(upload_id || '') || !['blend', 'python'].includes(input_type) || backend !== 'cuda' || !['png_zip', 'mp4', 'both'].includes(output_format) || !integer(frame_start, 1, 1000000) || !integer(frame_end, frame_start, 1000000) || !integer(frame_step, 1, 1000000) || Math.floor((frame_end - frame_start) / frame_step) + 1 > (limits?.max_frames ?? 300) || !integer(width, 64, 3840) || !integer(height, 64, 3840) || width * height > 8294400 || !integer(fps, 1, 60) || !integer(samples, 1, 128) || (output_format !== 'png_zip' && (width % 2 || height % 2))) return null;
 	return { upload_id, input_type, frame_start, frame_end, frame_step, width, height, fps, samples, backend, output_format };
 }
 async function readScene(openScene, id, signal) {
@@ -102,15 +117,19 @@ async function readScene(openScene, id, signal) {
 		return Buffer.concat([header, ...parts]);
 	} finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); stream.destroy(); }
 }
-function pngFrames(stdout, settings) {
+function pngFrames(stdout, settings, maxOutputBytes) {
 	const frames = new Map();
+	let outputBytes = 0;
 	for (const line of stdout.toString('utf8').split('\n')) {
 		if (!line.startsWith('RELAY_FRAME:')) continue;
 		const item = JSON.parse(line.slice(12));
 		if (!item || Object.keys(item).sort().join(',') !== 'data,index' || !Number.isInteger(item.index) || item.index < 1 || item.index > settings.frames || frames.has(item.index) || typeof item.data !== 'string' || item.data.length > 2796204 || /[^A-Za-z0-9+/=]/.test(item.data)) throw new Error('bad-frame');
 		const data = Buffer.from(item.data, 'base64');
 		if (data.toString('base64') !== item.data) throw new Error('bad-base64');
-		frames.set(item.index, validatePng(data, settings.size));
+		const validated = validatePng(data, settings.size);
+		outputBytes += validated.length;
+		if (outputBytes > maxOutputBytes) throw new Error('output-limit');
+		frames.set(item.index, validated);
 	}
 	if (frames.size !== settings.frames) throw new Error('missing-frame');
 	return [...frames].sort((a, b) => a[0] - b[0]).map(([index, data]) => ({ index, mime_type: 'image/png', data }));
@@ -122,18 +141,22 @@ function createBlenderSandbox(options = {}) {
 	const image = options.imageId || '';
 	const timeout = options.timeoutMs ?? 60000;
 	const streamTimeout = options.streamTimeoutMs ?? 1800000;
+	// An explicitly configured operator timeout is a hard ceiling. With no
+	// override, persisted profiles may use the full 24-hour supported range.
+	const streamTimeoutCap = options.streamTimeoutMs === undefined ? 86400000 : options.streamTimeoutMs;
 	const platform = options.platform || process.platform;
 	const spawnProcess = options.spawn || spawn;
 	let occupied = false;
 	let quarantined = false;
-	function cli(args, { signal, input, output, limit = 65536, duration = 10000 } = {}) {
+	function cli(args, { signal, input, output, preserveOutputOnTimeout = false, limit = 65536, duration = 10000 } = {}) {
 		return new Promise(resolve => {
 			let child, timer, finished = false, reason = '', bytes = 0, buffers = [], stderrBytes = 0, transfer = Promise.resolve();
 			// Do not wait for a killed/hung attach CLI to acknowledge cancellation.
 			// The caller must immediately stop the actual container through the daemon.
 			const stop = why => { if (!reason) reason = why; if (child) { try { child.kill('SIGKILL'); } catch {} } finish(-1); };
 			const abort = () => stop('cancelled');
-			const finish = (code) => { if (finished) return; finished = true; clearTimeout(timer); signal?.removeEventListener('abort', abort); if (reason) { child?.stdout.destroy(); child?.stdin?.destroy(); input?.destroy?.(); } Promise.resolve(transfer).catch(() => { reason = reason || 'stream_error'; }).then(() => resolve({ ok: code === 0 && !reason, code, reason, stdout: Buffer.concat(buffers) })); };
+			const outputFailure = () => stop('stream_error');
+			const finish = (code) => { if (finished) return; finished = true; clearTimeout(timer); signal?.removeEventListener('abort', abort); if (reason) { child?.stdout.destroy(); child?.stdin?.destroy(); input?.destroy?.(); } Promise.resolve(transfer).catch(() => { reason = reason || 'stream_error'; }).then(() => { output?.removeListener('error', outputFailure); resolve({ ok: code === 0 && !reason, code, reason, stdout: Buffer.concat(buffers) }); }); };
 			try {
 				// No inherited DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG, proxy, token,
 				// or user credential environment. Only the operator's default local socket.
@@ -141,7 +164,14 @@ function createBlenderSandbox(options = {}) {
 				if (input) { child.stdin.on('error', () => stop('stdin_error')); if (input[Symbol.asyncIterator]) pipeline(input, child.stdin).catch(() => stop('stdin_error')); else child.stdin.end(input); }
 				if (output) {
 					const bound = new Transform({ transform(data, encoding, done) { bytes += data.length; done(bytes > limit ? new Error('output_limit') : null, data); } });
-					transfer = pipeline(child.stdout, bound, output, { end: false });
+					if (preserveOutputOnTimeout) {
+						// Decouple attach-CLI destruction from the private artifact feed.
+						// Forward write callbacks preserve backpressure; only runStream's
+						// confirmed lifecycle result may authorize EOF at the route gate.
+						const sink = new Writable({ highWaterMark: 65536, write(data, encoding, done) { output.write(data, done); } });
+						output.once('error', outputFailure);
+						transfer = pipeline(child.stdout, bound, sink);
+					} else transfer = pipeline(child.stdout, bound, output, { end: false });
 					transfer.catch(() => stop(bytes > limit ? 'output_limit' : 'stream_error'));
 				} else child.stdout.on('data', data => { bytes += data.length; if (bytes > limit) stop('output_limit'); else buffers.push(Buffer.from(data)); });
 				child.stderr.on('data', data => { stderrBytes += data.length; if (stderrBytes > (output ? 64 : 1) * 1024 * 1024) stop('output_limit'); });
@@ -167,14 +197,17 @@ function createBlenderSandbox(options = {}) {
 	}
 	return {
 		availability() { return { operational: labTrustedPythonOnly && ['linux', 'win32'].includes(platform) && path.isAbsolute(executable) && IMAGE.test(image) && Number.isSafeInteger(timeout) && timeout >= 1 && timeout <= 3600000 && !quarantined, gpu_memory_isolated: false, cuda: 'operator_opt_in', optix: 'unavailable', eevee: 'unvalidated', host_mounts: false, quarantined }; },
-		async verifyVideo(settings, input, signal) {
+		async verifyVideo(settings, input, signal, limits = {}) {
+			let resources; try { resources = sandboxLimits(limits); } catch { input.destroy?.(); return failed('blender_operator_configuration_required'); }
+			const frameCount = Math.floor((settings.frame_end - settings.frame_start) / settings.frame_step) + 1;
+			const verificationTimeout = Math.min(resources.timeout_ms ?? 86400000, Math.max(300000, (Number.isFinite(frameCount) ? frameCount : 1) * 3000 + 180000));
 			const name = `relay-blender-verify-${crypto.randomUUID()}`;
 			let attempted = false, result = failed('blender_video_invalid');
 			try {
 				attempted = true;
-				const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--runtime', 'runc', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--cpus', '2', '--memory', '1g', '--memory-swap', '1g', '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', 'fsize=536870912:536870912', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=576m,mode=1777', '--env', 'NVIDIA_VISIBLE_DEVICES=void', '--env', `RELAY_VERIFY_SETTINGS=${JSON.stringify(settings)}`, '--entrypoint', '/usr/bin/python3', image, '/opt/relay/verify-video.py']);
+				const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--runtime', 'runc', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--cpus', String(resources.cpu_limit), '--cpu-shares', String(resources.cpu_shares), '--memory', '1g', '--memory-swap', '1g', '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', 'fsize=536870912:536870912', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=576m,mode=1777', '--env', 'NVIDIA_VISIBLE_DEVICES=void', '--env', `RELAY_VERIFY_SETTINGS=${JSON.stringify(settings)}`, '--env', `RELAY_CPU_THREADS=${resources.cpu_threads}`, '--entrypoint', '/usr/bin/nice', image, '-n', String(resources.nice), '/usr/bin/python3', '/opt/relay/verify-video.py']);
 				if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString())) throw new Error('create-failed');
-				const checked = await cli(['container', 'start', '--attach', '--interactive', name], { signal, input, limit: 128, duration: 300000 });
+				const checked = await cli(['container', 'start', '--attach', '--interactive', name], { signal, input, limit: 128, duration: verificationTimeout });
 				if (checked.ok && checked.stdout.toString().trim() === 'RELAY_VIDEO_OK') {
 					const inspected = await cli(['container', 'inspect', '--format', '{{json .State}}', name]);
 					let state; try { state = JSON.parse(inspected.stdout.toString()); } catch {}
@@ -187,10 +220,12 @@ function createBlenderSandbox(options = {}) {
 			}
 			return result;
 		},
-		async runStream(payload, session, input, output) {
-			const settings = validateStreamSettings(payload);
+		async runStream(payload, session, input, output, limits = {}) {
+			let resources; try { resources = sandboxLimits(limits); } catch { input.destroy?.(); return failed('blender_operator_configuration_required'); }
+			const settings = validateStreamSettings(payload, resources);
+			const jobTimeout = Math.min(resources.timeout_ms ?? streamTimeout, streamTimeoutCap);
 			if (!settings) return failed('blender_payload_invalid');
-			if (!this.availability().operational || !Number.isSafeInteger(streamTimeout) || streamTimeout < 1 || streamTimeout > 3600000) return failed('blender_operator_configuration_required', !quarantined);
+			if (!this.availability().operational || !Number.isSafeInteger(streamTimeoutCap) || streamTimeoutCap < 1 || streamTimeoutCap > 86400000 || !Number.isSafeInteger(jobTimeout) || jobTimeout < 1 || jobTimeout > 86400000) return failed('blender_operator_configuration_required', !quarantined);
 			if (occupied) return failed('blender_busy');
 			if (session.signal?.aborted) return failed('blender_cancelled');
 			occupied = true;
@@ -198,9 +233,9 @@ function createBlenderSandbox(options = {}) {
 			let attempted = false, result = failed('blender_sandbox_failed');
 			try {
 				attempted = true;
-				const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', '--memory', '4g', '--memory-swap', '4g', '--pids-limit', '128', '--shm-size', '64m', '--ulimit', 'core=0', '--ulimit', 'fsize=536870912:536870912', '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777', '--tmpfs', '/output:rw,nosuid,nodev,noexec,size=768m,mode=1777', '--env', `RELAY_STREAM_SETTINGS=${JSON.stringify(settings)}`, '--entrypoint', '/bin/sh', image, '-c', 'exec 3>&1; exec /opt/blender/blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python /opt/relay/stream-bootstrap.py 1>&2']);
+				const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', String(resources.cpu_limit), '--cpu-shares', String(resources.cpu_shares), '--memory', String(resources.memory_bytes), '--memory-swap', String(resources.memory_bytes), '--pids-limit', '128', '--shm-size', '64m', '--ulimit', 'core=0', '--ulimit', `fsize=${Math.max(536870912, resources.max_input_bytes)}:${Math.max(536870912, resources.max_input_bytes)}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', `/tmp:rw,nosuid,nodev,noexec,size=${resources.max_input_bytes + 512 * 1024 ** 2},mode=1777`, '--tmpfs', '/output:rw,nosuid,nodev,noexec,size=768m,mode=1777', '--env', `RELAY_STREAM_SETTINGS=${JSON.stringify(settings)}`, '--env', `RELAY_MAX_INPUT_BYTES=${settings.input_type === 'python' ? Math.min(resources.max_input_bytes, 256 * 1024 ** 2) : resources.max_input_bytes}`, '--env', `RELAY_CPU_THREADS=${resources.cpu_threads}`, '--env', `RELAY_GPU_FRAME_PAUSE_MS=${resources.gpu_frame_pause_ms}`, '--entrypoint', '/bin/sh', image, '-c', `exec 3>&1; exec /usr/bin/nice -n ${resources.nice} /opt/blender/blender --threads ${resources.cpu_threads} --background --factory-startup --disable-autoexec --python-exit-code 1 --python /opt/relay/stream-bootstrap.py 1>&2`]);
 				if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString())) throw new Error('create-failed');
-				const execution = await cli(['container', 'start', '--attach', '--interactive', name], { signal: session.signal, input, output, limit: 3 * 1024 ** 3, duration: streamTimeout });
+				const execution = await cli(['container', 'start', '--attach', '--interactive', name], { signal: session.signal, input, output, preserveOutputOnTimeout: settings.output_format === 'png_zip', limit: resources.max_output_bytes, duration: jobTimeout });
 				if (!execution.ok) result = failed(`blender_${execution.reason || 'render_failed'}`);
 				else {
 					const inspected = await cli(['container', 'inspect', '--format', '{{json .State}}', name]);
@@ -215,14 +250,16 @@ function createBlenderSandbox(options = {}) {
 			}
 			return result;
 		},
-		async run(payload, session = {}, sceneSource = openScene) {
+		async run(payload, session = {}, sceneSource = openScene, limits = {}) {
+			let resources; try { resources = sandboxLimits(limits); } catch { return failed('blender_operator_configuration_required'); }
+			const jobTimeout = Math.min(timeout, resources.timeout_ms ?? timeout);
 			const settings = validate(payload);
 			if (!settings) return failed('blender_payload_invalid');
 			// Docker does not bound GPU VRAM/time. Python can replace handlers and
 			// render settings, so only an explicit local operator lab may opt in to
 			// executing its own trusted scenes. This option is never a payload field.
 			if (!labTrustedPythonOnly) return failed('blender_untrusted_python_gpu_isolation_unavailable');
-			if (!['linux', 'win32'].includes(platform) || typeof sceneSource !== 'function' || !path.isAbsolute(executable) || !IMAGE.test(image) || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 3600000) return failed('blender_operator_configuration_required');
+			if (!['linux', 'win32'].includes(platform) || typeof sceneSource !== 'function' || !path.isAbsolute(executable) || !IMAGE.test(image) || !Number.isSafeInteger(jobTimeout) || jobTimeout < 1 || jobTimeout > 86400000) return failed('blender_operator_configuration_required');
 			if (occupied || quarantined) return failed(quarantined ? 'blender_termination_quarantined' : 'blender_busy', !quarantined);
 			if (session.signal?.aborted) return failed('blender_cancelled');
 			occupied = true;
@@ -231,22 +268,24 @@ function createBlenderSandbox(options = {}) {
 			let createAttempted = false;
 			let result;
 			try {
+				// Inline scenes keep the bootstrap's stricter 256KiB input policy.
 				const input = await readScene(sceneSource, settings.id, session.signal);
 				if (session.signal?.aborted) return failed('blender_cancelled');
 				createAttempted = true;
-				const create = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', '--memory', '4g', '--memory-swap', '4g', '--pids-limit', '128', '--shm-size', '64m', '--ulimit', 'core=0', '--ulimit', 'fsize=16777216:16777216', '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777', '--tmpfs', '/output:rw,nosuid,nodev,noexec,size=64m,mode=1777', '--env', `RELAY_FRAMES=${settings.frames}`, '--env', `RELAY_SIZE=${settings.size}`, '--env', `RELAY_SAMPLES=${settings.samples}`, '--entrypoint', '/opt/blender/blender', image, '--background', '--factory-startup', '--disable-autoexec', '--python-exit-code', '1', '--python', '/opt/relay/bootstrap.py']);
+				const create = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', String(resources.cpu_limit), '--cpu-shares', String(resources.cpu_shares), '--memory', String(resources.memory_bytes), '--memory-swap', String(resources.memory_bytes), '--pids-limit', '128', '--shm-size', '64m', '--ulimit', 'core=0', '--ulimit', 'fsize=16777216:16777216', '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777', '--tmpfs', '/output:rw,nosuid,nodev,noexec,size=64m,mode=1777', '--env', `RELAY_FRAMES=${settings.frames}`, '--env', `RELAY_SIZE=${settings.size}`, '--env', `RELAY_SAMPLES=${settings.samples}`, '--env', `RELAY_GPU_FRAME_PAUSE_MS=${resources.gpu_frame_pause_ms}`, '--entrypoint', '/usr/bin/nice', image, '-n', String(resources.nice), '/opt/blender/blender', '--threads', String(resources.cpu_threads), '--background', '--factory-startup', '--disable-autoexec', '--python-exit-code', '1', '--python', '/opt/relay/bootstrap.py']);
 				created = create.ok && /^[a-f0-9]{64}\s*$/.test(create.stdout.toString());
 				if (!created) throw new Error('create-failed');
-				const execution = await cli(['container', 'start', '--attach', '--interactive', name], { signal: session.signal, input, limit: OUTPUT_LIMIT, duration: timeout });
+				// Bound the wire/log buffer separately; base64 overhead is not PNG output.
+				const execution = await cli(['container', 'start', '--attach', '--interactive', name], { signal: session.signal, input, limit: OUTPUT_LIMIT, duration: jobTimeout });
 				if (!execution.ok) result = failed(`blender_${execution.reason || 'render_failed'}`);
 				else {
 					const inspected = await cli(['container', 'inspect', '--format', '{{json .State}}', name]);
 					let state;
 					try { state = JSON.parse(inspected.stdout.toString()); } catch {}
 					if (!inspected.ok || !state || state.Running !== false || state.Status !== 'exited' || state.ExitCode !== 0 || state.OOMKilled !== false) result = failed('blender_exit_unconfirmed');
-					else result = { success: true, backend: 'cuda', frames: pngFrames(execution.stdout, settings), termination_confirmed: true };
+					else result = { success: true, backend: 'cuda', frames: pngFrames(execution.stdout, settings, resources.max_output_bytes), termination_confirmed: true };
 				}
-			} catch { result = failed('blender_sandbox_failed'); }
+			} catch (error) { result = failed(error.message === 'output-limit' ? 'blender_output_limit' : 'blender_sandbox_failed'); }
 			finally {
 				if (createAttempted) {
 					const stopped = await removeContainer(name);

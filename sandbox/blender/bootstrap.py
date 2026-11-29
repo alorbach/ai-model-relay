@@ -1,4 +1,5 @@
 # Trusted bootstrap. The user scene script executes only inside the container.
+import time
 import bpy, base64, json, os, sys
 frames = int(os.environ['RELAY_FRAMES'])
 size = int(os.environ['RELAY_SIZE'])
@@ -35,6 +36,8 @@ scene.render.resolution_y = size
 scene.render.resolution_percentage = 100
 scene.render.image_settings.file_format = 'PNG'
 for index in range(1, frames + 1):
+    if index > 1:
+        time.sleep(int(os.environ.get('RELAY_GPU_FRAME_PAUSE_MS', '100')) / 1000)
     scene.frame_set(index)
     filename = '/output/frame-%03d.png' % index
     scene.render.filepath = filename

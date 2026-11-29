@@ -1,12 +1,13 @@
 # Operator-opted-in scene execution, exclusively inside the Docker sandbox.
 # stdout carries one opaque ZIP/MP4 download; all Blender/log output goes stderr.
 import os, sys, json, shutil, subprocess, zipfile, stat
+import time
 import bpy
 
 wire = os.fdopen(3, 'wb', buffering=0)
 settings = json.loads(os.environ['RELAY_STREAM_SETTINGS'])
 length = int.from_bytes(sys.stdin.buffer.read(8), 'big')
-if not 1 <= length <= 256 * 1024 * 1024:
+if not 1 <= length <= int(os.environ.get('RELAY_MAX_INPUT_BYTES', str(256 * 1024 * 1024))):
     raise RuntimeError('Input limit')
 filename = '/tmp/scene.blend' if settings['input_type'] == 'blend' else '/tmp/scene.py'
 with open(filename, 'xb') as target:
@@ -30,6 +31,8 @@ if not any(device.type == 'CUDA' for device in prefs.devices):
 for device in prefs.devices:
     device.use = device.type == 'CUDA'
 scene = bpy.context.scene
+scene.render.threads_mode = 'FIXED'
+scene.render.threads = int(os.environ.get('RELAY_CPU_THREADS', '2'))
 scene.render.engine = 'CYCLES'
 scene.cycles.device = 'GPU'
 scene.cycles.samples = settings['samples']
@@ -51,10 +54,13 @@ encoder = None
 if format != 'png_zip':
     encoder = subprocess.Popen(['/usr/bin/ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin',
         '-f', 'image2pipe', '-vcodec', 'png', '-framerate', str(settings['fps']), '-i', 'pipe:0',
-        '-an', '-c:v', 'libx264', '-threads', '2', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
+        '-an', '-c:v', 'libx264', '-threads', os.environ.get('RELAY_CPU_THREADS', '2'), '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
         '-fs', str(512 * 1024 * 1024), '/output/animation.mp4'], stdin=subprocess.PIPE, stdout=sys.stderr)
 count = 0
 for frame in range(settings['frame_start'], settings['frame_end'] + 1, settings['frame_step']):
+    if count:
+        # Cooperative GPU relief only between completed frames.
+        time.sleep(int(os.environ.get('RELAY_GPU_FRAME_PAUSE_MS', '100')) / 1000)
     count += 1
     scene.frame_set(frame)
     png = '/output/frame.png'

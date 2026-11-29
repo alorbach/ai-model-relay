@@ -1517,6 +1517,9 @@
 		}
 		.settings-grid > .label,
 		.settings-grid > small.muted { grid-column: 1 / -1; }
+		.blender-settings { grid-column: 1 / -1; }
+		.blender-settings > * + * { margin-top: var(--space-3); }
+		.blender-limits { padding: var(--space-3); }
 		.settings-grid > .label {
 			margin: var(--space-2) 0 0;
 			font-size: var(--fs-md);

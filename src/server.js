@@ -1795,7 +1795,7 @@ function createServer(options = {}) {
 	context.statusCache = options.statusCache || createStatusCache(context, (status, capabilities) => { context.statusEvents.broadcast('status', statusPayload(context, { includePairedOrigins: true })); context.statusEvents.broadcast('capabilities', capabilitiesPayload(context)); });
 	context.renderCapabilities = options.renderCapabilities || createRenderCapabilities({ ...(options.renderTools || {}), ffmpegPath: options.encode && options.encode.executable || options.renderTools && options.renderTools.ffmpegPath, cachedCapabilities: () => context.statusCache.capabilities ? context.statusCache.capabilities() : {} });
 	context.renderUploads = createRenderUploadRoutes({ config: options.renderUploads, security: context.security, requirePairing });
-	context.blenderRoutes = createBlenderRoutes({ config: options.blenderSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads });
+	context.blenderRoutes = createBlenderRoutes({ config: options.blenderSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, getBlenderSettings: () => context.relaySettings.settings().blender });
 	let initialRefreshTimer;
 	if (options.backgroundRefresh !== false) {
 		initialRefreshTimer = setTimeout(() => context.statusCache.refresh(), 1000);

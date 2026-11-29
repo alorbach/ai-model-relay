@@ -735,6 +735,14 @@
 			});
 			const maxConcurrent = document.getElementById('relayMaxConcurrent');
 			const runtime = { timeouts };
+			const blenderProfile = document.getElementById('blenderProfile');
+			const blenderLimits = {};
+			(fields.relayRuntimeSettings ? fields.relayRuntimeSettings.querySelectorAll('[data-blender-limit]') : []).forEach((input) => {
+				const value = input.value.trim();
+				const scale = Number(input.getAttribute('data-blender-scale') || 1);
+				blenderLimits[input.getAttribute('data-blender-limit')] = value === '' ? '' : String(Number(value) * scale);
+			});
+			const blender = blenderProfile ? { profile: blenderProfile.value, limits: blenderLimits } : null;
 			if (maxConcurrent) runtime.max_concurrent_jobs = maxConcurrent.value.trim();
 			const codexImageToolValue = (document.getElementById('relayCodexImageTool') || {}).value === 'generations' ? 'generations' : 'image_gen';
 			const payload = {
@@ -779,7 +787,7 @@
 					},
 				},
 			};
-			if (section === 'runtime') return { runtime: payload.runtime };
+			if (section === 'runtime') return Object.assign({ runtime: payload.runtime }, blender ? { blender } : {});
 			if (section === 'relay') {
 				return {
 					defaults: payload.defaults,
@@ -807,6 +815,16 @@
 		function restoreRelaySection(section, preserved) {
 			if (!preserved) return;
 			if (section === 'runtime') {
+				const blender = preserved.blender || {};
+				const blenderProfile = document.getElementById('blenderProfile');
+				if (blenderProfile && blender.profile != null) blenderProfile.value = blender.profile;
+				(fields.relayRuntimeSettings ? fields.relayRuntimeSettings.querySelectorAll('[data-blender-limit]') : []).forEach((input) => {
+					const key = input.getAttribute('data-blender-limit');
+					if (blender.limits && Object.prototype.hasOwnProperty.call(blender.limits, key)) {
+						const value = blender.limits[key];
+						input.value = value === '' ? '' : Number(value) / Number(input.getAttribute('data-blender-scale') || 1);
+					}
+				});
 				const runtime = preserved.runtime || {};
 				const maxConcurrent = document.getElementById('relayMaxConcurrent');
 				if (maxConcurrent && runtime.max_concurrent_jobs != null) maxConcurrent.value = runtime.max_concurrent_jobs;
@@ -2571,6 +2589,20 @@
 					const value = String(timeouts[key] == null ? '' : timeouts[key]);
 					if (value && (!/^\d+$/.test(value) || Number(value) < 1)) report('timeout:' + key, value, baseTimeouts[key], 'Enter a whole number of milliseconds (1 or more), or leave blank.');
 				});
+				const blender = source.blender;
+				if (blender && blender.limits) Object.keys(blender.limits).forEach((key) => {
+					const value = String(blender.limits[key]);
+					const bound = lastRelaySettingsPayload && lastRelaySettingsPayload.settings && lastRelaySettingsPayload.settings.blender_bounds && lastRelaySettingsPayload.settings.blender_bounds[key];
+					if (!bound) return;
+					const n = Number(value);
+					const steps = (n - bound.min) / bound.step;
+					if (!value || !Number.isFinite(n) || n < bound.min || n > bound.max || Math.abs(steps - Math.round(steps)) > 1e-8) {
+						errors['blender:' + key] = 'Enter a value within the range and step shown below.';
+					}
+				});
+				if (blender && blender.limits && Number(blender.limits.memory_bytes) < Number(blender.limits.max_input_bytes) + 4 * 1024 ** 3) {
+					errors['blender:memory_bytes'] = 'Container memory must be at least 4 GiB larger than the scene limit.';
+				}
 				return { errors, warnings };
 			}
 			const anthropic = source.providers && source.providers.anthropic;
@@ -2650,6 +2682,16 @@
 			if (target) target.textContent = message || 'Unsaved changes';
 		}
 
+		function blenderEffectiveMarkup(effective) {
+			if (!effective) return '';
+			if (effective.timeout_cap_valid === false) return '<p class="muted">Streaming renders are unavailable: the configured AI_MODEL_RELAY_BLENDER_STREAM_TIMEOUT_MS is invalid. Correct it and restart the Relay.</p>';
+			if (!Number.isFinite(effective.timeout_ms)) return '';
+			const cap = effective.timeout_cap_configured && Number.isFinite(effective.timeout_cap_ms)
+				? ' The environment cap is ' + effective.timeout_cap_ms + ' ms.'
+				: ' No environment timeout cap is configured.';
+			return '<p class="muted">Streaming render effective timeout for saved settings: ' + effective.timeout_ms + ' ms.' + cap + ' Unsaved changes are not reflected here.</p>';
+		}
+
 		function renderRelaySettings(payload) {
 			lastRelaySettingsPayload = payload || null;
 			const settings = payload && payload.settings || {};
@@ -2698,10 +2740,34 @@
 				{ key: 'xai_poll_interval_ms', label: 'xAI video poll interval (ms)', placeholder: '3000' },
 			];
 			if (fields.relayRuntimeSettings) {
+				const blender = settings.blender;
+				const blenderBounds = settings.blender_bounds || {};
+				const blenderFields = [
+					['timeout_ms', 'Job time limit (ms)'], ['max_frames', 'Maximum frames'],
+					['cpu_threads', 'CPU threads'], ['cpu_limit', 'CPU limit (cores)'],
+					['cpu_shares', 'CPU shares'], ['nice', 'Process nice value'],
+					['gpu_frame_pause_ms', 'Pause between frames (ms)'],
+					['max_input_bytes', 'Scene upload limit (MiB)', 1048576],
+					['memory_bytes', 'Container memory (MiB)', 1048576],
+					['max_output_bytes', 'Output limit (MiB)', 1048576],
+				];
+				const profileLabels = { quiet: 'Quiet', balanced: 'Balanced', large: 'Long jobs', custom: 'Custom' };
+				const blenderMarkup = blender && blender.limits ? [
+					'<div class="blender-settings"><h3>Blender rendering</h3><p class="muted">Settings apply to new jobs; running and queued jobs keep their original settings. Some features require an updated sandbox image as noted below.</p>' +
+					'<label class="field"><span>Render profile</span><select id="blenderProfile">' + ['balanced', 'quiet', 'large', 'custom'].map((key) => '<option value="' + key + '"' + optionAttr(key, blender.profile) + '>' + profileLabels[key] + '</option>').join('') + '</select></label>' +
+					'<p class="muted">CPU limits and priority reduce contention. CPU shares affect competition with other workloads on Linux or WSL2. Extra waiting between frames can reduce average GPU load for animations; it cannot interrupt an active frame or limit or reserve VRAM or GPU time. The pause requires an updated sandbox image. No disk throttling is applied.</p>' +
+					'<details class="settings-advanced" id="blenderAdvanced"><summary>Advanced render limits</summary><div class="settings-grid blender-limits">' + blenderFields.map(([key, label, scale = 1]) => {
+						const bound = blenderBounds[key];
+						if (!bound) return '';
+						return '<label class="field"><span>' + escapeHtml(label) + '</span><input type="number" inputmode="decimal" data-blender-limit="' + key + '" data-blender-scale="' + scale + '" data-field-key="blender:' + key + '" aria-describedby="blenderHint-' + key + ' fieldError-blender:' + key + '" min="' + bound.min / scale + '" max="' + bound.max / scale + '" step="' + bound.step / scale + '" value="' + escapeHtml(blender.limits[key] / scale) + '"><small class="muted" id="blenderHint-' + key + '">Range ' + bound.min / scale + '–' + bound.max / scale + '; step ' + bound.step / scale + '.</small>' + fieldErrorSlot('blender:' + key) + '</label>';
+					}).join('') + '</div></details>' +
+					blenderEffectiveMarkup(settings.blender_effective) +
+					'<p class="muted">Scene files use RAM-backed tmpfs. Large jobs require sufficient available Docker memory and a rebuilt sandbox image. Container memory must exceed the scene limit by at least 4 GiB. Upload and artifact storage have separate quotas: uploads default to 64 GiB globally and 32 GiB per owner (configurable); artifacts are limited to 50 GiB globally and per owner. Available space may be lower. Output can be set to at most 40 GiB. MP4 output remains limited to 512 MiB. Resolution is limited to 3840 px per dimension and 8,294,400 pixels.</p></div>',
+				] : [];
 				fields.relayRuntimeSettings.innerHTML = [
 					'<label class="field"><span>Listen port</span><input value="' + escapeHtml(payload && payload.listen_port || '') + '" disabled><small class="muted">Set ALORBACH_CODEX_BRIDGE_PORT before starting the tray app.</small></label>',
 					'<label class="field"><span>Max concurrent jobs</span><input id="relayMaxConcurrent" type="number" min="1" max="32" step="1" inputmode="numeric" data-field-key="runtime:max_concurrent_jobs" aria-describedby="fieldError-runtime:max_concurrent_jobs" value="' + escapeHtml(runtime.max_concurrent_jobs || '') + '" placeholder="2"><small class="muted">Leave blank to use ALORBACH_CODEX_MAX_CONCURRENT_JOBS.</small>' + fieldErrorSlot('runtime:max_concurrent_jobs') + '</label>',
-				].concat(timeoutFields.map((entry) => '<label class="field"><span>' + escapeHtml(entry.label) + '</span><input type="number" min="1" step="1" inputmode="numeric" data-relay-timeout="' + escapeHtml(entry.key) + '" data-field-key="timeout:' + escapeHtml(entry.key) + '" aria-describedby="fieldError-timeout:' + escapeHtml(entry.key) + '" value="' + escapeHtml(runtimeTimeouts[entry.key] || '') + '" placeholder="' + entry.placeholder + '"><small class="muted">Leave blank for the environment or code default.</small>' + fieldErrorSlot('timeout:' + entry.key) + '</label>')).join('');
+				].concat(timeoutFields.map((entry) => '<label class="field"><span>' + escapeHtml(entry.label) + '</span><input type="number" min="1" step="1" inputmode="numeric" data-relay-timeout="' + escapeHtml(entry.key) + '" data-field-key="timeout:' + escapeHtml(entry.key) + '" aria-describedby="fieldError-timeout:' + escapeHtml(entry.key) + '" value="' + escapeHtml(runtimeTimeouts[entry.key] || '') + '" placeholder="' + entry.placeholder + '"><small class="muted">Leave blank for the environment or code default.</small>' + fieldErrorSlot('timeout:' + entry.key) + '</label>')).concat(blenderMarkup).join('');
 			}
 			if (!providerFormRendered) {
 				// First successful render: the form now holds the stored settings, so Refresh detection may save and probe.
@@ -3972,6 +4038,8 @@
 			if (failedKeys.length) {
 				const message = validation.errors[failedKeys[0]];
 				if (validation.first) {
+					const details = validation.first.closest ? validation.first.closest('details') : null;
+					if (details) details.open = true;
 					const owner = validation.first.closest ? validation.first.closest('[data-provider-id]') : null;
 					if (owner) setProviderCardOpen(owner, true);
 					if (!options.quiet && typeof validation.first.focus === 'function') validation.first.focus();
@@ -3988,7 +4056,8 @@
 			}
 			const otherSection = section === 'runtime' ? 'relay' : 'runtime';
 			try {
-				const { response, payload } = await fetchJsonWithTimeout(relaySettingsUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) }, settingsPostTimeoutMs, 'Saving routing settings');
+				const postedSettings = settings.blender ? Object.assign({}, settings, { blender: { profile: settings.blender.profile, limits: Object.fromEntries(Object.entries(settings.blender.limits).map(([key, value]) => [key, Number(value)])) } }) : settings;
+				const { response, payload } = await fetchJsonWithTimeout(relaySettingsUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: postedSettings }) }, settingsPostTimeoutMs, 'Saving routing settings');
 				if (!response.ok) throw new Error(payload.message || 'Routing settings save failed');
 				// Any settings GET still in flight started before this save and may carry the old values.
 				relaySettingsSaveGeneration += 1;
@@ -5443,10 +5512,27 @@
 		// Editing a validated field re-checks it once it shows an error and on blur; every edit refreshes the dirty state.
 		function onRelaySettingsEdited(event, section, type) {
 			const target = event && event.target;
+			let presetApplied = false;
+			if (section === 'runtime' && target) {
+				if (target.id === 'blenderProfile' && type === 'change' && target.value !== 'custom') {
+					const profiles = lastRelaySettingsPayload && lastRelaySettingsPayload.settings && lastRelaySettingsPayload.settings.blender_profiles || {};
+					const limits = profiles[target.value] && profiles[target.value].limits || {};
+					fields.relayRuntimeSettings.querySelectorAll('[data-blender-limit]').forEach((input) => {
+						const key = input.getAttribute('data-blender-limit');
+						if (Object.prototype.hasOwnProperty.call(limits, key)) input.value = limits[key] / Number(input.getAttribute('data-blender-scale') || 1);
+					});
+					presetApplied = true;
+				} else if (target.getAttribute && target.getAttribute('data-blender-limit')) {
+					const profile = document.getElementById('blenderProfile');
+					if (profile) profile.value = 'custom';
+				}
+			}
 			const validated = !!(target && target.getAttribute && target.getAttribute('data-field-key'));
-			if (validated && (type === 'change' || target.getAttribute('aria-invalid') === 'true')) {
+			if (presetApplied || (validated && (type === 'change' || target.getAttribute('aria-invalid') === 'true'))) {
 				const result = validateRelaySection(section);
-				if (!Object.keys(result.errors).length) setSaveBarText(section);
+				const firstError = Object.keys(result.errors)[0];
+				setSaveBarText(section, firstError ? result.errors[firstError] : undefined);
+				if (section === 'runtime' && fields.relayRuntimeMessage) fields.relayRuntimeMessage.textContent = firstError ? result.errors[firstError] : (presetApplied ? 'Render profile selected' : 'Runtime settings edited');
 			} else if (type === 'input') {
 				setSaveBarText(section);
 			}

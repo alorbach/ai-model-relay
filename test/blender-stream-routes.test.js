@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
-const { PassThrough } = require('stream');
+const { PassThrough, Readable } = require('stream');
 const { pipeline } = require('stream/promises');
 const { spawn, spawnSync } = require('child_process');
 const { createServer } = require('../src/server');
@@ -14,6 +14,7 @@ const { createBlenderRoutes } = require('../src/render-blender-routes');
 const { JobManager } = require('../src/job-manager');
 const { png, zip } = require('./blender-stream-fixture');
 const { validateStreamSettings } = require('../src/render-blender-sandbox');
+const { validateArtifact } = require('../src/render-blender-integrity');
 const origin = 'http://127.0.0.1:8787';
 const real = process.env.RELAY_BLENDER_STREAM_E2E === '1';
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -147,7 +148,19 @@ function mockSpawn(executable, args) {
     const stat = await fs.promises.stat(destination);
     assert.strictEqual(stat.size, job.artifacts[0].size_bytes);
     assert.match(download.headers['content-disposition'], /attachment/);
-    if (!real) { assert.strictEqual(stat.size, mockZip.length); assert.strictEqual(stdinBytes, script.length + 8); assert.strictEqual(starts, 1); assert.strictEqual(removes, 1); }
+    if (!real) {
+      const archive = await fs.promises.readFile(destination);
+      await validateArtifact(Readable.from([archive]), settings);
+      let position = 0;
+      for (let frame = 0; frame < 300; frame++) {
+        const length = archive.readUInt16LE(position + 26), extra = archive.readUInt16LE(position + 28);
+        position += 30 + length + extra;
+        assert.deepStrictEqual(archive.subarray(position, position + mockPng.length), mockPng);
+        position += mockPng.length + 24;
+      }
+      assert.strictEqual(archive.readUInt32LE(position), 0x02014b50);
+      assert.strictEqual(stdinBytes, script.length + 8); assert.strictEqual(starts, 1); assert.strictEqual(removes, 1);
+    }
     else {
       if (settings.output_format === 'mp4') {
         const probe = spawnSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,nb_read_frames,r_frame_rate', '-of', 'json', destination], { encoding: 'utf8', windowsHide: true });

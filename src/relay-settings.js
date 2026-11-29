@@ -41,6 +41,74 @@ const TIMEOUT_SPECS = {
 const MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 const MAX_CONCURRENT_JOBS = 32;
 
+const BLENDER_BOUNDS = {
+	timeout_ms: { min: 1000, max: 86400000, step: 1000 },
+	max_frames: { min: 1, max: 3600, step: 1 },
+	max_input_bytes: { min: 1024 ** 2, max: 8 * 1024 ** 3, step: 1024 ** 2 },
+	max_output_bytes: { min: 1024 ** 2, max: 40 * 1024 ** 3, step: 1024 ** 2 },
+	memory_bytes: { min: 5 * 1024 ** 3, max: 16 * 1024 ** 3, step: 1024 ** 3 },
+	cpu_threads: { min: 1, max: 32, step: 1 },
+	cpu_limit: { min: 0.25, max: 8, step: 0.25 },
+	cpu_shares: { min: 2, max: 1024, step: 1 },
+	nice: { min: 0, max: 19, step: 1 },
+	gpu_frame_pause_ms: { min: 0, max: 10000, step: 1 },
+};
+const BLENDER_PROFILES = {
+	quiet: { label: 'Schonend', limits: { timeout_ms: 3600000, max_frames: 300, cpu_threads: 1, cpu_limit: 1, cpu_shares: 64, nice: 15, gpu_frame_pause_ms: 500 } },
+	balanced: { label: 'Ausgewogen', limits: { timeout_ms: 1800000, max_frames: 300, cpu_threads: 2, cpu_limit: 2, cpu_shares: 128, nice: 10, gpu_frame_pause_ms: 100 } },
+	large: { label: 'Lange Laufzeit', limits: { timeout_ms: 86400000, max_frames: 300, cpu_threads: 2, cpu_limit: 2, cpu_shares: 128, nice: 10, gpu_frame_pause_ms: 100 } },
+};
+for (const profile of Object.values(BLENDER_PROFILES)) Object.assign(profile.limits, {
+	max_input_bytes: 256 * 1024 ** 2, max_output_bytes: 3 * 1024 ** 3, memory_bytes: 5 * 1024 ** 3,
+});
+Object.assign(BLENDER_PROFILES.large.limits, { max_frames: 3600, max_input_bytes: 8 * 1024 ** 3, max_output_bytes: 40 * 1024 ** 3, memory_bytes: 16 * 1024 ** 3 });
+const BLENDER_TECHNICAL_LIMITS = {
+	max_input_bytes: 8 * 1024 ** 3, max_output_bytes: 40 * 1024 ** 3,
+	max_mp4_bytes: 512 * 1024 ** 2, max_frames: 3600, max_dimension: 3840, max_pixels: 8294400,
+	max_disk_bytes_per_job: 50 * 1024 ** 3,
+	artifact_store_max_total_bytes: 50 * 1024 ** 3,
+	artifact_store_max_owner_bytes: 50 * 1024 ** 3,
+	upload_and_artifact_quotas_shared: false,
+	container_memory_bytes: 16 * 1024 ** 3, container_tmpfs_input_bytes: 8.5 * 1024 ** 3,
+	container_tmpfs_output_bytes: 768 * 1024 ** 2,
+	multi_gb_scene_supported: true, disk_workspace_limit_configurable: false,
+};
+function invalidBlender(field) {
+	throw Object.assign(new Error('Invalid Blender setting: ' + field), { code: 'invalid_settings', field: 'blender.' + field });
+}
+function validateBlender(value) {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) invalidBlender('');
+	for (const key of Object.keys(value)) if (!['profile', 'limits'].includes(key)) invalidBlender(key);
+	if (value.profile !== undefined && !['quiet', 'balanced', 'large', 'custom'].includes(value.profile)) invalidBlender('profile');
+	if (value.limits !== undefined) {
+		if (!value.limits || typeof value.limits !== 'object' || Array.isArray(value.limits)) invalidBlender('limits');
+		for (const [key, number] of Object.entries(value.limits)) {
+			const bound = BLENDER_BOUNDS[key];
+			if (!bound || typeof number !== 'number' || !Number.isFinite(number) || number < bound.min || number > bound.max || !Number.isInteger(number / bound.step)) invalidBlender('limits.' + key);
+		}
+	}
+}
+function normalizeBlender(value, previous) {
+	let prior = { profile: 'balanced', limits: { ...BLENDER_PROFILES.balanced.limits } };
+	if (previous) {
+		try { validateBlender(previous); prior = normalizeBlender(previous); } catch { /* Invalid stored records use safe defaults. */ }
+	}
+	if (value === undefined) return prior;
+	validateBlender(value);
+	const selected = value.profile || prior.profile;
+	const base = value.profile && BLENDER_PROFILES[value.profile] ? BLENDER_PROFILES[value.profile].limits : prior.limits;
+	const limits = { ...base, ...(value.limits || {}) };
+	if (limits.memory_bytes < limits.max_input_bytes + 4 * 1024 ** 3) invalidBlender('limits.memory_bytes');
+	const profile = BLENDER_PROFILES[selected] && Object.keys(limits).every(key => limits[key] === BLENDER_PROFILES[selected].limits[key]) ? selected : 'custom';
+	return { profile, limits };
+}
+function blenderEffectiveTimeout(timeoutMs, cap) {
+	const configured = cap !== undefined;
+	const valid = !configured || (Number.isSafeInteger(cap) && cap >= 1 && cap <= 86400000);
+	return { timeout_ms: valid ? Math.min(timeoutMs, configured ? cap : 86400000) : null,
+		timeout_cap_ms: configured && Number.isFinite(cap) ? cap : null, timeout_cap_configured: configured, timeout_cap_valid: valid };
+}
+
 // OpenAI shut down Sora 2 and the Videos API on 24 Sep 2026, so a stored OpenAI Videos default falls back.
 const REMOVED_DEFAULT_PATTERN = /^(model-relay:openai-videos:|openai-video:)/i;
 
@@ -141,6 +209,7 @@ const ANTHROPIC_USD_FIELDS = [
 ];
 
 function validateSettings(next = {}) {
+	if (Object.prototype.hasOwnProperty.call(next, 'blender')) validateBlender(next.blender);
 	const providers = next && typeof next === 'object' && next.providers && typeof next.providers === 'object' ? next.providers : null;
 	const anthropic = providers && providers.anthropic && typeof providers.anthropic === 'object' ? providers.anthropic : null;
 	if (!anthropic) return;
@@ -265,6 +334,7 @@ function settings() {
 		cli_paths: normalizeCliPaths(relay.cli_paths),
 		token_defaults: normalizeTokenDefaults(relay.token_defaults),
 		runtime: normalizeRuntime(relay.runtime, emptyRuntime()),
+		blender: normalizeBlender(undefined, relay.blender),
 		providers,
 		codex_image_tool: normalizeCodexImageTool(relay.codex_image_tool),
 	};
@@ -319,6 +389,12 @@ function publicSettings() {
 		cli_paths: stored.cli_paths,
 		token_defaults: stored.token_defaults,
 		runtime: stored.runtime,
+		blender: stored.blender,
+		blender_effective: blenderEffectiveTimeout(stored.blender.limits.timeout_ms,
+			process.env.AI_MODEL_RELAY_BLENDER_STREAM_TIMEOUT_MS === undefined ? undefined : Number(process.env.AI_MODEL_RELAY_BLENDER_STREAM_TIMEOUT_MS)),
+		blender_profiles: JSON.parse(JSON.stringify(BLENDER_PROFILES)),
+		blender_bounds: JSON.parse(JSON.stringify(BLENDER_BOUNDS)),
+		blender_technical_limits: { ...BLENDER_TECHNICAL_LIMITS },
 		providers: publicProviders(stored.providers),
 		codex_image_tool: stored.codex_image_tool,
 	};
@@ -468,7 +544,8 @@ function saveSettings(next = {}) {
 		const hasRuntime = Object.prototype.hasOwnProperty.call(next, 'runtime');
 		const hasProviders = Object.prototype.hasOwnProperty.call(next, 'providers');
 		const hasCodexImageTool = Object.prototype.hasOwnProperty.call(next, 'codex_image_tool');
-		const keepExisting = hasCliPaths || hasTokenDefaults || hasRuntime || hasProviders || hasCodexImageTool;
+		const hasBlender = Object.prototype.hasOwnProperty.call(next, 'blender');
+		const keepExisting = hasCliPaths || hasTokenDefaults || hasRuntime || hasProviders || hasCodexImageTool || hasBlender;
 		const defaultsSource = hasDefaults
 			? next.defaults
 			: (keepExisting ? relay.defaults : next);
@@ -494,6 +571,7 @@ function saveSettings(next = {}) {
 				? normalizeRuntime(next.runtime, relay.runtime)
 				: normalizeRuntime(relay.runtime, emptyRuntime()),
 			providers,
+			blender: normalizeBlender(hasBlender ? next.blender : undefined, relay.blender),
 			codex_image_tool: normalizeCodexImageTool(hasCodexImageTool ? next.codex_image_tool : relay.codex_image_tool),
 		};
 		return state;
@@ -502,6 +580,11 @@ function saveSettings(next = {}) {
 }
 
 module.exports = {
+	BLENDER_BOUNDS,
+	BLENDER_PROFILES,
+	BLENDER_TECHNICAL_LIMITS,
+	normalizeBlender,
+	blenderEffectiveTimeout,
 	CLI_PATH_KEYS,
 	DEFAULTS,
 	TIMEOUT_SPECS,

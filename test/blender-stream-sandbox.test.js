@@ -34,7 +34,8 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const output = new PassThrough(); output.on('data', () => {}); output.on('error', () => {});
     const settings = { upload_id: crypto.randomUUID(), input_type: 'python', frame_end: 300, width: 1080, height: 1920 };
     let settled = false;
-    const pending = runner.runStream(settings, { signal: controller.signal }, Readable.from([Buffer.alloc(8), Buffer.from('pass')]), output).then(result => { settled = true; return result; });
+    const pending = runner.runStream(settings, { signal: controller.signal }, Readable.from([Buffer.alloc(8), Buffer.from('pass')]), output,
+      mode === 'timeout' ? { timeout_ms: 1800000 } : {}).then(result => { settled = true; return result; });
     while (!started) await wait(1);
     if (mode === 'cancel') controller.abort();
     while (!removalPending) await wait(1);

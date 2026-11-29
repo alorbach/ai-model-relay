@@ -5,6 +5,7 @@
 const { Readable, PassThrough } = require('stream');
 const { once } = require('events');
 const { createInflate } = require('zlib');
+const MAX_ARTIFACT_BYTES = 50 * 1024 ** 3;
 const CRC_TABLE = Array.from({ length: 256 }, (_, index) => {
   let crc = index;
   for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
@@ -13,7 +14,7 @@ const CRC_TABLE = Array.from({ length: 256 }, (_, index) => {
 function crcUpdate(crc, bytes) { for (const byte of bytes) crc = CRC_TABLE[(crc ^ byte) & 255] ^ (crc >>> 8); return crc >>> 0; }
 function invalid() { throw Object.assign(new Error('Invalid Blender artifact'), { code: 'BLENDER_ARTIFACT_INVALID' }); }
 class Reader {
-  constructor(stream) { this.iterator = stream[Symbol.asyncIterator](); this.buffer = Buffer.alloc(0); this.offset = 0; this.ended = false; }
+  constructor(stream, maximum = MAX_ARTIFACT_BYTES) { this.iterator = stream[Symbol.asyncIterator](); this.buffer = Buffer.alloc(0); this.offset = 0; this.ended = false; this.maximum = maximum; }
   async available() {
     while (!this.buffer.length && !this.ended) {
       const next = await this.iterator.next();
@@ -23,13 +24,13 @@ class Reader {
     return this.buffer.length;
   }
   async consume(length, onBytes) {
-    if (!Number.isSafeInteger(length) || length < 0 || length > 3 * 1024 ** 3) invalid();
+    if (!Number.isSafeInteger(length) || length < 0 || length > this.maximum) invalid();
     while (length) {
       if (!await this.available()) invalid();
       const count = Math.min(length, this.buffer.length, 65536);
       const bytes = this.buffer.subarray(0, count);
       this.buffer = this.buffer.subarray(count); this.offset += count; length -= count;
-      if (this.offset > 3 * 1024 ** 3) invalid();
+      if (this.offset > this.maximum) invalid();
       if (onBytes) await onBytes(bytes);
     }
   }
@@ -103,7 +104,7 @@ async function video(reader, settings, verifyVideo, onBytes, zipped) {
   let size = 0, boxes = 0, mdat = false, moov = false;
   async function forward(bytes) {
     size += bytes.length;
-    if (size > 512 * 1024 ** 2) invalid();
+    if (size > reader.maximum) invalid();
     await onBytes(bytes);
     if (input.destroyed) invalid();
     if (!input.write(bytes)) await Promise.race([once(input, 'drain'), checked.then(() => { invalid(); })]);
@@ -117,11 +118,11 @@ async function video(reader, settings, verifyVideo, onBytes, zipped) {
       let headerSize = 8;
       if (length === 1) {
         const extended = await reader.read(8), big = extended.readBigUInt64BE(0);
-        if (big > BigInt(512 * 1024 ** 2)) invalid();
+        if (big > BigInt(reader.maximum)) invalid();
         length = Number(big); headerSize = 16;
         await forward(header); await forward(extended);
       } else await forward(header);
-      if (length < headerSize || size + length - headerSize > 512 * 1024 ** 2) invalid();
+      if (length < headerSize || size + length - headerSize > reader.maximum) invalid();
       await reader.consume(length - headerSize, forward);
       if (type === 'moov') moov = true;
       if (type === 'mdat') { if (mdat) invalid(); mdat = true; }
@@ -143,13 +144,16 @@ async function video(reader, settings, verifyVideo, onBytes, zipped) {
     throw error;
   } finally { input.destroy(); }
 }
-async function validateArtifact(stream, settings, verifyVideo) {
-  const reader = new Reader(stream);
+async function validateArtifact(stream, settings, verifyVideo, limits = {}) {
+  const maximum = limits.max_output_bytes ?? MAX_ARTIFACT_BYTES;
+  if (!Number.isSafeInteger(maximum) || maximum < 1 || maximum > MAX_ARTIFACT_BYTES) invalid();
+  const reader = new Reader(stream, maximum);
+  const frameCount = Math.floor((settings.frame_end - settings.frame_start) / settings.frame_step) + 1;
+  if (!Number.isSafeInteger(frameCount) || frameCount < 1 || frameCount > 3600) invalid();
   if (settings.output_format === 'mp4') {
     await video(reader, settings, verifyVideo, () => {}, false);
     return;
   }
-  const frameCount = Math.floor((settings.frame_end - settings.frame_start) / settings.frame_step) + 1;
   const entries = [];
   for (let index = 0; index < frameCount + (settings.output_format === 'both' ? 1 : 0); index++) {
     const offset = reader.offset, header = await reader.read(30);
@@ -170,30 +174,43 @@ async function validateArtifact(stream, settings, verifyVideo) {
   const directoryOffset = reader.offset;
   for (const entry of entries) {
     const header = await reader.read(46);
-    const zip64Offset = header.readUInt32LE(42) === 0xffffffff;
-    if (header.readUInt32LE(0) !== 0x02014b50 || header.readUInt16LE(8) !== 8 || header.readUInt16LE(10) !== 0 || header.readUInt32LE(16) !== entry.crc || header.readUInt32LE(20) !== entry.size || header.readUInt32LE(24) !== entry.size || header.readUInt16LE(28) !== entry.name.length || header.readUInt16LE(30) !== (zip64Offset ? 12 : 0) || header.readUInt16LE(32) || header.readUInt16LE(34) || !zip64Offset && header.readUInt32LE(42) !== entry.offset) invalid();
+    const size64 = header.readUInt32LE(24) === 0xffffffff;
+    const compressed64 = header.readUInt32LE(20) === 0xffffffff;
+    const offset64 = header.readUInt32LE(42) === 0xffffffff;
+    const extraLength = (Number(size64) + Number(compressed64) + Number(offset64)) * 8;
+    if (header.readUInt32LE(0) !== 0x02014b50 || header.readUInt16LE(8) !== 8 || header.readUInt16LE(10) !== 0 || header.readUInt32LE(16) !== entry.crc ||
+        !compressed64 && header.readUInt32LE(20) !== entry.size || !size64 && header.readUInt32LE(24) !== entry.size ||
+        header.readUInt16LE(28) !== entry.name.length || header.readUInt16LE(30) !== (extraLength ? extraLength + 4 : 0) || header.readUInt16LE(32) || header.readUInt16LE(34) ||
+        !offset64 && header.readUInt32LE(42) !== entry.offset) invalid();
     if ((await reader.read(entry.name.length)).toString('ascii') !== entry.name) invalid();
     if (![0, 0x8000].includes((header.readUInt32LE(38) >>> 16) & 0xf000)) invalid();
-    if (zip64Offset) {
-      const extra = await reader.read(12);
-      if (extra.readUInt16LE(0) !== 1 || extra.readUInt16LE(2) !== 8 || extra.readBigUInt64LE(4) !== BigInt(entry.offset)) invalid();
+    if (extraLength) {
+      const extra = await reader.read(extraLength + 4);
+      if (extra.readUInt16LE(0) !== 1 || extra.readUInt16LE(2) !== extraLength) invalid();
+      let position = 4;
+      for (const [present, value] of [[size64, entry.size], [compressed64, entry.size], [offset64, entry.offset]]) {
+        if (present) { if (extra.readBigUInt64LE(position) !== BigInt(value)) invalid(); position += 8; }
+      }
     }
   }
   const directorySize = reader.offset - directoryOffset;
   let signature = await reader.read(4);
+  let hasZip64 = false;
   if (signature.readUInt32LE(0) === 0x06064b50) {
+    hasZip64 = true;
     const zip64Offset = reader.offset - 4, end64 = await reader.read(52), locator = await reader.read(20);
     if (end64.readBigUInt64LE(0) !== 44n || end64.readUInt32LE(12) || end64.readUInt32LE(16) || end64.readBigUInt64LE(20) !== BigInt(entries.length) || end64.readBigUInt64LE(28) !== BigInt(entries.length) || end64.readBigUInt64LE(36) !== BigInt(directorySize) || end64.readBigUInt64LE(44) !== BigInt(directoryOffset) || locator.readUInt32LE(0) !== 0x07064b50 || locator.readUInt32LE(4) || locator.readBigUInt64LE(8) !== BigInt(zip64Offset) || locator.readUInt32LE(16) !== 1) invalid();
     signature = await reader.read(4);
   }
   const end = Buffer.concat([signature, await reader.read(18)]);
-  if (end.readUInt32LE(0) !== 0x06054b50 || end.readUInt16LE(4) || end.readUInt16LE(6) || end.readUInt16LE(8) !== entries.length || end.readUInt16LE(10) !== entries.length || end.readUInt32LE(12) !== directorySize || end.readUInt32LE(16) !== directoryOffset || end.readUInt16LE(20) || await reader.available()) invalid();
+  const matchesEnd = (value, actual, sentinel) => value === actual || hasZip64 && value === sentinel;
+  if (end.readUInt32LE(0) !== 0x06054b50 || end.readUInt16LE(4) || end.readUInt16LE(6) || !matchesEnd(end.readUInt16LE(8), entries.length, 0xffff) || !matchesEnd(end.readUInt16LE(10), entries.length, 0xffff) || !matchesEnd(end.readUInt32LE(12), directorySize, 0xffffffff) || !matchesEnd(end.readUInt32LE(16), directoryOffset, 0xffffffff) || end.readUInt16LE(20) || await reader.available()) invalid();
 }
-function validatedArtifactStream(source, settings, verifyVideo) {
+function validatedArtifactStream(source, settings, verifyVideo, limits) {
   const feed = new PassThrough({ highWaterMark: 65536 });
   feed.on('error', () => {});
   let failure;
-  const checking = validateArtifact(feed, settings, verifyVideo);
+  const checking = validateArtifact(feed, settings, verifyVideo, limits);
   checking.catch(error => { failure = error; feed.destroy(error); source.destroy(error); });
   return Readable.from((async function* () {
     try {
