@@ -742,7 +742,12 @@
 				const scale = Number(input.getAttribute('data-blender-scale') || 1);
 				blenderLimits[input.getAttribute('data-blender-limit')] = value === '' ? '' : String(Number(value) * scale);
 			});
-			const blender = blenderProfile ? { profile: blenderProfile.value, limits: blenderLimits } : null;
+			const blenderStorage = {};
+			(fields.relayRuntimeSettings ? fields.relayRuntimeSettings.querySelectorAll('[data-blender-storage]') : []).forEach((input) => {
+				const value = input.value.trim();
+				blenderStorage[input.getAttribute('data-blender-storage')] = value === '' ? '' : String(Number(value) * Number(input.getAttribute('data-blender-scale')));
+			});
+			const blender = blenderProfile ? { profile: blenderProfile.value, limits: blenderLimits, ...(Object.keys(blenderStorage).length ? { storage: blenderStorage } : {}) } : null;
 			if (maxConcurrent) runtime.max_concurrent_jobs = maxConcurrent.value.trim();
 			const codexImageToolValue = (document.getElementById('relayCodexImageTool') || {}).value === 'generations' ? 'generations' : 'image_gen';
 			const payload = {
@@ -823,6 +828,13 @@
 					if (blender.limits && Object.prototype.hasOwnProperty.call(blender.limits, key)) {
 						const value = blender.limits[key];
 						input.value = value === '' ? '' : Number(value) / Number(input.getAttribute('data-blender-scale') || 1);
+					}
+				});
+				(fields.relayRuntimeSettings ? fields.relayRuntimeSettings.querySelectorAll('[data-blender-storage]') : []).forEach((input) => {
+					const key = input.getAttribute('data-blender-storage');
+					if (blender.storage && Object.prototype.hasOwnProperty.call(blender.storage, key)) {
+						const value = blender.storage[key];
+						input.value = value === '' ? '' : Number(value) / Number(input.getAttribute('data-blender-scale'));
 					}
 				});
 				const runtime = preserved.runtime || {};
@@ -2603,6 +2615,13 @@
 				if (blender && blender.limits && Number(blender.limits.memory_bytes) < Number(blender.limits.max_input_bytes) + 4 * 1024 ** 3) {
 					errors['blender:memory_bytes'] = 'Container memory must be at least 4 GiB larger than the scene limit.';
 				}
+				if (blender && blender.storage) {
+					[['max_total_bytes', 1024 ** 3, 4096], ['retention_ms', 3600000, 720]].forEach(([key, scale, max]) => {
+						const value = blender.storage[key];
+						const units = Number(value) / scale;
+						if (value === '' || !Number.isInteger(units) || units < 1 || units > max) errors['blender-storage:' + key] = 'Enter a whole number within the range shown below.';
+					});
+				}
 				return { errors, warnings };
 			}
 			const anthropic = source.providers && source.providers.anthropic;
@@ -2692,6 +2711,13 @@
 			return '<p class="muted">Streaming render effective timeout for saved settings: ' + effective.timeout_ms + ' ms.' + cap + ' Unsaved changes are not reflected here.</p>';
 		}
 
+		function blenderStorageMarkup(shared) {
+			return '<p class="muted">Scene files use RAM-backed tmpfs. Large jobs require sufficient available Docker memory and a rebuilt sandbox image. Container memory must be at least 4 GiB larger than the scene limit. Python scenes have an additional 256 MiB input limit.</p>' +
+				(shared ? '<p class="muted">The storage budget covers Blender upload and artifact payload reservations together. Other per-file and per-owner limits also apply. A smaller budget does not delete existing data; it blocks new reservations until enough space is available. Retention changes apply to new reservations. Metadata and filesystem overhead use additional space, and available space may be lower.</p>' : '<p class="muted">Upload and artifact storage use separate quotas. Uploads default to 64 GiB globally and 32 GiB per owner; these limits can be configured by the operator. Blender artifact storage is limited to 50 GiB globally and per owner. Available space may be lower.</p>') +
+				'<p class="muted">Expired data may remain on disk until cleanup runs. Active workers or readers can delay deletion, so expiry does not guarantee immediate disk space recovery.</p>' +
+				'<p class="muted">Output can be set to at most 40 GiB. MP4 output remains limited to 512 MiB. Resolution is limited to 3840 px per dimension and 8,294,400 pixels.</p>';
+		}
+
 		function renderRelaySettings(payload) {
 			lastRelaySettingsPayload = payload || null;
 			const settings = payload && payload.settings || {};
@@ -2752,17 +2778,19 @@
 					['max_output_bytes', 'Output limit (MiB)', 1048576],
 				];
 				const profileLabels = { quiet: 'Quiet', balanced: 'Balanced', large: 'Long jobs', custom: 'Custom' };
+				const storageFields = blender && blender.storage ? [['max_total_bytes', 'Combined storage budget (GiB)', 1024 ** 3, 4096], ['retention_ms', 'Storage retention (hours)', 3600000, 720]].map(([key, label, scale, max]) => '<label class="field"><span>' + label + '</span><input type="number" min="1" max="' + max + '" step="1" inputmode="numeric" data-blender-storage="' + key + '" data-blender-scale="' + scale + '" data-field-key="blender-storage:' + key + '" aria-describedby="fieldError-blender-storage:' + key + '" value="' + escapeHtml(blender.storage[key] / scale) + '"><small class="muted">Range 1–' + max + '.</small>' + fieldErrorSlot('blender-storage:' + key) + '</label>').join('') : '';
 				const blenderMarkup = blender && blender.limits ? [
 					'<div class="blender-settings"><h3>Blender rendering</h3><p class="muted">Settings apply to new jobs; running and queued jobs keep their original settings. Some features require an updated sandbox image as noted below.</p>' +
 					'<label class="field"><span>Render profile</span><select id="blenderProfile">' + ['balanced', 'quiet', 'large', 'custom'].map((key) => '<option value="' + key + '"' + optionAttr(key, blender.profile) + '>' + profileLabels[key] + '</option>').join('') + '</select></label>' +
-					'<p class="muted">CPU limits and priority reduce contention. CPU shares affect competition with other workloads on Linux or WSL2. Extra waiting between frames can reduce average GPU load for animations; it cannot interrupt an active frame or limit or reserve VRAM or GPU time. The pause requires an updated sandbox image. No disk throttling is applied.</p>' +
+					storageFields +
+					'<p class="muted">CPU limits and priority reduce contention. CPU shares affect competition with other workloads on Linux or WSL2. Extra waiting between frames can reduce average GPU load for animations; a single frame can still fully load the GPU. The pause cannot interrupt an active frame or limit or reserve VRAM or GPU time, and requires an updated sandbox image. No disk throttling is applied.</p>' +
 					'<details class="settings-advanced" id="blenderAdvanced"><summary>Advanced render limits</summary><div class="settings-grid blender-limits">' + blenderFields.map(([key, label, scale = 1]) => {
 						const bound = blenderBounds[key];
 						if (!bound) return '';
 						return '<label class="field"><span>' + escapeHtml(label) + '</span><input type="number" inputmode="decimal" data-blender-limit="' + key + '" data-blender-scale="' + scale + '" data-field-key="blender:' + key + '" aria-describedby="blenderHint-' + key + ' fieldError-blender:' + key + '" min="' + bound.min / scale + '" max="' + bound.max / scale + '" step="' + bound.step / scale + '" value="' + escapeHtml(blender.limits[key] / scale) + '"><small class="muted" id="blenderHint-' + key + '">Range ' + bound.min / scale + '–' + bound.max / scale + '; step ' + bound.step / scale + '.</small>' + fieldErrorSlot('blender:' + key) + '</label>';
 					}).join('') + '</div></details>' +
 					blenderEffectiveMarkup(settings.blender_effective) +
-					'<p class="muted">Scene files use RAM-backed tmpfs. Large jobs require sufficient available Docker memory and a rebuilt sandbox image. Container memory must exceed the scene limit by at least 4 GiB. Upload and artifact storage have separate quotas: uploads default to 64 GiB globally and 32 GiB per owner (configurable); artifacts are limited to 50 GiB globally and per owner. Available space may be lower. Output can be set to at most 40 GiB. MP4 output remains limited to 512 MiB. Resolution is limited to 3840 px per dimension and 8,294,400 pixels.</p></div>',
+					blenderStorageMarkup(!!blender.storage) + '</div>',
 				] : [];
 				fields.relayRuntimeSettings.innerHTML = [
 					'<label class="field"><span>Listen port</span><input value="' + escapeHtml(payload && payload.listen_port || '') + '" disabled><small class="muted">Set ALORBACH_CODEX_BRIDGE_PORT before starting the tray app.</small></label>',
@@ -4056,7 +4084,7 @@
 			}
 			const otherSection = section === 'runtime' ? 'relay' : 'runtime';
 			try {
-				const postedSettings = settings.blender ? Object.assign({}, settings, { blender: { profile: settings.blender.profile, limits: Object.fromEntries(Object.entries(settings.blender.limits).map(([key, value]) => [key, Number(value)])) } }) : settings;
+				const postedSettings = settings.blender ? Object.assign({}, settings, { blender: { profile: settings.blender.profile, limits: Object.fromEntries(Object.entries(settings.blender.limits).map(([key, value]) => [key, Number(value)])), ...(settings.blender.storage ? { storage: Object.fromEntries(Object.entries(settings.blender.storage).map(([key, value]) => [key, Number(value)])) } : {}) } }) : settings;
 				const { response, payload } = await fetchJsonWithTimeout(relaySettingsUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: postedSettings }) }, settingsPostTimeoutMs, 'Saving routing settings');
 				if (!response.ok) throw new Error(payload.message || 'Routing settings save failed');
 				// Any settings GET still in flight started before this save and may carry the old values.

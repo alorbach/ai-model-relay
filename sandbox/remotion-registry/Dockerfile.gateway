@@ -1,0 +1,9 @@
+# Build from repository root. Supply an operator-verified node image digest;
+# an omitted base image deliberately makes the build fail.
+ARG NODE_IMAGE
+FROM ${NODE_IMAGE}
+WORKDIR /opt/relay
+COPY src/safe-https-download.js ./src/safe-https-download.js
+COPY sandbox/remotion-registry/lock.cjs sandbox/remotion-registry/gateway.cjs ./sandbox/remotion-registry/
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/node", "/opt/relay/sandbox/remotion-registry/gateway.cjs"]

@@ -1,0 +1,150 @@
+{
+  "timestamp": "2026-11-29T22:11:50.972Z",
+  "image": "sha256:b3285c328517f3faf80fdd8db87cafe495535a0479dd9b72cf403217f2682b29",
+  "input_seconds": 5.23,
+  "reference_text": "Dies ist ein kurzer Test. Die Sprache wird sicher in einer Sandbox erkannt.",
+  "inference": {
+    "elapsed_ms": 2325,
+    "success": true,
+    "backend": "cuda",
+    "text": "Dizestine-Kazertest-Dice-Pratch-Word-Sicher in einer Sandboxer-Kant.",
+    "language": "de",
+    "duration": 5.23,
+    "words": [
+      {
+        "word": "Dizestine",
+        "start": 0,
+        "end": 0.98
+      },
+      {
+        "word": "-Kazertest",
+        "start": 0.98,
+        "end": 1.62
+      },
+      {
+        "word": "-Dice",
+        "start": 1.62,
+        "end": 2
+      },
+      {
+        "word": "-Pratch",
+        "start": 2,
+        "end": 2.32
+      },
+      {
+        "word": "-Word",
+        "start": 2.32,
+        "end": 2.56
+      },
+      {
+        "word": "-Sicher",
+        "start": 2.56,
+        "end": 2.88
+      },
+      {
+        "word": "in",
+        "start": 2.88,
+        "end": 3.12
+      },
+      {
+        "word": "einer",
+        "start": 3.12,
+        "end": 3.36
+      },
+      {
+        "word": "Sandboxer",
+        "start": 3.36,
+        "end": 4.2
+      },
+      {
+        "word": "-Kant.",
+        "start": 4.2,
+        "end": 4.48
+      }
+    ],
+    "segments": [
+      {
+        "text": "Dizestine-Kazertest-Dice-Pratch-Word-Sicher in einer Sandboxer-Kant.",
+        "start": 0,
+        "end": 4.48
+      }
+    ],
+    "srt": "1\n00:00:00,000 --> 00:00:04,480\nDizestine-Kazertest-Dice-Pratch-Word-Sicher in einer Sandboxer-Kant.\n",
+    "termination_confirmed": true
+  },
+  "inference_container_removed": true,
+  "state_at_abort": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 2005751,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-11-29T22:11:53.682997881Z",
+    "FinishedAt": "0001-01-01T00:00:00Z"
+  },
+  "cancel": {
+    "success": false,
+    "code": "asr_cancelled",
+    "termination_confirmed": true,
+    "elapsed_ms": 2481
+  },
+  "cancel_container_removed": true,
+  "create_specification": [
+    "container",
+    "create",
+    "--interactive",
+    "--name",
+    "relay-asr-444adad7-e538-462c-bd01-af185656d705",
+    "--pull",
+    "never",
+    "--network",
+    "none",
+    "--read-only",
+    "--user",
+    "10001:10001",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges=true",
+    "--gpus",
+    "device=0",
+    "--cpus",
+    "2",
+    "--memory",
+    "6g",
+    "--memory-swap",
+    "6g",
+    "--pids-limit",
+    "64",
+    "--ulimit",
+    "core=0",
+    "--ulimit",
+    "fsize=20971520:20971520",
+    "--stop-timeout",
+    "1",
+    "--log-driver",
+    "none",
+    "--tmpfs",
+    "/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777",
+    "--env",
+    "NVIDIA_DRIVER_CAPABILITIES=compute,utility",
+    "--env",
+    "HF_HUB_OFFLINE=1",
+    "--env",
+    "TRANSFORMERS_OFFLINE=1",
+    "--env",
+    "OMP_NUM_THREADS=2",
+    "--env",
+    "HOME=/tmp",
+    "--env",
+    "RELAY_ASR_SETTINGS={\"language\":\"de\"}",
+    "--entrypoint",
+    "/usr/bin/python3",
+    "sha256:b3285c328517f3faf80fdd8db87cafe495535a0479dd9b72cf403217f2682b29",
+    "/opt/relay/asr.py"
+  ]
+}

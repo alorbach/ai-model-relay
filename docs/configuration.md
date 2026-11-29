@@ -14,11 +14,13 @@ The listen port and the state directory are read only when the process starts an
 | `AI_MODEL_RELAY_PROVIDER_FETCH_TIMEOUT_MS` | HTTP provider fetches such as model discovery. | `60000` |
 | `AI_MODEL_RELAY_MEDIA_FETCH_TIMEOUT_MS` | Download of HTTPS media URLs for analysis. | `60000` |
 | `AI_MODEL_RELAY_CLI_PROBE_TIMEOUT_MS` | Readiness probe of each CLI. | `10000` |
-| `AI_MODEL_RELAY_FFMPEG_PATH` | Absolute FFmpeg path for read-only tool detection and internal worker configuration; Windows requires an `.exe`. Does not enable HTTP encoding: new encode routes remain disabled until a sandbox backend is available. See [Encode execution policy](local-encode.md). | not set |
+| `AI_MODEL_RELAY_FFMPEG_PATH` | Absolute FFmpeg path for read-only tool detection and internal worker configuration; Windows requires an `.exe`. This path does not enable sandboxed encoding. See [Encode coordinator](encode-coordinator.md). | not set |
 | `AI_MODEL_RELAY_BLENDER_PATH`, `AI_MODEL_RELAY_NODE_PATH`, `AI_MODEL_RELAY_REMOTION_ROOT`, `AI_MODEL_RELAY_NVIDIA_SMI` | Optional operator paths for authenticated [render-tool capability detection](render-capabilities.md). Blender portable installations require an explicit executable path. Detection does not enable sandboxed rendering. | not set |
 | `AI_MODEL_RELAY_BLENDER_SANDBOX_ENABLED`, `AI_MODEL_RELAY_BLENDER_ALLOW_PYTHON` | Both must equal `1` to allow the paired [Blender Docker sandbox API](render-blender-sandbox.md). Python opt-in accepts shared GPU VRAM risk; no host execution fallback. | disabled |
 | `AI_MODEL_RELAY_BLENDER_DOCKER`, `AI_MODEL_RELAY_BLENDER_IMAGE` | Absolute Docker CLI path and immutable local `sha256:` image ID for the Blender sandbox. No client-supplied executables/images. | not set |
 | `AI_MODEL_RELAY_BLENDER_TIMEOUT_MS` | Attached Blender runtime deadline (1–120000 ms); container creation, inspection and removal have additional bounded CLI deadlines. | `60000` |
+| `AI_MODEL_RELAY_ENCODE_*` | Operator-only Docker, immutable image, verified-image evidence and private artifact-root settings for the optional [NVENC coordinator](encode-coordinator.md). The required evidence is an operator attestation of an actual test, not an automatic probe. | disabled |
+| `AI_MODEL_RELAY_ASR_*` | Operator-only Docker, immutable image, verified-image evidence and private artifact-root settings for the optional [sandbox ASR coordinator](asr-coordinator.md). Existing ASR is separate. | disabled |
 
 ## Subscription CLIs
 

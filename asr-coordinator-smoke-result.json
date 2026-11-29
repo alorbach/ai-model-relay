@@ -1,0 +1,52 @@
+{
+  "success": true,
+  "timestamp": "2026-11-29T22:39:39.589Z",
+  "image_id": "sha256:9050d09204aaab04163b536993e3c185049bd7237c62add51959d1c5e4095904",
+  "running_relay_modified": false,
+  "user_state_accessed": false,
+  "host_asr_invoked": false,
+  "isolated_state": true,
+  "temporary_root_removed": true,
+  "fixture_sha256": "e289fb1914a2b48fef94f89611097fb4ea93a14d3dec19c8b2393bcf8130fb37",
+  "fixture_duration_seconds": 5.815,
+  "inference": {
+    "elapsed_ms": 1972,
+    "word_count": 12,
+    "segment_count": 2,
+    "normalized_reference_match": true,
+    "artifacts": [
+      {
+        "index": "json",
+        "size_bytes": 1268,
+        "sha256": "bc13fc3916160e5752fbe5c91ef852144540a543ea1734e7520074c443d96434"
+      },
+      {
+        "index": "srt",
+        "size_bytes": 466,
+        "sha256": "d4bdde713d0898f9a4b03e489c3fef7570fdb937078fd61cff971ff4b2df21e5"
+      }
+    ]
+  },
+  "auth_owner_idempotency": true,
+  "shared_budget_before_quota": {
+    "max_total_bytes": 67108864,
+    "reserved_bytes": 188056,
+    "shared": true
+  },
+  "shared_budget_rejection_before_container_create": true,
+  "cancellation": {
+    "confirmed_running_before_delete": true,
+    "termination_confirmed": true,
+    "artifacts": 0
+  },
+  "own_containers_created": 2,
+  "own_containers_removed": true,
+  "source_pins_released": true,
+  "shared_budget_final": {
+    "max_total_bytes": 67108864,
+    "reserved_bytes": 1932,
+    "shared": true
+  },
+  "all_docker_cli_children_exited": true,
+  "cleanup_errors": []
+}

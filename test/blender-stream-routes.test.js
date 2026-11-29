@@ -119,6 +119,8 @@ function mockSpawn(executable, args) {
     }
     const posted = await call(prefix, { request_id: 'stream', payload: settings });
     assert.strictEqual(posted.status, 202, JSON.stringify(posted));
+    assert.strictEqual(posted.body.job.progress.total_frames, Math.floor((settings.frame_end - settings.frame_start) / settings.frame_step) + 1);
+    if (settings.output_format !== 'png_zip') assert.strictEqual(posted.body.job.progress.percent, null);
     const replay = await call(prefix, { request_id: 'stream', payload: settings });
     assert.strictEqual(replay.body.job.id, posted.body.job.id);
     assert.strictEqual((await call('/v1/relay/render/uploads/' + uploadId, undefined, 'DELETE')).status, 409);
@@ -140,6 +142,7 @@ function mockSpawn(executable, args) {
       return;
     }
     assert.strictEqual(job.status, 'completed', JSON.stringify(job));
+    assert.deepStrictEqual(job.progress, { frames_rendered: job.progress.total_frames, total_frames: job.progress.total_frames, percent: 100 });
     assert.strictEqual(job.termination_confirmed, true);
     assert.strictEqual((await call(job.artifacts[0].url, undefined, 'GET', 'other')).status, 404);
     const destination = path.join(root, settings.output_format === 'mp4' ? 'render.mp4' : 'render.zip');

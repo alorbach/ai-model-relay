@@ -66,8 +66,9 @@ function call(port, path, body, token = 'owner', method = 'POST', extra = {}) {
     assert.strictEqual((await call(port, prefix, submit('render', 'different'))).status, 409);
     assert.strictEqual((await call(port, job.status_url, undefined, 'other', 'GET')).status, 404);
     assert.strictEqual((await call(port, job.cancel_url, undefined, 'other')).status, 404);
+    assert.strictEqual((await call(port, job.status_url, undefined, 'other', 'DELETE')).status, 404);
     const queued = await call(port, prefix, submit('queued-cancel'));
-    const queuedCancelled = await call(port, queued.body.job.cancel_url);
+    const queuedCancelled = await call(port, queued.body.job.status_url, undefined, 'owner', 'DELETE');
     assert.strictEqual(queuedCancelled.status, 200);
     assert.strictEqual(queuedCancelled.body.job.status, 'cancelled');
     assert.strictEqual((await poll(queued.body.job.status_url)).status, 'cancelled');

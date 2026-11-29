@@ -1,0 +1,43 @@
+'use strict';
+
+const fs = require('fs');
+const { spawnSync } = require('child_process');
+const { prepareInstallation } = require('./lock.cjs');
+
+function assertNoShrinkwrap(readNames = fs.readdirSync) {
+  if (readNames('.').some(name => name.toLowerCase() === 'npm-shrinkwrap.json')) {
+    throw new Error('registry-shrinkwrap-unsupported');
+  }
+}
+function install(address) {
+  if (process.platform !== 'linux' || process.cwd() !== '/tmp/project') throw new Error('registry-installer-container-required');
+  // npm-shrinkwrap.json takes precedence over package-lock.json. Reject it
+  // before reading/rebasing the lock, even if this entrypoint is reused.
+  assertNoShrinkwrap();
+  const prepared = prepareInstallation(fs.readFileSync('package.json', 'utf8'),
+    fs.readFileSync('package-lock.json', 'utf8'), address);
+  // extract_project has already rejected every .npmrc, link, credential file,
+  // and node_modules directory. No project process has run at this point.
+  fs.writeFileSync('package-lock.json', prepared.lockText, { mode: 0o600 });
+  fs.mkdirSync('/tmp/home', { mode: 0o700 });
+  const result = spawnSync('/usr/local/bin/npm', [
+    'ci', '--ignore-scripts', '--no-audit', '--no-fund', '--update-notifier=false',
+    '--userconfig=/dev/null', '--globalconfig=/dev/null', '--cache=/tmp/npm-cache',
+    `--registry=${prepared.origin}/`, '--replace-registry-host=never',
+    '--fetch-retries=0', '--fetch-timeout=30000', '--maxsockets=4', '--loglevel=silent',
+  ], {
+    cwd: '/tmp/project', shell: false, timeout: 480000, killSignal: 'SIGKILL',
+    env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp/home',
+      XDG_CACHE_HOME: '/tmp/cache', LANG: 'C.UTF-8' },
+    stdio: ['ignore', 'ignore', 'ignore'],
+  });
+  if (result.error || result.signal || result.status !== 0) throw new Error('registry-installation-failed');
+  // No untrusted file or log is sent to the host. Transfer into a new offline
+  // renderer remains a separate, unimplemented security gate.
+  process.stdout.write('{"installed":true,"render_handoff":false}\n');
+}
+if (require.main === module) {
+  try { install(process.env.RELAY_REGISTRY_GATEWAY_ADDRESS); }
+  catch { process.stderr.write('registry-installer-failed\n'); process.exitCode = 1; }
+}
+module.exports = { install, assertNoShrinkwrap };

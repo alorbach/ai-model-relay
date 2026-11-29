@@ -16,7 +16,7 @@ if (-not [System.IO.Path]::IsPathRooted($BuildParent)) { throw 'BuildParent must
 New-Item -ItemType Directory -Force -Path $BuildParent | Out-Null
 $context = Join-Path $BuildParent ('blender-build-' + [Guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $context | Out-Null
-foreach ($name in @('Dockerfile', '.dockerignore', 'bootstrap.py', 'stream-bootstrap.py', 'verify-video.py', 'video-checks.py')) {
+foreach ($name in @('Dockerfile', '.dockerignore', 'bootstrap.py', 'stream-bootstrap.py', 'project_archive.py', 'verify-video.py', 'video-checks.py')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $context $name)
 }
 Copy-Item -LiteralPath $archive -Destination (Join-Path $context 'blender-4.5.9-linux-x64.tar.xz')

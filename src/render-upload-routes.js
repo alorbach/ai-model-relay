@@ -5,7 +5,10 @@
 const fs = require('fs').promises;
 const path = require('path');
 const crypto = require('crypto');
+const { Readable } = require('stream');
 const { RenderUploadStore, MAX_CHUNK_BYTES } = require('./render-upload-store');
+const { receiveMultipartUpload, parseMultipartRequest } = require('./multipart-render-upload');
+const { createMultipartUploadLifecycle } = require('./multipart-upload-lifecycle');
 
 const PREFIX = '/v1/relay/render/uploads';
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
@@ -65,11 +68,12 @@ function send(req, res, status, body, origin, headers = {}) {
   res.end(status === 204 ? undefined : JSON.stringify(body));
 }
 
-function createRenderUploadRoutes({ config = {}, security, requirePairing }) {
+function createRenderUploadRoutes({ config = {}, security, requirePairing, storageBudget, getStorageSettings }) {
   const enabled = config.enabled === true;
   const timeoutMs = config.uploadTimeoutMs ?? 120000;
   const maxRequests = config.maxConcurrentRequests ?? 2;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600000 || !Number.isSafeInteger(maxRequests) || maxRequests < 1 || maxRequests > 8) throw new Error('Invalid render upload admission settings');
+  const multipartLifecycle = createMultipartUploadLifecycle({ timeoutMs });
   if (enabled && (config.privateRootConfirmed !== true || typeof config.root !== 'string' || !path.isAbsolute(config.root) || path.parse(path.resolve(config.root)).root === path.resolve(config.root))) {
     throw new Error('Render uploads require an absolute operator-selected private root and privateRootConfirmed: true');
   }
@@ -80,6 +84,9 @@ function createRenderUploadRoutes({ config = {}, security, requirePairing }) {
   let cleanupPending = false;
   const pendingPins = new Set();
   const activePins = new Set();
+  const pendingImports = new Set();
+  const activeImports = new Set();
+  let importRollbackFailed = false;
   function getStore() {
     if (closing) throw new Error('Upload storage unavailable');
     if (!storePromise) {
@@ -96,6 +103,7 @@ function createRenderUploadRoutes({ config = {}, security, requirePairing }) {
           root: config.root, maxFileBytes: config.maxFileBytes, maxTotalBytes: config.maxTotalBytes,
           maxPrincipalBytes: config.maxPrincipalBytes, maxUploads: config.maxUploads,
           maxPrincipalUploads: config.maxPrincipalUploads, maxChunks: config.maxChunks, ttlMs: config.ttlMs,
+          storageBudget, getTtlMs: getStorageSettings ? () => config.ttlMs ?? getStorageSettings().retention_ms : undefined,
         });
         cleanupTimer = setInterval(() => {
           if (cleanupPending || closing) return;
@@ -108,6 +116,136 @@ function createRenderUploadRoutes({ config = {}, security, requirePairing }) {
     }
     return storePromise;
   }
+
+  // Server-only streaming ingestion, shared by multipart and HTTPS imports.
+  // The existing store reserves the entire payload before any source bytes are
+  // read. A single bounded chunk is buffered to obtain its required SHA-256;
+  // awaiting each putChunk preserves backpressure and the existing disk budget.
+  const fileImports = Object.freeze({ import({ origin, token, totalBytes, sha256, stream, signal } = {}) {
+    const operation = (async () => {
+      const unavailable = () => Object.assign(new Error('Upload storage unavailable'), { code: 'STORE_CLOSED' });
+      const validateOwner = () => {
+        if (typeof token !== 'string' || !token || token.length > 4096 || token.trim() !== token ||
+            typeof origin !== 'string' || !origin || security.normalizeOrigin(origin) !== origin ||
+            !security.validateBridgeToken(origin, token)) {
+          throw Object.assign(new Error('Upload not found'), { code: 'NOT_FOUND' });
+        }
+      };
+      if (!enabled || closing || importRollbackFailed) throw unavailable();
+      validateOwner();
+      if (!Number.isSafeInteger(totalBytes) || totalBytes < 1 || typeof sha256 !== 'string' || !SHA256.test(sha256) ||
+          !(stream instanceof Readable) || (signal !== undefined && !(signal instanceof AbortSignal))) invalid();
+      if (admissions >= maxRequests) throw Object.assign(new Error('Upload admission limit exceeded'), { code: 'STORE_BUSY' });
+      admissions++;
+      const controller = new AbortController();
+      activeImports.add(controller);
+      let store;
+      let created;
+      let timer;
+      let rejectStopped;
+      const stopped = new Promise((_, reject) => { rejectStopped = reject; });
+      stopped.catch(() => {});
+      const owner = { origin, principal: `pairing:${crypto.createHash('sha256').update(token).digest('hex')}` };
+      const abortError = () => controller.signal.reason || Object.assign(new Error('Upload aborted'), { code: 'UPLOAD_ABORTED' });
+      const destroySource = () => { rejectStopped(abortError()); stream.destroy(abortError()); };
+      const cancel = () => controller.abort(Object.assign(new Error('Upload aborted'), { code: 'UPLOAD_ABORTED' }));
+      // A source can fail while initialization or a disk write is pending. Keep
+      // the error observed until its async iterator is established or destroyed.
+      const observeError = () => {};
+      stream.on('error', observeError);
+      controller.signal.addEventListener('abort', destroySource, { once: true });
+      signal?.addEventListener('abort', cancel, { once: true });
+      if (signal?.aborted) cancel();
+      const check = () => {
+        if (controller.signal.aborted) throw abortError();
+        if (closing || importRollbackFailed) throw unavailable();
+        validateOwner();
+      };
+      try {
+        check();
+        timer = setTimeout(() => controller.abort(Object.assign(new Error('Upload timed out'), { code: 'UPLOAD_TIMEOUT' })), timeoutMs);
+        timer.unref();
+        store = await getStore();
+        check();
+        await store.cleanup();
+        check();
+        const chunkBytes = Math.min(1024 * 1024, totalBytes);
+        created = await store.createImport({ ...owner, totalBytes, chunkBytes, sha256 });
+        check();
+        const request = { ...owner, id: created.id };
+        let buffer = Buffer.allocUnsafe(chunkBytes);
+        let used = 0;
+        let received = 0;
+        let index = 0;
+        const commitChunk = async () => {
+          check();
+          const bytes = buffer.subarray(0, used);
+          await store.putChunk({ ...request, index, size: used, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), stream: Readable.from([bytes]) });
+          check();
+          index++;
+          used = 0;
+        };
+        const iterator = stream[Symbol.asyncIterator]();
+        while (true) {
+          // A custom Readable may delay its destroy callback indefinitely. Do
+          // not let that block transaction rollback or retain a root lock on
+          // shutdown. The outstanding next() is observed by Promise.race and
+          // cannot perform store writes after this transaction has stopped.
+          const item = await Promise.race([iterator.next(), stopped]);
+          if (item.done) break;
+          const bytes = item.value;
+          check();
+          if (!(bytes instanceof Uint8Array)) invalid();
+          received += bytes.byteLength;
+          if (!Number.isSafeInteger(received) || received > totalBytes) throw Object.assign(new Error('Upload length mismatch'), { code: 'CHUNK_SIZE' });
+          let offset = 0;
+          while (offset < bytes.byteLength) {
+            const count = Math.min(buffer.length - used, bytes.byteLength - offset);
+            buffer.set(bytes.subarray(offset, offset + count), used);
+            used += count;
+            offset += count;
+            if (used === buffer.length) await commitChunk();
+          }
+        }
+        check();
+        if (received !== totalBytes || !stream.readableEnded) throw Object.assign(new Error('Upload length mismatch'), { code: 'CHUNK_SIZE' });
+        if (used) await commitChunk();
+        check();
+        await store.finalize(request);
+        // Revocation, disconnect and shutdown can occur during final hash/disk
+        // verification. An unreturned upload is still private and removable.
+        check();
+        const snapshot = await store.finishImport(request, { validate: check });
+        return snapshot;
+      } catch (error) {
+        stream.destroy();
+        if (created) {
+          try {
+            await store.finishImport({ ...owner, id: created.id }, { rollback: true });
+          } catch {
+            // Retain the store's reservation and fail further imports closed.
+            // Never claim rollback success or release bytes still on disk.
+            importRollbackFailed = true;
+            throw Object.assign(new Error('Upload rollback failed'), { code: 'IMPORT_ROLLBACK_FAILED' });
+          }
+        }
+        throw error;
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', cancel);
+        controller.signal.removeEventListener('abort', destroySource);
+        // Leave error observation through close: destroy(error) schedules its
+        // error event asynchronously, including for an already-aborted signal.
+        if (!stream.closed) stream.once('close', () => stream.off('error', observeError));
+        else stream.off('error', observeError);
+        activeImports.delete(controller);
+        admissions--;
+      }
+    })();
+    pendingImports.add(operation);
+    operation.then(() => pendingImports.delete(operation), () => pendingImports.delete(operation));
+    return operation;
+  } });
 
   // This capability is passed only to the in-process Blender scheduler. It never
   // exposes the store, filesystem paths, job secrets, or an HTTP download route.
@@ -189,7 +327,8 @@ function createRenderUploadRoutes({ config = {}, security, requirePairing }) {
       // rejected as well, preventing path traversal and ambiguous identifiers.
       if (url.search || rawPath !== url.pathname || rawPath.includes('%') || rawPath.includes('\\')) invalid();
       const match = ITEM.exec(rawPath);
-      if (rawPath !== PREFIX && !match) invalid();
+      const multipart = rawPath === `${PREFIX}/multipart`;
+      if (rawPath !== PREFIX && !match && !multipart) invalid();
       if (req.method === 'OPTIONS') {
         const candidate = security.normalizeOrigin(req.headers.origin || '');
         if (!candidate || candidate !== req.headers.origin || !security.getPairing(candidate)) { reply(403, 'origin_not_paired'); return true; }
@@ -210,11 +349,21 @@ function createRenderUploadRoutes({ config = {}, security, requirePairing }) {
       if (origin !== req.headers.origin) invalid();
       const principal = `pairing:${crypto.createHash('sha256').update(token).digest('hex')}`;
       const owner = { origin, principal, ...(match ? { id: match[1] } : {}) };
-      const action = rawPath === PREFIX && req.method === 'POST' ? 'create' : match && !match[2] && match[3] === undefined && req.method === 'GET' ? 'status' : match && match[3] !== undefined && req.method === 'PUT' ? 'chunk' : match && match[2] && req.method === 'POST' ? 'complete' : match && !match[2] && match[3] === undefined && req.method === 'DELETE' ? 'remove' : '';
+      const action = multipart && req.method === 'POST' ? 'multipart' : rawPath === PREFIX && req.method === 'POST' ? 'create' : match && !match[2] && match[3] === undefined && req.method === 'GET' ? 'status' : match && match[3] !== undefined && req.method === 'PUT' ? 'chunk' : match && match[2] && req.method === 'POST' ? 'complete' : match && !match[2] && match[3] === undefined && req.method === 'DELETE' ? 'remove' : '';
       if (!action) { reply(405, 'method_not_allowed'); return true; }
+      if (action === 'multipart' && importRollbackFailed) { reply(503, 'upload_storage_unavailable'); return true; }
       if (admissions >= maxRequests) { reply(429, 'upload_busy'); return true; }
       admissions++;
       admitted = true;
+      if (action === 'multipart') {
+        parseMultipartRequest(req);
+        await multipartLifecycle.run(req, res, async signal => {
+          const store = await getStore();
+          const upload = await receiveMultipartUpload({ req, store, owner, signal });
+          send(req, res, 201, { success: true, upload }, origin);
+        });
+        return true;
+      }
       req.once('aborted', onAborted);
       timer = setTimeout(() => { timedOut = true; req.destroy(); }, timeoutMs);
       timer.unref();
@@ -256,6 +405,7 @@ function createRenderUploadRoutes({ config = {}, security, requirePairing }) {
       }
       send(req, res, action === 'create' ? 201 : 200, { success: true, upload: result }, origin);
     } catch (error) {
+      if (error.code === 'IMPORT_ROLLBACK_FAILED') importRollbackFailed = true;
       if (!aborted && !res.destroyed && !res.writableEnded) {
         const [status, code] = timedOut ? [408, 'upload_timeout'] : (ERRORS[error.code] || [503, 'upload_storage_unavailable']);
         reply(status, code);
@@ -272,9 +422,19 @@ function createRenderUploadRoutes({ config = {}, security, requirePairing }) {
   function close() {
     if (!closePromise) {
       closing = true;
+      for (const controller of activeImports) controller.abort(Object.assign(new Error('Upload storage closed'), { code: 'STORE_CLOSED' }));
       closePromise = (async () => {
+        const multipartOutcomes = await multipartLifecycle.close();
+        if (multipartOutcomes.some(outcome => outcome.status === 'rejected' && outcome.reason?.code === 'IMPORT_ROLLBACK_FAILED')) importRollbackFailed = true;
+        await Promise.allSettled([...pendingImports]);
         await Promise.allSettled([...pendingPins]);
         await Promise.all([...activePins].map(lease => lease.release()));
+        if (importRollbackFailed) {
+          clearInterval(cleanupTimer);
+          // A failed rollback retains its import hold and reservation. Keep the
+          // owner lock and reject readiness until operator recovery succeeds.
+          throw Object.assign(new Error('Upload rollback failed'), { code: 'IMPORT_ROLLBACK_FAILED' });
+        }
         if (storePromise) {
           let store;
           try { store = await storePromise; } catch { return; }
@@ -285,7 +445,7 @@ function createRenderUploadRoutes({ config = {}, security, requirePairing }) {
     }
     return closePromise;
   }
-  return { handle, close, blenderUploads };
+  return { handle, close, blenderUploads, fileImports, initializeStorage: () => enabled ? getStore() : Promise.resolve() };
 }
 
 module.exports = { createRenderUploadRoutes, renderUploadConfigFromEnv };

@@ -40,6 +40,11 @@ const TIMEOUT_SPECS = {
 
 const MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 const MAX_CONCURRENT_JOBS = 32;
+const BLENDER_STORAGE_DEFAULTS = { max_total_bytes: 50 * 1024 ** 3, retention_ms: 24 * 60 * 60 * 1000 };
+const BLENDER_STORAGE_BOUNDS = {
+	max_total_bytes: { min: 1024 ** 3, max: 4096 * 1024 ** 3, step: 1024 ** 3 },
+	retention_ms: { min: 3600000, max: 30 * 24 * 3600000, step: 3600000 },
+};
 
 const BLENDER_BOUNDS = {
 	timeout_ms: { min: 1000, max: 86400000, step: 1000 },
@@ -68,17 +73,24 @@ const BLENDER_TECHNICAL_LIMITS = {
 	max_disk_bytes_per_job: 50 * 1024 ** 3,
 	artifact_store_max_total_bytes: 50 * 1024 ** 3,
 	artifact_store_max_owner_bytes: 50 * 1024 ** 3,
-	upload_and_artifact_quotas_shared: false,
+	upload_and_artifact_quotas_shared: true,
 	container_memory_bytes: 16 * 1024 ** 3, container_tmpfs_input_bytes: 8.5 * 1024 ** 3,
 	container_tmpfs_output_bytes: 768 * 1024 ** 2,
-	multi_gb_scene_supported: true, disk_workspace_limit_configurable: false,
+	multi_gb_scene_supported: true, disk_workspace_limit_configurable: true,
 };
 function invalidBlender(field) {
 	throw Object.assign(new Error('Invalid Blender setting: ' + field), { code: 'invalid_settings', field: 'blender.' + field });
 }
 function validateBlender(value) {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) invalidBlender('');
-	for (const key of Object.keys(value)) if (!['profile', 'limits'].includes(key)) invalidBlender(key);
+	for (const key of Object.keys(value)) if (!['profile', 'limits', 'storage'].includes(key)) invalidBlender(key);
+	if (value.storage !== undefined) {
+		if (!value.storage || typeof value.storage !== 'object' || Array.isArray(value.storage)) invalidBlender('storage');
+		for (const [key, number] of Object.entries(value.storage)) {
+			const bound = BLENDER_STORAGE_BOUNDS[key];
+			if (!bound || !Number.isSafeInteger(number) || number < bound.min || number > bound.max || number % bound.step) invalidBlender('storage.' + key);
+		}
+	}
 	if (value.profile !== undefined && !['quiet', 'balanced', 'large', 'custom'].includes(value.profile)) invalidBlender('profile');
 	if (value.limits !== undefined) {
 		if (!value.limits || typeof value.limits !== 'object' || Array.isArray(value.limits)) invalidBlender('limits');
@@ -89,7 +101,7 @@ function validateBlender(value) {
 	}
 }
 function normalizeBlender(value, previous) {
-	let prior = { profile: 'balanced', limits: { ...BLENDER_PROFILES.balanced.limits } };
+	let prior = { profile: 'balanced', limits: { ...BLENDER_PROFILES.balanced.limits }, storage: { ...BLENDER_STORAGE_DEFAULTS } };
 	if (previous) {
 		try { validateBlender(previous); prior = normalizeBlender(previous); } catch { /* Invalid stored records use safe defaults. */ }
 	}
@@ -100,7 +112,7 @@ function normalizeBlender(value, previous) {
 	const limits = { ...base, ...(value.limits || {}) };
 	if (limits.memory_bytes < limits.max_input_bytes + 4 * 1024 ** 3) invalidBlender('limits.memory_bytes');
 	const profile = BLENDER_PROFILES[selected] && Object.keys(limits).every(key => limits[key] === BLENDER_PROFILES[selected].limits[key]) ? selected : 'custom';
-	return { profile, limits };
+	return { profile, limits, storage: { ...prior.storage, ...(value.storage || {}) } };
 }
 function blenderEffectiveTimeout(timeoutMs, cap) {
 	const configured = cap !== undefined;
@@ -394,6 +406,7 @@ function publicSettings() {
 			process.env.AI_MODEL_RELAY_BLENDER_STREAM_TIMEOUT_MS === undefined ? undefined : Number(process.env.AI_MODEL_RELAY_BLENDER_STREAM_TIMEOUT_MS)),
 		blender_profiles: JSON.parse(JSON.stringify(BLENDER_PROFILES)),
 		blender_bounds: JSON.parse(JSON.stringify(BLENDER_BOUNDS)),
+		blender_storage_bounds: JSON.parse(JSON.stringify(BLENDER_STORAGE_BOUNDS)),
 		blender_technical_limits: { ...BLENDER_TECHNICAL_LIMITS },
 		providers: publicProviders(stored.providers),
 		codex_image_tool: stored.codex_image_tool,
@@ -581,6 +594,8 @@ function saveSettings(next = {}) {
 
 module.exports = {
 	BLENDER_BOUNDS,
+	BLENDER_STORAGE_DEFAULTS,
+	BLENDER_STORAGE_BOUNDS,
 	BLENDER_PROFILES,
 	BLENDER_TECHNICAL_LIMITS,
 	normalizeBlender,

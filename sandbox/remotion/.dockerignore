@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!package.json
+!package-lock.json
+!bootstrap.py
+!project_zip.py
+!render.cjs
+!gpu.cjs

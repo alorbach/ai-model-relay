@@ -3,13 +3,15 @@
 import os, sys, json, shutil, subprocess, zipfile, stat
 import time
 import bpy
+sys.path.insert(0, '/opt/relay')
+from project_archive import extract_project, verify_project_references
 
 wire = os.fdopen(3, 'wb', buffering=0)
 settings = json.loads(os.environ['RELAY_STREAM_SETTINGS'])
 length = int.from_bytes(sys.stdin.buffer.read(8), 'big')
 if not 1 <= length <= int(os.environ.get('RELAY_MAX_INPUT_BYTES', str(256 * 1024 * 1024))):
     raise RuntimeError('Input limit')
-filename = '/tmp/scene.blend' if settings['input_type'] == 'blend' else '/tmp/scene.py'
+filename = {'blend': '/tmp/scene.blend', 'python': '/tmp/scene.py', 'project_zip': '/tmp/project.zip'}[settings['input_type']]
 with open(filename, 'xb') as target:
     remaining = length
     while remaining:
@@ -18,7 +20,11 @@ with open(filename, 'xb') as target:
             raise RuntimeError('Truncated input')
         target.write(block)
         remaining -= len(block)
-if settings['input_type'] == 'blend':
+if settings['input_type'] == 'project_zip':
+    filename = extract_project(filename, '/tmp/project', settings['project_file'], int(os.environ['RELAY_MAX_INPUT_BYTES']))
+    bpy.ops.wm.open_mainfile(filepath=filename, load_ui=False, use_scripts=False)
+    verify_project_references(bpy, '/tmp/project')
+elif settings['input_type'] == 'blend':
     bpy.ops.wm.open_mainfile(filepath=filename, load_ui=False, use_scripts=False)
 else:
     with open(filename, 'rb') as source:

@@ -108,6 +108,9 @@ class RenderUploadStore {
   constructor(options = {}) {
     if (typeof options.root !== 'string' || !path.isAbsolute(options.root)) fail('INVALID_ARGUMENT', 'An absolute private storage root is required');
     this.root = path.resolve(options.root);
+    this.storageBudget = options.storageBudget;
+    this.budgetScope = `uploads:${this.root}`;
+    this.getTtlMs = options.getTtlMs || (() => this.limits.ttlMs);
     this.limits = {
       maxFileBytes: options.maxFileBytes ?? 32 * 1024 ** 3,
       maxTotalBytes: options.maxTotalBytes ?? 64 * 1024 ** 3,
@@ -179,6 +182,7 @@ class RenderUploadStore {
           if (pin.capabilityHash !== digest(jobSecret(this, pin.jobId))) fail('CORRUPT_STORE', 'Invalid job lease identity');
         }
       }
+      this.storageBudget?.recover(this.budgetScope, [...this.entries.values()].map(entry => [entry.id, entry.totalBytes]), () => this.cleanup());
       this.closed = false;
     } catch (error) {
       await this.lock.close();
@@ -263,11 +267,11 @@ class RenderUploadStore {
     return result;
   }
 
-  _entry({ id, principal, origin }, allowExpired = false) {
+  _entry({ id, principal, origin }, allowExpired = false, allowDeleting = false) {
     if (typeof id !== 'string' || !ID.test(id)) fail('NOT_FOUND', 'Upload not found');
     const key = binding(principal, origin);
     const entry = this.entries.get(id);
-    if (!entry || entry.principalHash !== key.principalHash || entry.originHash !== key.originHash) fail('NOT_FOUND', 'Upload not found');
+    if (!entry || (entry.deleting && !allowDeleting) || entry.principalHash !== key.principalHash || entry.originHash !== key.originHash) fail('NOT_FOUND', 'Upload not found');
     if (!allowExpired && entry.expiresAt <= Date.now()) fail('UPLOAD_EXPIRED', 'Upload expired');
     return entry;
   }
@@ -387,7 +391,17 @@ class RenderUploadStore {
     });
   }
 
-  create({ principal, origin, totalBytes, chunkBytes = MAX_CHUNK_BYTES, sha256 }) {
+  create(request) { return this._create(request, false); }
+
+  // Internal ingestion lifetime, separate from completed-upload job leases.
+  // Mint the hold atomically with allocation: even cleanup queued immediately
+  // behind create cannot reclaim an active transfer. Holds are not persisted;
+  // operator crash recovery treats interrupted uploads as ordinary incomplete
+  // uploads. Reservation, ownership, hash and TTL checks remain unchanged.
+  createImport(request) { return this._create(request, true); }
+
+  async _create({ principal, origin, totalBytes, chunkBytes = MAX_CHUNK_BYTES, sha256 }, importing) {
+    if (this.storageBudget) await this.storageBudget.prepareReservation();
     return this._run(async () => {
       const key = binding(principal, origin);
       integer(totalBytes, 1, this.limits.maxFileBytes, 'totalBytes');
@@ -395,15 +409,50 @@ class RenderUploadStore {
       if (typeof sha256 !== 'string' || !HASH.test(sha256)) fail('INVALID_ARGUMENT', 'Invalid SHA-256');
       if (Math.ceil(totalBytes / chunkBytes) > this.limits.maxChunks) fail('LIMIT_EXCEEDED', 'Chunk count limit exceeded');
       const createdAt = Date.now();
-      const meta = { version: 1, id: crypto.randomUUID(), ...key, totalBytes, chunkBytes, sha256, createdAt, expiresAt: createdAt + this.limits.ttlMs };
+      const meta = { version: 1, id: crypto.randomUUID(), ...key, totalBytes, chunkBytes, sha256, createdAt, expiresAt: createdAt + this.getTtlMs() };
       integer(meta.expiresAt, createdAt, Number.MAX_SAFE_INTEGER, 'expiresAt');
       this._checkBudget(meta);
       const directory = path.join(this.root, meta.id);
-      await fsp.mkdir(directory, { mode: 0o700 });
-      try { await atomicWrite(directory, 'meta.json', JSON.stringify(meta)); }
-      catch (error) { await fsp.rm(directory, { recursive: true, force: true }); throw error; }
-      const entry = { ...meta, hashes: [], complete: false, readers: 0, leases: new Map() };
+      this.storageBudget?.charge(this.budgetScope, meta.id, meta.totalBytes);
+      try {
+        await fsp.mkdir(directory, { mode: 0o700 });
+        await atomicWrite(directory, 'meta.json', JSON.stringify(meta));
+      } catch (error) {
+        await fsp.rm(directory, { recursive: true, force: true });
+        this.storageBudget?.release(this.budgetScope, meta.id);
+        throw error;
+      }
+      const entry = { ...meta, hashes: [], complete: false, readers: 0, leases: new Map(), importing };
       this.entries.set(meta.id, entry);
+      return this._snapshot(entry);
+    });
+  }
+
+  // Rollback must remain possible after TTL expiration, while normal reads,
+  // writes, finalization and successful release still reject expired uploads.
+  // Never release quota or suppress deletion errors until the files are gone.
+  finishImport(request, { rollback = false, validate } = {}) {
+    return this._run(async () => {
+      // A prior rollback may already have renamed the directory but failed to
+      // remove its tombstone. Only this owner-bound rollback path may revisit
+      // that entry; normal operations still treat deleting uploads as absent.
+      const entry = this._entry(request, rollback, rollback);
+      if (rollback) {
+        if (entry.readers) fail('UPLOAD_BUSY', 'Upload has active readers');
+        await this._delete(entry); // Existing job leases still prevent deletion.
+        return;
+      }
+      if (!entry.importing) fail('INVALID_ARGUMENT', 'Upload is not being imported');
+      if (!entry.complete) fail('UPLOAD_INCOMPLETE', 'Upload has not been finalized');
+      // Authentication/cancellation can change while waiting for the mutation
+      // queue. Validate synchronously at the release point, while cleanup still
+      // cannot remove the entry. A later TTL cleanup is a normal completed-upload
+      // expiration, rather than a failed active transaction requiring rollback.
+      if (validate !== undefined) {
+        if (typeof validate !== 'function') fail('INVALID_ARGUMENT', 'Invalid import validation');
+        validate();
+      }
+      entry.importing = false;
       return this._snapshot(entry);
     });
   }
@@ -497,7 +546,7 @@ class RenderUploadStore {
   remove(request) {
     return this._run(async () => {
       const entry = this._entry(request);
-      if (entry.readers) fail('UPLOAD_BUSY', 'Upload has active readers');
+      if (entry.readers || entry.importing) fail('UPLOAD_BUSY', 'Upload is in use');
       await this._delete(entry);
     });
   }
@@ -505,16 +554,23 @@ class RenderUploadStore {
   async _delete(entry) {
     if (entry.leases.size) fail('UPLOAD_PINNED', 'Upload is retained by a server job');
     const tombstone = path.join(this.root, `.deleted-${entry.id}`);
-    await fsp.rename(path.join(this.root, entry.id), tombstone);
-    this.entries.delete(entry.id);
+    if (!entry.deleting) {
+      await fsp.rename(path.join(this.root, entry.id), tombstone);
+      entry.deleting = true;
+    }
     await fsp.rm(tombstone, { recursive: true, force: true });
+    this.entries.delete(entry.id);
+    this.storageBudget?.release(this.budgetScope, entry.id);
   }
 
   cleanup() {
     return this._run(async () => {
       let removed = 0;
       for (const entry of this.entries.values()) {
-        if (entry.expiresAt <= Date.now() && !entry.readers && !entry.leases.size) {
+        // A tombstone is already detached from the active upload namespace.
+        // Retrying its removal cannot race a writer, even if a failed import
+        // rollback retained its hold. Keep that hold and quota until rm succeeds.
+        if ((entry.deleting || (entry.expiresAt <= Date.now() && !entry.importing)) && !entry.readers && !entry.leases.size) {
           await this._delete(entry);
           removed++;
         }
@@ -525,7 +581,7 @@ class RenderUploadStore {
 
   close() {
     return this._run(async () => {
-      if ([...this.entries.values()].some(entry => entry.readers)) fail('UPLOAD_BUSY', 'Storage has active readers');
+      if ([...this.entries.values()].some(entry => entry.readers || entry.importing)) fail('UPLOAD_BUSY', 'Storage is in use');
       this.closed = true;
       await this.lock.close();
       this.lock = null;

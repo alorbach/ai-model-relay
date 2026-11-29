@@ -15,8 +15,9 @@ ceiling was configured, its value, and its validity. Job manifests record the
 effective timeout in their immutable limits snapshot. Invalid operator ceilings
 fail closed; they do not silently restore a longer profile timeout.
 
-`settings.blender` contains `profile` (`quiet`, `balanced`, `large`, or `custom`)
-and `limits`. Selecting a profile replaces its limits. Individual numeric changes
+`settings.blender` contains `profile` (`quiet`, `balanced`, `large`, or `custom`),
+`limits`, and independent `storage` settings. Selecting a profile replaces its limits
+and preserves storage settings. Individual numeric changes
 merge with the current values and mark the profile custom. Values outside the
 published `blender_bounds` are rejected, including unknown keys and numeric strings.
 The public settings response includes profile definitions and technical limits.
@@ -37,15 +38,31 @@ exceed the input limit by at least 4 GiB. These resource ceilings do not guarant
 that an arbitrary scene will fit. Rebuild the Blender sandbox image after changing
 the supplied bootstrap scripts before relying on the extended limits.
 
-The relay counts the pinned upload size, control record and reserved output against
-a 50 GiB service budget per job. The artifact store additionally has a conservative
-50 GiB global and per-owner ceiling for artifact workspaces, shared by retained
-results and active output reservations. Upload storage is accounted independently:
-its defaults are 64 GiB globally and 32 GiB per principal, and can be configured
-through the upload service. There is no combined 50 GiB global or per-owner quota
-across uploads and artifacts. The public technical limits identify the artifact
-ceilings with `artifact_store_max_total_bytes` and `artifact_store_max_owner_bytes`,
-and explicitly report `upload_and_artifact_quotas_shared: false`.
+The server applies a shared upload-plus-artifact payload budget, defaulting to
+50 GiB. `settings.blender.storage.max_total_bytes` configures this global budget
+from 1 to 4096 GiB in whole GiB steps. Uploads are charged once for their declared
+size, including when several jobs pin them; workspaces additionally reserve their
+control inputs and maximum output. Successful publication reduces the output
+charge to actual bytes. Existing artifact-store ceilings of 50 GiB globally and
+per owner still apply, as do upload-store defaults of 64 GiB globally and 32 GiB
+per principal. Each job also checks its pinned upload, control record and reserved
+output against a separate 50 GiB service budget. The public technical limits
+identify the artifact ceilings with `artifact_store_max_total_bytes` and
+`artifact_store_max_owner_bytes`; server capabilities report
+`upload_and_artifact_quotas_shared: true`. Reducing the shared budget preserves
+retained data and blocks new allocations until usage falls.
+
+`settings.blender.storage.retention_ms` defaults to 24 hours and accepts whole
+hours from 1 hour to 30 days. Uploads snapshot retention at creation; each new
+Blender job snapshots its retention at admission, and its published artifact's
+lifetime starts at publication. An explicit upload-service `ttlMs`/`TTL_MS`
+continues to override this setting for uploads. Changes do not rewrite existing
+expiry times. Cleanup runs every minute and sweeps both stores before each new
+upload or artifact-workspace reservation; active
+leases, workers and readers prevent deletion and remain charged. The public
+`blender_storage_bounds` describe both storage fields. See
+[shared storage settings and recovery](render-storage-budget.md).
+
 Output reservation checks available
 disk space before rendering; other programs can consume that space afterwards.
 The 50 GiB budget is a service quota, not a filesystem partition or reserved disk
@@ -54,8 +71,9 @@ limits; MP4 is limited to 512 MiB. Dimensions remain at most 3840 per axis and
 8,294,400 pixels. No 50 GiB RAM allocation is implied.
 
 Timeout or cancellation stops the container using the existing termination checks.
-This settings feature does not promise recovery of completed frames from an
-interrupted artifact stream.
+Timed-out PNG-ZIP jobs can expose a validated partial artifact after confirmed
+container removal; cancellation and other failures do not. See the partial-output
+conditions in [Blender sandbox execution](render-blender-sandbox.md).
 
 ## Measured 2 GiB input path
 

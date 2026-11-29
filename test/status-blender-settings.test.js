@@ -28,6 +28,40 @@ assert.match(effectiveMarkup({ timeout_ms: 86400000, timeout_cap_ms: null, timeo
 assert.match(effectiveMarkup({ timeout_ms: null, timeout_cap_valid: false }), /Streaming renders are unavailable/);
 assert.strictEqual(effectiveMarkup(null), '');
 
+// Storage guidance distinguishes operator-configurable upload defaults from
+// the Blender artifact policy and explains when disk space is reclaimed.
+const storageMarkup = new Function(extract('blenderStorageMarkup') + '\nreturn blenderStorageMarkup();')();
+assert.match(storageMarkup, /separate quotas/);
+assert.match(storageMarkup, /Active workers or readers can delay deletion/);
+assert.match(storageMarkup, /Python scenes have an additional 256 MiB input limit/);
+const sharedMarkup = new Function(extract('blenderStorageMarkup') + '\nreturn blenderStorageMarkup(true);')();
+assert.match(sharedMarkup, /upload and artifact payload reservations together/);
+assert.match(sharedMarkup, /smaller budget does not delete existing data/);
+assert.match(sharedMarkup, /Retention changes apply to new reservations/);
+const storageErrors = (storage) => validate({ blender: { storage } }, 'runtime').errors;
+assert.deepStrictEqual(storageErrors({ max_total_bytes: 50 * 1024 ** 3, retention_ms: 24 * 3600000 }), {});
+assert.ok(storageErrors({ max_total_bytes: 0, retention_ms: 3600000 })['blender-storage:max_total_bytes']);
+assert.ok(storageErrors({ max_total_bytes: 4097 * 1024 ** 3, retention_ms: 3600000 })['blender-storage:max_total_bytes']);
+assert.ok(storageErrors({ max_total_bytes: 1024 ** 3, retention_ms: 3600001 })['blender-storage:retention_ms']);
+assert.ok(storageErrors({ max_total_bytes: 1024 ** 3, retention_ms: 721 * 3600000 })['blender-storage:retention_ms']);
+
+// Storage fields round-trip in their UI units while snapshots retain bytes and milliseconds.
+{
+	const makeInput = (key, scale, value) => ({ value, getAttribute: (name) => name === 'data-blender-storage' ? key : name === 'data-blender-scale' ? String(scale) : null });
+	const budget = makeInput('max_total_bytes', 1024 ** 3, '50');
+	const retention = makeInput('retention_ms', 3600000, '24');
+	const empty = { querySelectorAll: () => [] };
+	const fields = { relayDefaultSettings: empty, providerSettings: empty, relayTokenDefaults: empty, relayRuntimeSettings: { querySelectorAll: (selector) => selector === '[data-blender-storage]' ? [budget, retention] : [] } };
+	const document = { getElementById: (id) => id === 'blenderProfile' ? { value: 'balanced' } : null };
+	const collect = new Function('fields', 'document', extract('collectRelaySettingsPayload') + '\nreturn collectRelaySettingsPayload;')(fields, document);
+	const storage = collect('runtime').blender.storage;
+	assert.deepStrictEqual(storage, { max_total_bytes: String(50 * 1024 ** 3), retention_ms: String(24 * 3600000) });
+	const restore = new Function('fields', 'document', extract('restoreRelaySection') + '\nreturn restoreRelaySection;')(fields, document);
+	restore('runtime', { blender: { storage: { max_total_bytes: String(10 * 1024 ** 3), retention_ms: '' } } });
+	assert.strictEqual(budget.value, 10);
+	assert.strictEqual(retention.value, '');
+}
+
 // Refreshes and saves in the other section must preserve cleared fields, including scaled MiB inputs.
 {
 	const makeInput = (key, scale) => ({ value: '1', getAttribute: (name) => name === 'data-blender-limit' ? key : (name === 'data-blender-scale' ? String(scale) : null) });

@@ -1,0 +1,98 @@
+'use strict';
+const assert = require('assert');
+const crypto = require('crypto');
+const { EventEmitter } = require('events');
+const { PassThrough, Readable } = require('stream');
+const { createEncodeSandbox, validateEncodeSettings } = require('../src/render-encode-sandbox');
+const payload = { upload_id: crypto.randomUUID(), source_mime_type: 'video/mp4' };
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+(async () => {
+  assert.ok(validateEncodeSettings(payload));
+  for (const bad of [{ ...payload, command: 'evil' }, { ...payload, width: '1920' }, { ...payload, preset: 'libx264' }, { ...payload, duration_seconds: Infinity }, { ...payload, upload_id: '../source' }, { ...payload, source_mime_type: 'application/octet-stream' }]) assert.strictEqual(validateEncodeSettings(bad), null);
+  let hostCalls = 0;
+  const unavailable = createEncodeSandbox({ executable: process.execPath, spawn: () => hostCalls++ });
+  assert.strictEqual((await unavailable.runStream(payload, {}, Readable.from(['x']), new PassThrough())).success, false);
+  assert.strictEqual(hostCalls, 0);
+  for (const mode of ['success', 'cancel', 'timeout', 'unconfirmed', 'cli-unconfirmed', 'failed-create', 'output-limit', 'invalid-state']) {
+    let started = false, removing = false, settled = false, createArgs;
+    const controller = new AbortController();
+    const spawn = (exe, raw, opts) => {
+      assert.strictEqual(raw[0], '--host'); assert.strictEqual(opts.shell, false);
+      assert.strictEqual(opts.env.DOCKER_HOST, undefined); assert.strictEqual(opts.env.HTTP_PROXY, undefined);
+      const args = raw.slice(2), child = new EventEmitter();
+      child.stdin = new PassThrough(); child.stdin.resume(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+      child.kill = () => { child.stdout.destroy(); child.stdin.destroy(); if (mode !== 'cli-unconfirmed') setTimeout(() => child.emit('close', -1), 5); return true; };
+      setImmediate(() => {
+        const end = (bytes, code = 0) => { child.stdout.end(bytes); child.emit('close', code); };
+        if (args[1] === 'create') { createArgs = args; end(mode === 'failed-create' ? '' : 'a'.repeat(64), mode === 'failed-create' ? 1 : 0); }
+        else if (args[1] === 'start') {
+          started = true;
+          if (['success', 'invalid-state'].includes(mode)) { if (child.stdin.readableEnded) end('mp4 bytes'); else child.stdin.once('end', () => end('mp4 bytes')); }
+          if (mode === 'output-limit') { const chunk = Buffer.alloc(1024 ** 2); for (let i = 0; i < 513; i++) child.stdout.write(chunk); }
+        } else if (args[1] === 'inspect') end(JSON.stringify({ Running: false, Status: 'exited', ExitCode: mode === 'invalid-state' ? 1 : 0, OOMKilled: false }));
+        else if (args[1] === 'rm') { removing = true; setTimeout(() => end(mode === 'unconfirmed' ? '' : args.at(-1), mode === 'unconfirmed' ? 1 : 0), 20); }
+        else if (args[1] === 'ls') end('', mode === 'unconfirmed' ? 1 : 0);
+        else throw new Error('unexpected command');
+      });
+      return child;
+    };
+    const runner = createEncodeSandbox({ dockerExecutable: process.execPath, imageId: 'sha256:' + 'a'.repeat(64), timeoutMs: 50, stopGraceMs: 20, spawn });
+    assert.strictEqual(runner.availability().operational, false);
+    assert.strictEqual(runner.availability().content_verification_available, true);
+    assert.strictEqual(runner.availability().user_configured_host_mounts, false);
+    assert.strictEqual(runner.availability().nvidia_driver_injection, true);
+    assert.strictEqual(runner.availability().network, 'none_with_loopback');
+    assert.strictEqual(Object.hasOwn(runner.availability(), 'host_mounts'), false);
+    const output = new PassThrough(); output.resume(); output.on('error', () => {});
+    const pending = runner.runStream(payload, { signal: controller.signal }, Readable.from(['source']), output).then(result => { settled = true; return result; });
+    if (mode === 'cancel') { while (!started) await wait(1); controller.abort(); }
+    while (!removing) await wait(1);
+    assert.strictEqual(settled, false, 'Daemon cleanup must finish before releasing the lane.');
+    const result = await pending;
+    assert.strictEqual(result.success, mode === 'success', mode);
+    assert.strictEqual(result.termination_confirmed, !['unconfirmed', 'cli-unconfirmed'].includes(mode), mode);
+    if (mode === 'success') { assert.strictEqual(result.content_verified, false); assert.strictEqual(result.publication_approved, false); }
+    for (const arg of ['--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--memory', '2g', '--memory-swap', '--pids-limit', '--pull', 'never', '--gpus', 'device=0', 'NVIDIA_DRIVER_CAPABILITIES=video,utility']) assert.ok(createArgs.includes(arg), arg);
+    for (const arg of ['--volume', '--mount', '--privileged', '--device', '--env-file']) assert.ok(!createArgs.includes(arg), arg);
+    if (['unconfirmed', 'cli-unconfirmed'].includes(mode)) {
+      assert.strictEqual(runner.availability().quarantined, true);
+      assert.strictEqual((await runner.runStream(payload, {}, Readable.from(['x']), output)).termination_confirmed, false);
+    }
+    if (mode === 'cancel') assert.strictEqual(result.code, 'encode_cancelled');
+    if (mode === 'timeout') assert.strictEqual(result.code, 'encode_timeout');
+    if (mode === 'output-limit') assert.strictEqual(result.code, 'encode_output_limit');
+    output.destroy();
+  }
+  for (const mode of ['valid', 'invalid', 'bad-state', 'cancel', 'quarantine']) {
+    const controller = new AbortController();
+    let verifierCreated = false;
+    const spawn = (exe, raw) => {
+      const args = raw.slice(2), child = new EventEmitter();
+      child.stdin = new PassThrough(); child.stdin.resume(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+      child.kill = () => { child.stdout.destroy(); child.stdin.destroy(); setImmediate(() => child.emit('close', -1)); };
+      setImmediate(() => {
+        const end = (bytes, code = 0) => { child.stdout.end(bytes); child.emit('close', code); };
+        if (args[1] === 'create') {
+          verifierCreated = true;
+          for (const token of ['runc', 'NVIDIA_VISIBLE_DEVICES=void', '--read-only', 'none', 'ALL', '/opt/relay/verify.py']) assert.ok(args.includes(token), token);
+          for (const token of ['--gpus', '--mount', '--volume', '--privileged']) assert.ok(!args.includes(token));
+          end('a'.repeat(64));
+        } else if (args[1] === 'start') {
+          if (mode === 'cancel') controller.abort();
+          else if (child.stdin.readableEnded) end(mode === 'invalid' ? 'garbage' : 'RELAY_ENCODE_VIDEO_OK');
+          else child.stdin.once('end', () => end(mode === 'invalid' ? 'garbage' : 'RELAY_ENCODE_VIDEO_OK'));
+        } else if (args[1] === 'inspect') end(JSON.stringify({ Running: false, Status: 'exited', ExitCode: mode === 'bad-state' ? 1 : 0, OOMKilled: false }));
+        else if (args[1] === 'rm') end(mode === 'quarantine' ? '' : args.at(-1), mode === 'quarantine' ? 1 : 0);
+        else if (args[1] === 'ls') end('', 1);
+      });
+      return child;
+    };
+    const runner = createEncodeSandbox({ dockerExecutable: process.execPath, imageId: 'sha256:' + 'a'.repeat(64), spawn, stopGraceMs: 20 });
+    const result = await runner.verifyVideo(payload, Readable.from(['raw mp4']), controller.signal);
+    assert.strictEqual(verifierCreated, true);
+    assert.strictEqual(result.success, mode === 'valid', mode);
+    assert.strictEqual(result.termination_confirmed, mode !== 'quarantine', mode);
+    if (mode === 'valid') { assert.strictEqual(result.content_verified, true); assert.strictEqual(result.publication_approved, false); }
+  }
+  console.log('Encode sandbox validation, isolation, lifecycle, quotas and quarantine passed.');
+})().catch(error => { console.error(error); process.exitCode = 1; });

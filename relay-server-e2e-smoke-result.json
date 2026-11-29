@@ -1,0 +1,110 @@
+{
+  "success": true,
+  "timestamp": "2026-11-29T22:38:15.700Z",
+  "create_server_dispatcher": true,
+  "image_ids": {
+    "encode": "sha256:b3b9a063784f3c61a1c101a124bffd4b63a65997a6187c1c507949b773d4c742",
+    "asr": "sha256:9050d09204aaab04163b536993e3c185049bd7237c62add51959d1c5e4095904",
+    "blender": "sha256:ac1e018f1531f7b6f0c0c78940377b0891fac21c465edf498ebe0fea0e0df93e"
+  },
+  "running_relay_modified": false,
+  "user_state_accessed": false,
+  "host_asr_invoked": false,
+  "isolated_state": true,
+  "docker_environment_minimized": true,
+  "docker_cli_timeout_ms": 30000,
+  "docker_cli_kill_wait_ms": 2000,
+  "availability": {
+    "encode_operational": true,
+    "asr_operational": true
+  },
+  "fixtures": {
+    "video": {
+      "size_bytes": 51083,
+      "sha256": "7cadbd698bc9643683c09a9076a135b5df956b9ab8dbfa258a7c60cd60254cb1"
+    },
+    "wav": {
+      "size_bytes": 186124,
+      "sha256": "e289fb1914a2b48fef94f89611097fb4ea93a14d3dec19c8b2393bcf8130fb37"
+    }
+  },
+  "shared_budget_after_uploads": {
+    "max_total_bytes": 1073741824,
+    "reserved_bytes": 237207,
+    "shared": true,
+    "retention_ms": 86400000
+  },
+  "encode": [
+    {
+      "preset": "h264-nvenc",
+      "elapsed_ms": 1758,
+      "size_bytes": 77048,
+      "sha256": "b0a510a1b77a5e4ea133ca735fbff4730199d318d87675f544d1181f06bb9135"
+    },
+    {
+      "preset": "hevc-nvenc",
+      "elapsed_ms": 1639,
+      "size_bytes": 67043,
+      "sha256": "ee0d490e42fc57125f43dacf0bba810febb7e98e1a1480e82d2dfe41fff38487"
+    }
+  ],
+  "asr": {
+    "elapsed_ms": 2714,
+    "word_count": 12,
+    "segment_count": 2,
+    "normalized_reference_match": true,
+    "artifacts": [
+      {
+        "index": "json",
+        "size_bytes": 1268,
+        "sha256": "bc13fc3916160e5752fbe5c91ef852144540a543ea1734e7520074c443d96434"
+      },
+      {
+        "index": "srt",
+        "size_bytes": 466,
+        "sha256": "d4bdde713d0898f9a4b03e489c3fef7570fdb937078fd61cff971ff4b2df21e5"
+      }
+    ]
+  },
+  "shared_budget_after_artifacts": {
+    "max_total_bytes": 1073741824,
+    "reserved_bytes": 383506,
+    "shared": true,
+    "retention_ms": 86400000
+  },
+  "auth_owner_idempotency": true,
+  "shared_budget_with_reservation": {
+    "max_total_bytes": 1073741824,
+    "reserved_bytes": 1072693248,
+    "shared": true,
+    "retention_ms": 86400000
+  },
+  "shared_budget_rejection_before_container_create": {
+    "encode": true,
+    "asr": true
+  },
+  "blender": {
+    "success": true,
+    "elapsed_ms": 2069,
+    "artifacts": [
+      {
+        "index": "result",
+        "size_bytes": 6313,
+        "sha256": "889756386a6bbbf834c1f7fda049039dd2c168eaf54dd80c213656be608bbf7e"
+      }
+    ]
+  },
+  "source_pins_released": true,
+  "shared_budget_final": {
+    "max_total_bytes": 1073741824,
+    "reserved_bytes": 152818,
+    "shared": true,
+    "retention_ms": 86400000
+  },
+  "checks_passed": true,
+  "server_shutdown_confirmed": true,
+  "own_containers_removed": true,
+  "all_docker_cli_children_exited": true,
+  "temporary_root_removed": true,
+  "own_containers_created": 7
+}

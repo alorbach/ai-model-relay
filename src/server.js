@@ -13,7 +13,11 @@ const localUpscale = require('./local-upscale');
 const localImage = require('./local-image');
 const { createRenderCapabilities } = require('./render-capabilities');
 const { createRenderUploadRoutes, renderUploadConfigFromEnv } = require('./render-upload-routes');
+const { createRenderUrlImportRoutes } = require('./render-url-import-routes');
 const { createBlenderRoutes, blenderConfigFromEnv } = require('./render-blender-routes');
+const { createEncodeRoutes, encodeConfigFromEnv } = require('./encode-coordinator-routes');
+const { createAsrRoutes, asrConfigFromEnv } = require('./asr-coordinator-routes');
+const { RenderStorageBudget } = require('./render-storage-budget');
 const { attachBridgeShutdown } = require('./bridge-shutdown');
 const security = require('./security');
 const { statusPageHtml } = require('./status-page');
@@ -967,13 +971,19 @@ async function route(req, res, context) {
 
 	const url = new URL(req.url, 'http://127.0.0.1');
 	if (await context.renderUploads.handle(req, res, url)) return;
+	if (await context.renderUrlImports.handle(req, res, url)) return;
 	if (await context.blenderRoutes.handle(req, res, url)) return;
+	// Preserve the existing disabled-encode response contract for legacy POSTs.
+	const disabledLegacyEncode = req.method === 'POST' && !context.encodeRoutes.availability().enabled &&
+		['/v1/relay/jobs/encode', '/v1/relay/jobs/encode/cancel'].includes(url.pathname);
+	if (!disabledLegacyEncode && await context.encodeRoutes.handle(req, res, url)) return;
+	if (await context.asrRoutes.handle(req, res, url)) return;
 	if (req.method === 'GET' && url.pathname === '/v1/relay/render/capabilities') {
 		if (rejectQueryToken(req, res, url, 'render capabilities')) return;
 		const pairedOrigin = requirePairing(req, res, bridgeSecurity);
 		if (!pairedOrigin) return;
 		if (url.search) { sendErrorJson(req, res, 400, { success: false, category: 'validation', message: 'Render capabilities accepts no query parameters.' }, pairedOrigin); return; }
-		sendJson(res, 200, { ...await context.renderCapabilities.snapshot(), blender_sandbox: context.blenderRoutes.availability() }, pairedOrigin);
+		sendJson(res, 200, { ...await context.renderCapabilities.snapshot(), blender_sandbox: context.blenderRoutes.availability(), encode_sandbox: context.encodeRoutes.availability(), asr_sandbox: context.asrRoutes.availability() }, pairedOrigin);
 		return;
 	}
 	if (req.method === 'OPTIONS') {
@@ -1794,8 +1804,14 @@ function createServer(options = {}) {
 	context.rebuildBackends();
 	context.statusCache = options.statusCache || createStatusCache(context, (status, capabilities) => { context.statusEvents.broadcast('status', statusPayload(context, { includePairedOrigins: true })); context.statusEvents.broadcast('capabilities', capabilitiesPayload(context)); });
 	context.renderCapabilities = options.renderCapabilities || createRenderCapabilities({ ...(options.renderTools || {}), ffmpegPath: options.encode && options.encode.executable || options.renderTools && options.renderTools.ffmpegPath, cachedCapabilities: () => context.statusCache.capabilities ? context.statusCache.capabilities() : {} });
-	context.renderUploads = createRenderUploadRoutes({ config: options.renderUploads, security: context.security, requirePairing });
-	context.blenderRoutes = createBlenderRoutes({ config: options.blenderSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, getBlenderSettings: () => context.relaySettings.settings().blender });
+	const getRenderStorageSettings = () => relaySettings.normalizeBlender(context.relaySettings.settings().blender).storage;
+	const renderStorageBudget = new RenderStorageBudget({ getMaxTotalBytes: () => getRenderStorageSettings().max_total_bytes });
+	context.renderUploads = createRenderUploadRoutes({ config: options.renderUploads, security: context.security, requirePairing, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
+	context.renderUrlImports = createRenderUrlImportRoutes({ config: options.renderUploads, security: context.security, requirePairing, uploads: context.renderUploads.fileImports, download: options.renderUrlDownload });
+	context.blenderRoutes = createBlenderRoutes({ config: options.blenderSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getBlenderSettings: () => context.relaySettings.settings().blender });
+	context.encodeRoutes = createEncodeRoutes({ config: options.encodeSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
+	context.asrRoutes = createAsrRoutes({ config: options.asrSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
+	renderStorageBudget.initializeWith(() => Promise.all([context.renderUploads.initializeStorage(), context.blenderRoutes.initializeStorage(), context.encodeRoutes.initializeStorage(), context.asrRoutes.initializeStorage()]));
 	let initialRefreshTimer;
 	if (options.backgroundRefresh !== false) {
 		initialRefreshTimer = setTimeout(() => context.statusCache.refresh(), 1000);
@@ -1824,7 +1840,7 @@ function createServer(options = {}) {
 		});
 	});
 	server.jobManager = context.jobManager;
-	server.closeRenderUploads = () => context.renderUploads.close();
+	server.closeRenderUploads = () => context.renderUrlImports.close().then(() => context.renderUploads.close());
 	let shutdownPromise;
 	server.prepareShutdown = () => {
 		if (!shutdownPromise) {
@@ -1832,11 +1848,11 @@ function createServer(options = {}) {
 			clearTimeout(initialRefreshTimer);
 			server.close();
 			server.closeAllConnections();
-			shutdownPromise = context.blenderRoutes.close().then(() => context.renderUploads.close());
+			shutdownPromise = Promise.all([context.blenderRoutes.close(), context.encodeRoutes.close(), context.asrRoutes.close(), context.renderUrlImports.close()]).then(() => context.renderUploads.close());
 		}
 		return shutdownPromise;
 	};
-	server.on('close', () => { context.blenderRoutes.close().then(() => context.renderUploads.close()).catch(() => {}); });
+	server.on('close', () => { Promise.all([context.blenderRoutes.close(), context.encodeRoutes.close(), context.asrRoutes.close(), context.renderUrlImports.close()]).then(() => context.renderUploads.close()).catch(() => {}); });
 	server.on('listening', () => {
 		const address = server.address();
 		if (address && address.port) context.listenPort = address.port;
@@ -1851,6 +1867,8 @@ function startServer(options = {}) {
 		...options,
 		renderUploads: options.renderUploads !== undefined ? options.renderUploads : renderUploadConfigFromEnv(),
 		blenderSandbox: options.blenderSandbox !== undefined ? options.blenderSandbox : blenderConfigFromEnv(),
+		encodeSandbox: options.encodeSandbox !== undefined ? options.encodeSandbox : encodeConfigFromEnv(),
+		asrSandbox: options.asrSandbox !== undefined ? options.asrSandbox : asrConfigFromEnv(),
 		persistPairingFailures: options.persistPairingFailures !== false,
 	});
 	return new Promise((resolve, reject) => {

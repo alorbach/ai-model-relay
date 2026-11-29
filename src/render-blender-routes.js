@@ -12,7 +12,7 @@ const relaySettings = require('./relay-settings');
 const PREFIX = '/v1/relay/jobs/render/blender';
 const MAX_SCRIPT = 256 * 1024;
 const MAX_BODY = 2 * 1024 * 1024; // JSON escaping may expand source bytes.
-const TTL = 15 * 60 * 1000;
+const TTL = 24 * 60 * 60 * 1000;
 const MAX_JOBS = 32;
 const MAX_ARTIFACTS = 64 * 1024 * 1024;
 const ITEM = new RegExp(`^${PREFIX}/([0-9a-f-]{36})(?:/(cancel|artifacts/([1-3]|result)))?$`);
@@ -27,29 +27,63 @@ function blenderConfigFromEnv(env = process.env) {
     artifactPrivateRootConfirmed: env.AI_MODEL_RELAY_BLENDER_ARTIFACT_PRIVATE_ROOT_CONFIRMED === '1' };
 }
 
-function createBlenderRoutes({ config = {}, jobManager, security, requirePairing, uploads, getBlenderSettings = () => relaySettings.settings().blender }) {
+function createBlenderRoutes({ config = {}, jobManager, security, requirePairing, uploads, storageBudget, getBlenderSettings = () => relaySettings.settings().blender }) {
   const sandbox = createBlenderSandbox(config);
   const jobs = new Map();
   const keys = new Map();
   let readers = 0, closing = false;
   let storageFault = false;
   let artifactStorePromise;
+  let cleanupTimer, cleanupPending = false;
   const downloads = new Set();
+  const downloadOpenings = new Set();
+  const downloadIdleTimeoutMs = config.downloadIdleTimeoutMs ?? 30000;
+  if (!Number.isSafeInteger(downloadIdleTimeoutMs) || downloadIdleTimeoutMs < 1 || downloadIdleTimeoutMs > 600000) throw new Error('Invalid Blender download idle timeout');
+  function stopDownload(stream) {
+    if (stream.closed) return Promise.resolve();
+    return new Promise(resolve => { stream.once('close', resolve); stream.destroy(); });
+  }
+  function openDownload(request, response) {
+    const opening = (async () => {
+      const store = await artifactStore();
+      if (closing || storageFault || response.destroyed) throw new Error('Download unavailable');
+      const stream = await store.openArtifactStream(request);
+      downloads.add(stream);
+      stream.once('close', () => downloads.delete(stream));
+      if (closing || storageFault || response.destroyed) {
+        await stopDownload(stream);
+        throw new Error('Download unavailable');
+      }
+      return stream;
+    })();
+    downloadOpenings.add(opening);
+    opening.then(() => downloadOpenings.delete(opening), () => downloadOpenings.delete(opening));
+    return opening;
+  }
   function currentSettings() {
     const settings = relaySettings.normalizeBlender(getBlenderSettings());
     const effective = relaySettings.blenderEffectiveTimeout(settings.limits.timeout_ms, config.streamTimeoutMs);
     return { ...settings, limits: { ...settings.limits, timeout_ms: effective.timeout_ms }, effective };
   }
   function artifactStore() {
+    if (closing) throw new Error('Artifact storage unavailable during shutdown');
     if (!config.artifactRoot || config.artifactPrivateRootConfirmed !== true) throw new Error('Private artifact root required');
-    // These ceilings cover artifact workspaces only. UploadStore accounts for
-    // its files independently; there is no combined global/owner disk quota.
-    if (!artifactStorePromise) artifactStorePromise = RenderArtifactStore.open({ root: config.artifactRoot, privateRootConfirmed: true, maxTotalBytes: relaySettings.BLENDER_TECHNICAL_LIMITS.artifact_store_max_total_bytes, maxOwnerBytes: relaySettings.BLENDER_TECHNICAL_LIMITS.artifact_store_max_owner_bytes, maxWorkspaceBytes: 40 * 1024 ** 3 + MAX_BODY, artifactTtlMs: TTL, workspaceTtlMs: TTL });
+    if (!artifactStorePromise) artifactStorePromise = RenderArtifactStore.open({ root: config.artifactRoot, privateRootConfirmed: true, storageBudget, getTtlMs: () => currentSettings().storage.retention_ms, maxTotalBytes: relaySettings.BLENDER_TECHNICAL_LIMITS.artifact_store_max_total_bytes, maxOwnerBytes: relaySettings.BLENDER_TECHNICAL_LIMITS.artifact_store_max_owner_bytes, maxWorkspaceBytes: 40 * 1024 ** 3 + MAX_BODY, artifactTtlMs: TTL, workspaceTtlMs: TTL }).then(store => {
+      if (closing) return store;
+      cleanupTimer = setInterval(() => {
+        if (closing || cleanupPending) return;
+        cleanupPending = true;
+        prune();
+        store.cleanup().catch(() => {}).finally(() => { cleanupPending = false; });
+      }, 60000);
+      cleanupTimer.unref();
+      return store;
+    });
     return artifactStorePromise;
   }
   function prune() {
     const now = Date.now();
-    for (const [id, job] of jobs) if (job.finishedAt && now - job.finishedAt > TTL) {
+    for (const [id, job] of jobs) if (job.finishedAt && now >= (job.expiresAt || job.finishedAt + TTL)) {
       jobs.delete(id); keys.delete(job.key);
     }
   }
@@ -60,6 +94,7 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
       ...(job.code ? { code: job.code } : {}),
       ...(job.terminationConfirmed !== undefined ? { termination_confirmed: job.terminationConfirmed } : {}),
       ...(job.limits ? { limits: job.limits } : {}),
+      ...(job.progress ? { progress: { ...job.progress } } : {}),
       ...(job.partial === true ? { partial: true, frame_count: job.frameCount, expected_frame_count: job.expectedFrameCount } : {}),
       artifacts: job.artifact ? [{ index: 'result', mime_type: job.artifact.mime, size_bytes: job.artifact.sizeBytes, sha256: job.artifact.sha256, url: `${PREFIX}/${job.id}/artifacts/result` }] : (job.frames || []).map(f => ({ index: f.index, mime_type: 'image/png', size_bytes: f.data.length, url: `${PREFIX}/${job.id}/artifacts/${f.index}` })) };
   }
@@ -68,6 +103,7 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
     if (url.pathname !== PREFIX && !url.pathname.startsWith(PREFIX + '/') && raw !== PREFIX && !raw.startsWith(PREFIX + '/')) return false;
     let origin = '';
     const send = (status, body, extra = {}) => {
+      if (res.destroyed || res.writableEnded) return;
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
         ...(origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {}), ...extra });
       res.end(status === 204 ? undefined : JSON.stringify(body));
@@ -78,14 +114,14 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
     if (req.method === 'OPTIONS') {
       origin = security.normalizeOrigin(req.headers.origin || '');
       if (!origin || origin !== req.headers.origin || !security.getPairing(origin)) { origin = ''; fail(403, 'origin_not_paired'); return true; }
-      send(204, {}, { 'Access-Control-Allow-Methods': 'POST, GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Alorbach-Bridge-Token', 'Access-Control-Allow-Private-Network': 'true' }); return true;
+      send(204, {}, { 'Access-Control-Allow-Methods': 'POST, GET, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Alorbach-Bridge-Token', 'Access-Control-Allow-Private-Network': 'true' }); return true;
     }
     const token = req.headers['x-alorbach-bridge-token'];
     if (typeof token !== 'string' || !token || token.length > 4096 || token.trim() !== token) { fail(403, 'origin_not_paired'); return true; }
     origin = requirePairing(req, res, security);
     if (!origin) return true;
     if (origin !== req.headers.origin) { fail(403, 'origin_not_paired'); return true; }
-    if (!config.enabled || closing || storageFault) { fail(503, 'blender_sandbox_unavailable'); return true; }
+    if (!config.enabled || closing) { fail(503, 'blender_sandbox_unavailable'); return true; }
     const ownerHash = crypto.createHash('sha256').update(token).digest('hex');
     const ownerKey = `${origin}\n${ownerHash}`;
     prune();
@@ -94,27 +130,31 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
       const job = match && jobs.get(match[1]);
       if (!job || job.ownerKey !== ownerKey) { fail(404, 'blender_job_not_found'); return true; }
       if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) { fail(400, 'blender_request_invalid'); return true; }
-      if (!match[2] && req.method === 'GET') send(200, { success: true, job: manifest(job), retention_ms: TTL });
-      else if (match[2] === 'cancel' && req.method === 'POST') {
+      if (!match[2] && req.method === 'GET') send(200, { success: true, job: manifest(job), retention_ms: job.retentionMs || TTL });
+      else if ((match[2] === 'cancel' && req.method === 'POST') || (!match[2] && req.method === 'DELETE')) {
         const cancelled = jobManager.cancel(job.managerId, { origin, ownerHash });
         // Queued cancellation removes the manager entry synchronously; let its
         // completion handler publish terminal state before building the reply.
         if (cancelled && !jobManager.running.has(job.managerId)) await job.settled;
         send(200, { success: true, cancel_requested: cancelled, job: manifest(job) });
       } else if (match[3] && req.method === 'GET') {
+        if (storageFault) { fail(503, 'blender_sandbox_unavailable'); return true; }
         if (match[3] === 'result') {
           if (!job.artifact) fail(404, 'blender_artifact_not_found');
           else {
             let stream;
             try {
-              stream = await (await artifactStore()).openArtifactStream(job.artifact.request);
-              if (closing) { stream.destroy(); fail(503, 'blender_sandbox_unavailable'); return true; }
-              downloads.add(stream);
-              stream.once('close', () => downloads.delete(stream));
+              res.setTimeout?.(downloadIdleTimeoutMs, () => { stream?.destroy(); res.destroy(); });
+              stream = await openDownload(job.artifact.request, res);
+              if (closing || storageFault || res.destroyed) {
+                await stopDownload(stream);
+                fail(503, 'blender_sandbox_unavailable');
+                return true;
+              }
               res.writeHead(200, { 'Content-Type': job.artifact.mime, 'Content-Length': job.artifact.sizeBytes, 'Content-Disposition': `attachment; filename="${job.partial ? 'partial-render' : 'render'}.${job.artifact.extension}"`, ...(job.partial ? { 'X-Relay-Partial': 'true', 'X-Relay-Frame-Count': String(job.frameCount) } : {}), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Origin': origin, Vary: 'Origin' });
               await pipeline(stream, res);
-            } catch { if (res.headersSent) res.destroy(); else fail(404, 'blender_artifact_not_found'); }
-            finally { stream?.destroy(); }
+            } catch { if (res.headersSent) res.destroy(); else fail(closing || storageFault ? 503 : 404, closing || storageFault ? 'blender_sandbox_unavailable' : 'blender_artifact_not_found'); }
+            finally { res.setTimeout?.(0); if (stream) await stopDownload(stream); }
           }
           return true;
         }
@@ -125,6 +165,7 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
       return true;
     }
     if (req.method !== 'POST') { fail(405, 'method_not_allowed'); return true; }
+    if (storageFault) { fail(503, 'blender_sandbox_unavailable'); return true; }
     if (!sandbox.availability().operational || !currentSettings().effective.timeout_cap_valid) { fail(503, 'blender_sandbox_unavailable'); return true; }
     const length = Number(req.headers['content-length']);
     if (req.headers['content-type'] !== 'application/json' || req.headers['transfer-encoding'] || !Number.isSafeInteger(length) || length < 2 || length > MAX_BODY) { fail(length > MAX_BODY ? 413 : 400, 'blender_request_invalid'); return true; }
@@ -141,9 +182,20 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
       const body = JSON.parse(Buffer.concat(parts).toString('utf8'));
       if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !['request_id', 'payload'].includes(k)) || typeof body.request_id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(body.request_id)) throw new Error('invalid');
       const payload = body.payload;
+      if (storageBudget) {
+        // All configured roots (including non-Blender stores) must recover
+        // before a source is pinned or any GPU job is accepted. A 202 must not
+        // precede discovering an unavailable shared accounting participant.
+        try { await storageBudget.ready(); }
+        catch { fail(503, 'blender_stream_storage_unavailable'); return true; }
+        // Shutdown can finish while recovery is pending; do not create a late
+        // preparing entry, source lease or scheduler job after it returns.
+        if (closing || storageFault) { fail(503, 'blender_sandbox_unavailable'); return true; }
+      }
       // Take the administrator's settings once at admission. Queued jobs retain
       // this immutable snapshot when subsequent settings changes are saved.
       const limits = Object.freeze({ ...currentSettings().limits });
+      const retentionMs = currentSettings().storage.retention_ms;
       if (payload?.upload_id !== undefined) {
         const normalized = validateStreamSettings(payload, { max_frames: relaySettings.BLENDER_TECHNICAL_LIMITS.max_frames });
         if (!normalized) throw new Error('invalid');
@@ -161,21 +213,24 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
           return true;
         }
         if (Math.floor((normalized.frame_end - normalized.frame_start) / normalized.frame_step) + 1 > limits.max_frames) throw new Error('invalid');
-        if (jobs.size >= MAX_JOBS || Array.from(jobs.values()).filter(j => j.ownerKey === ownerKey && !j.finishedAt).length >= 4) { fail(429, 'blender_queue_full'); return true; }
+        if (Array.from(jobs.values()).filter(j => !j.finishedAt).length >= MAX_JOBS || jobs.size >= 4096 || Array.from(jobs.values()).filter(j => j.ownerKey === ownerKey && !j.finishedAt).length >= 4) { fail(429, 'blender_queue_full'); return true; }
         // Insert before async disk/lease operations so concurrent retries see it.
         const id = crypto.randomUUID();
         let preparationDone;
-        const job = { id, ownerKey, ownerHash, key, hash, limits, requestId: body.request_id, status: 'preparing', prepared: new Promise(resolve => { preparationDone = resolve; }) };
+        const totalFrames = Math.floor((normalized.frame_end - normalized.frame_start) / normalized.frame_step) + 1;
+        const measurable = normalized.output_format === 'png_zip';
+        const job = { id, ownerKey, ownerHash, key, hash, limits, retentionMs, requestId: body.request_id, status: 'preparing', progress: { frames_rendered: measurable ? 0 : null, total_frames: totalFrames, percent: measurable ? 0 : null }, prepared: new Promise(resolve => { preparationDone = resolve; }) };
         jobs.set(id, job); keys.set(key, id);
         let lease, store, request;
         try {
           lease = await uploads.pin({ id: normalized.upload_id, origin, token });
+          if (closing || storageFault) { job.admissionFailure = { status: 503, code: 'blender_sandbox_unavailable' }; fail(503, 'blender_sandbox_unavailable'); return true; }
           if (!Number.isSafeInteger(lease.sizeBytes) || lease.sizeBytes < 1 || lease.sizeBytes > limits.max_input_bytes || (normalized.input_type === 'python' && lease.sizeBytes > 256 * 1024 ** 2)) { job.admissionFailure = { status: 413, code: 'blender_input_limit' }; fail(413, 'blender_input_limit'); return true; }
           store = await artifactStore();
           // A small immutable settings record is the artifact workspace input;
           // uploaded scene bytes stay in their already-quota-reserved upload store.
           const control = Buffer.from(JSON.stringify(normalized));
-          if (closing) { job.admissionFailure = { status: 503, code: 'blender_sandbox_unavailable' }; fail(503, 'blender_sandbox_unavailable'); return true; }
+          if (closing || storageFault) { job.admissionFailure = { status: 503, code: 'blender_sandbox_unavailable' }; fail(503, 'blender_sandbox_unavailable'); return true; }
           const pinned = lease;
           const admitted = jobManager.enqueue({ requestId: id, type: 'render', model: 'blender-cuda-sandbox', provider: 'local-blender', resource: 'gpu', origin, ownerHash }, async session => {
             let worker, source, input, mayHaveContainer = false, terminationConfirmed = true;
@@ -187,13 +242,13 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
               // serialized writer must not delay other jobs' 202 responses.
               await store.cleanup();
               // The upload lease pins an immutable size; output reservation is
-              // bounded separately. Count this job's bytes in both stores
-              // against its job budget, without claiming a shared global quota.
+              // bounded separately. The shared ledger charges the upload once,
+              // plus this workspace's control bytes and maximum output.
               const diskBudget = pinned.sizeBytes + control.length + limits.max_output_bytes;
               if (diskBudget > relaySettings.BLENDER_TECHNICAL_LIMITS.max_disk_bytes_per_job) throw Object.assign(new Error('job disk budget exceeded'), { code: 'LIMIT_EXCEEDED' });
               const disk = await fs.statfs(config.artifactRoot, { bigint: true });
               if (disk.bavail * disk.bsize < BigInt(limits.max_output_bytes + control.length)) throw Object.assign(new Error('insufficient disk space'), { code: 'LIMIT_EXCEEDED' });
-              const reservation = await store.reserve({ owner: hashOwner(ownerKey), jobId: id, inputs: [{ sizeBytes: control.length, sha256: crypto.createHash('sha256').update(control).digest('hex') }], maxOutputBytes: limits.max_output_bytes });
+              const reservation = await store.reserve({ owner: hashOwner(ownerKey), jobId: id, inputs: [{ sizeBytes: control.length, sha256: crypto.createHash('sha256').update(control).digest('hex') }], maxOutputBytes: limits.max_output_bytes, retentionMs: job.retentionMs });
               request = { id: reservation.id, owner: hashOwner(ownerKey), jobId: id };
               await store.writeInput(request, 0, Readable.from([control]));
               worker = await store.acquireWorker(request);
@@ -201,7 +256,9 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
               const header = Buffer.alloc(8); header.writeBigUInt64BE(BigInt(pinned.sizeBytes));
               input = Readable.from((async function* () { yield header; yield* source; })(), { objectMode: false });
               if (normalized.output_format === 'png_zip') {
-                repackedStream = repackPartialPngZip(output, normalized, { ...limits, on_complete(report) {
+                repackedStream = repackPartialPngZip(output, normalized, { ...limits, on_frame(report) {
+                  job.progress = { frames_rendered: report.frame_count, total_frames: report.expected_frame_count, percent: Math.floor(report.frame_count * 100 / report.expected_frame_count) };
+                }, on_complete(report) {
                   const expected = Math.floor((normalized.frame_end - normalized.frame_start) / normalized.frame_step) + 1;
                   if (!streamResult || session.signal?.aborted || streamResult.termination_confirmed !== true ||
                     !(streamResult.success ? report.input_complete && report.frame_count === expected : streamResult.code === 'blender_timeout')) {
@@ -232,9 +289,9 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
                 if (verifierUnconfirmed) { worker = null; return { success: false, code: 'blender_verifier_termination_unconfirmed', termination_confirmed: false }; }
                 if (result.success) return { success: false, code: 'blender_artifact_invalid', termination_confirmed: true };
               }
-              if (result.success) job.artifact = { request, mime: normalized.output_format === 'mp4' ? 'video/mp4' : 'application/zip', extension: normalized.output_format === 'mp4' ? 'mp4' : 'zip', ...published.output };
+              if (result.success) job.artifact = { request, mime: normalized.output_format === 'mp4' ? 'video/mp4' : 'application/zip', extension: normalized.output_format === 'mp4' ? 'mp4' : 'zip', expiresAt: published.expiresAt, ...published.output };
               else if (eligiblePartial && published && frameCount >= 1 && !session.signal?.aborted) {
-                job.pendingPartialArtifact = { request, mime: 'application/zip', extension: 'zip', ...published.output };
+                job.pendingPartialArtifact = { request, mime: 'application/zip', extension: 'zip', expiresAt: published.expiresAt, ...published.output };
                 result = { ...result, partial: true, frame_count: frameCount, expected_frame_count: Math.floor((normalized.frame_end - normalized.frame_start) / normalized.frame_step) + 1 };
               }
               if (result.termination_confirmed === false) worker = null; // Preserve store's active-worker quarantine.
@@ -258,19 +315,20 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
           job.settled = admitted.promise.then(async result => {
             job.status = result.quarantined ? 'quarantined' : result.category === 'cancelled' ? 'cancelled' : result.success ? 'completed' : 'failed';
             job.code = result.code; job.terminationConfirmed = result.termination_confirmed;
+            if (result.success) job.progress = { frames_rendered: totalFrames, total_frames: totalFrames, percent: 100 };
             if (result.partial === true && !result.success && result.code === 'blender_timeout' && result.category !== 'cancelled' && !result.quarantined && result.termination_confirmed === true && job.pendingPartialArtifact) {
               job.partial = true; job.frameCount = result.frame_count; job.expectedFrameCount = result.expected_frame_count;
               job.artifact = job.pendingPartialArtifact;
             }
             delete job.pendingPartialArtifact;
-            if (!result.quarantined) job.finishedAt = Date.now();
+            if (!result.quarantined) { job.finishedAt = Date.now(); job.expiresAt = job.artifact?.expiresAt || job.finishedAt + job.retentionMs; }
             if (request && !result.success && !job.partial && !result.quarantined && result.termination_confirmed !== false) await store.remove(request);
-          }, () => { job.status = 'failed'; job.code = 'blender_internal_error'; job.finishedAt = Date.now(); }).finally(() => pinned.release()).catch(() => {
+          }, () => { job.status = 'failed'; job.code = 'blender_internal_error'; job.finishedAt = Date.now(); job.expiresAt = job.finishedAt + job.retentionMs; }).finally(() => pinned.release()).catch(() => {
             storageFault = true;
             if (job.status !== 'quarantined') { job.status = 'failed'; job.code = 'blender_storage_cleanup_unconfirmed'; job.artifact = null; }
           });
           lease = null;
-          send(202, { success: true, job: manifest(job), retention_ms: TTL });
+          send(202, { success: true, job: manifest(job), retention_ms: job.retentionMs || TTL });
         } catch (error) {
           job.admissionFailure = { status: error.code === 'NOT_FOUND' ? 404 : error.code === 'UPLOAD_INCOMPLETE' ? 409 : error.code === 'LIMIT_EXCEEDED' ? 429 : 503, code: error.code === 'NOT_FOUND' ? 'blender_upload_not_found' : 'blender_stream_storage_unavailable' };
           fail(job.admissionFailure.status, job.admissionFailure.code);
@@ -295,9 +353,12 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
       const existing = jobs.get(keys.get(key));
       if (existing) { if (existing.hash !== hash) fail(409, 'blender_idempotency_conflict'); else send(202, { success: true, job: manifest(existing), replayed: true }); return true; }
       if (frames > limits.max_frames) throw new Error('invalid');
-      if (jobs.size >= MAX_JOBS || Array.from(jobs.values()).filter(j => j.ownerKey === ownerKey && !j.finishedAt).length >= 4) { fail(429, 'blender_queue_full'); return true; }
+      if (Array.from(jobs.values()).filter(j => !j.finishedAt).length >= MAX_JOBS || jobs.size >= 4096 || Array.from(jobs.values()).filter(j => j.ownerKey === ownerKey && !j.finishedAt).length >= 4) { fail(429, 'blender_queue_full'); return true; }
+      const frameReservation = frames * 2 * 1024 ** 2;
+      const retainedFrameBytes = Array.from(jobs.values()).reduce((n, j) => n + (j.frameReservation || 0) + (j.frames || []).reduce((s, f) => s + f.data.length, 0), 0);
+      if (retainedFrameBytes + frameReservation > MAX_ARTIFACTS) { fail(429, 'blender_artifact_quota'); return true; }
       const id = crypto.randomUUID();
-      const job = { id, ownerKey, ownerHash, key, hash, limits, requestId: body.request_id, status: 'queued' };
+      const job = { id, ownerKey, ownerHash, key, hash, limits, retentionMs, frameReservation, requestId: body.request_id, status: 'queued' };
       // Store source only inside the queue closure; no script/stdout in status logs.
       let source = Buffer.from(payload.script);
       if (closing) { fail(503, 'blender_sandbox_unavailable'); return true; }
@@ -309,17 +370,16 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
       jobs.set(id, job); keys.set(key, id);
       job.settled = admitted.promise.then(result => {
         source = null;
+        job.frameReservation = 0;
         job.status = result.quarantined ? 'quarantined' : result.category === 'cancelled' ? 'cancelled' : result.success ? 'completed' : 'failed';
         job.code = result.code; job.terminationConfirmed = result.termination_confirmed;
         // Quarantine remains visible and occupies its manager reservation.
-        if (!result.quarantined) job.finishedAt = Date.now();
+        if (!result.quarantined) { job.finishedAt = Date.now(); job.expiresAt = job.artifact?.expiresAt || job.finishedAt + job.retentionMs; }
         if (result.success && Array.isArray(result.frames)) {
           job.frames = result.frames;
-          let total = Array.from(jobs.values()).reduce((n, j) => n + (j.frames || []).reduce((s, f) => s + f.data.length, 0), 0);
-          for (const previous of jobs.values()) if (total > MAX_ARTIFACTS && previous !== job && previous.frames) { total -= previous.frames.reduce((n, f) => n + f.data.length, 0); previous.frames = []; }
         }
-      }, () => { source = null; job.status = 'failed'; job.code = 'blender_internal_error'; job.finishedAt = Date.now(); });
-      send(202, { success: true, job: manifest(job), retention_ms: TTL });
+      }, () => { source = null; job.frameReservation = 0; job.status = 'failed'; job.code = 'blender_internal_error'; job.finishedAt = Date.now(); job.expiresAt = job.finishedAt + job.retentionMs; });
+      send(202, { success: true, job: manifest(job), retention_ms: job.retentionMs || TTL });
     } catch { if (!res.destroyed && !res.writableEnded) fail(400, 'blender_request_invalid'); }
     finally { clearTimeout(timer); readers--; }
     return true;
@@ -328,22 +388,27 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
   function close() {
     if (!closePromise) {
       closing = true;
+      clearInterval(cleanupTimer);
       const pending = Array.from(jobs.values());
       for (const job of pending) if (job.managerId) jobManager.cancel(job.managerId, { origin: job.ownerKey.split('\n')[0], ownerHash: job.ownerHash });
       closePromise = Promise.all(pending.map(job => job.prepared)).then(() => Promise.all(pending.map(job => job.settled))).then(async () => {
-        if (storageFault) throw new Error('Blender storage lease cleanup is unconfirmed; shutdown is not ready.');
-        if (pending.some(job => job.status === 'quarantined')) throw new Error('Blender container termination is unconfirmed; shutdown is not ready.');
+        // A stream may be acquired asynchronously after shutdown begins. Keep
+        // the root lock until every such opening has registered or drained it.
+        await Promise.allSettled([...downloadOpenings]);
         await Promise.all(Array.from(downloads, stream => new Promise(resolve => {
           if (stream.closed) { downloads.delete(stream); resolve(); return; }
           stream.once('close', resolve); stream.destroy();
         })));
+        if (storageFault) throw new Error('Blender storage lease cleanup is unconfirmed; shutdown is not ready.');
+        if (pending.some(job => job.status === 'quarantined')) throw new Error('Blender container termination is unconfirmed; shutdown is not ready.');
         if (artifactStorePromise) await (await artifactStorePromise).close();
       });
     }
     return closePromise;
   }
-  return { handle, close, availability: () => ({ enabled: config.enabled === true, ...sandbox.availability(), process_local_only: true,
-    settings: currentSettings(), technical_limits: { ...relaySettings.BLENDER_TECHNICAL_LIMITS },
+  return { handle, close, initializeStorage: () => config.artifactRoot && config.artifactPrivateRootConfirmed === true ? artifactStore() : Promise.resolve(), availability: () => ({ enabled: config.enabled === true, ...sandbox.availability(), process_local_only: true,
+    settings: currentSettings(), technical_limits: { ...relaySettings.BLENDER_TECHNICAL_LIMITS, upload_and_artifact_quotas_shared: !!storageBudget },
+    ...(storageBudget ? { storage: { ...storageBudget.snapshot(), retention_ms: currentSettings().storage.retention_ms } } : {}),
     streaming: { configured: !!uploads?.pin && !!config.artifactRoot && config.artifactPrivateRootConfirmed === true,
       ...currentSettings().limits,
       max_dimension: 3840, max_pixels: 8294400,

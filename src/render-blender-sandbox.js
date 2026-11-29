@@ -78,11 +78,15 @@ function sandboxLimits(value = {}) {
 	return Object.freeze(result);
 }
 function validateStreamSettings(payload, limits) {
-	if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).some(k => !['upload_id', 'input_type', 'frame_start', 'frame_end', 'frame_step', 'width', 'height', 'fps', 'samples', 'backend', 'output_format'].includes(k))) return null;
+	if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).some(k => !['upload_id', 'input_type', 'project_file', 'frame_start', 'frame_end', 'frame_step', 'width', 'height', 'fps', 'samples', 'backend', 'output_format'].includes(k))) return null;
 	const { upload_id, input_type, frame_start = 1, frame_end = 1, frame_step = 1, width = 1080, height = 1920, fps = 30, samples = 8, backend = 'cuda', output_format = 'png_zip' } = payload;
 	const integer = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
-	if (!UUID.test(upload_id || '') || !['blend', 'python'].includes(input_type) || backend !== 'cuda' || !['png_zip', 'mp4', 'both'].includes(output_format) || !integer(frame_start, 1, 1000000) || !integer(frame_end, frame_start, 1000000) || !integer(frame_step, 1, 1000000) || Math.floor((frame_end - frame_start) / frame_step) + 1 > (limits?.max_frames ?? 300) || !integer(width, 64, 3840) || !integer(height, 64, 3840) || width * height > 8294400 || !integer(fps, 1, 60) || !integer(samples, 1, 128) || (output_format !== 'png_zip' && (width % 2 || height % 2))) return null;
-	return { upload_id, input_type, frame_start, frame_end, frame_step, width, height, fps, samples, backend, output_format };
+	if (input_type === 'project_zip') {
+		const file = payload.project_file;
+		if (typeof file !== 'string' || !file.toLowerCase().endsWith('.blend') || Buffer.byteLength(file) > 1024 || file.normalize('NFC') !== file || /[\\:\x00-\x1f\x7f]/.test(file) || file.split('/').length > 32 || file.split('/').some(p => !p || p === '.' || p === '..' || /[ .]$/.test(p))) return null;
+	} else if (payload.project_file !== undefined) return null;
+	if (!UUID.test(upload_id || '') || !['blend', 'python', 'project_zip'].includes(input_type) || backend !== 'cuda' || !['png_zip', 'mp4', 'both'].includes(output_format) || !integer(frame_start, 1, 1000000) || !integer(frame_end, frame_start, 1000000) || !integer(frame_step, 1, 1000000) || Math.floor((frame_end - frame_start) / frame_step) + 1 > (limits?.max_frames ?? 300) || !integer(width, 64, 3840) || !integer(height, 64, 3840) || width * height > 8294400 || !integer(fps, 1, 60) || !integer(samples, 1, 128) || (output_format !== 'png_zip' && (width % 2 || height % 2))) return null;
+	return { upload_id, input_type, ...(input_type === 'project_zip' ? { project_file: payload.project_file } : {}), frame_start, frame_end, frame_step, width, height, fps, samples, backend, output_format };
 }
 async function readScene(openScene, id, signal) {
 	let abandoned = false, acquisitionTimer, acquisitionAbort;

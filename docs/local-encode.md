@@ -1,6 +1,6 @@
 # Encode execution policy
 
-`POST /v1/relay/jobs/encode` and `POST /v1/relay/jobs/encode/cancel` are disabled until an isolated sandbox backend is connected and validated. Paired requests receive HTTP 503 with `code: "sandbox_backend_unavailable"`, for both JSON and binary requests, before reading the upload body or admitting a job. All rejection paths close the connection so unconsumed uploads are not reused, including failed pairing and forbidden query tokens. Send the pairing token only in the `X-Alorbach-Bridge-Token` header; a `bridge_token` URL parameter is rejected with HTTP 400 without echoing its value.
+`POST /v1/relay/jobs/encode` and `POST /v1/relay/jobs/encode/cancel` are disabled by default. The optional [isolated coordinator](encode-coordinator.md) requires a locally configured, validated immutable sandbox image and private storage. While disabled, paired requests receive HTTP 503 with `code: "sandbox_backend_unavailable"` before the upload body is read. Send the pairing token only in the `X-Alorbach-Bridge-Token` header; query tokens are rejected.
 
 There is no environment variable, executable path, or injected local runner that enables host encoding through these routes. Installing FFmpeg or detecting NVENC does not enable them. Existing chat, ASR, image, upscale and music endpoints retain their prior behavior; this policy is scoped to the new encode endpoints.
 
@@ -10,6 +10,6 @@ There is no environment variable, executable path, or injected local runner that
 
 `src/render-file-encode.js` is likewise an unconnected file-worker component. Neither worker establishes isolation. File staging and read-only capability detection do not establish a sandbox backend or authorize execution.
 
-Sandbox integration must provide an isolated execution boundary and validate the complete upload, execution, cancellation, publication and cleanup flow before enabling new render/encode submission. There is currently no working sandbox render/encode HTTP backend, no host fallback and no new encode provider card or status-page test button.
+The isolated coordinator uses a separate verifier container and requires operator attestation for the exact tested image. Its current source and output limits and test evidence are documented in [Encode HTTP coordinator](encode-coordinator.md). There is no host fallback or encode provider card/status-page test button.
 
 See [Render tool capabilities](render-capabilities.md), [file-based worker contract](render-file-encode.md), and [integration status](render-integration-status.md) for the separate evidence and remaining integration work.

@@ -1,6 +1,6 @@
 # Render upload storage primitive
 
-`src/render-upload-store.js` exports `RenderUploadStore`, a private on-disk chunk store. `src/render-upload-routes.js` adds an optional resumable HTTP staging API. It is **disabled by default** and is not connected to rendering, encoding, or the JobManager. It does not change the existing encode endpoint's upload limits.
+`src/render-upload-store.js` exports `RenderUploadStore`, a private on-disk chunk store. `src/render-upload-routes.js` adds an optional resumable HTTP staging API, **disabled by default**. The server's Blender coordinator can pin completed uploads and execute explicit render submissions through the JobManager; upload completion alone does not start execution. This does not change the existing encode endpoint's upload limits.
 
 Direct library callers must authenticate the caller, derive its `principal` and canonical HTTP(S) `origin` on the server, and enforce request/connection limits and stream timeouts before calling the store. The strings accepted by this library are identity bindings, not authentication evidence; never accept the principal directly from an untrusted request. The optional HTTP controller performs these checks using existing origin pairing and a fingerprint of the validated pairing credential. Re-pairing an origin does not grant the new credential access to the previous credential's uploads.
 
@@ -43,7 +43,7 @@ Optional variables use the prefix `ALORBACH_RELAY_RENDER_UPLOADS_` and positive 
 | `UPLOAD_TIMEOUT_MS` | Absolute request upload deadline / 600,000 ms |
 | `MAX_CONCURRENT_REQUESTS` | Admitted requests / 8 |
 
-Limits combine: a payload must fit every applicable file, principal and total quota. None of these variables can raise the 32-MiB chunk ceiling.
+Limits combine: a payload must fit every applicable file, principal and total quota. In the HTTP server this also includes the shared upload-plus-Blender-artifact budget, defaulting to 50 GiB and configurable through `blender.storage.max_total_bytes`. Shared retention defaults to 24 hours through `blender.storage.retention_ms`; explicit upload `TTL_MS`/`ttlMs` overrides it for uploads. Shared budget changes apply to new allocations and retention changes to new uploads; existing data and expiry timestamps are preserved. None of these variables can raise the 32-MiB chunk ceiling. See [shared storage settings and recovery](render-storage-budget.md).
 
 Every non-preflight request requires the canonical `Origin` and `X-Alorbach-Bridge-Token` headers. Cookies and query tokens are not accepted. All query parameters, client paths, filenames, unexpected JSON fields and noncanonical upload/chunk identifiers are rejected. Preflights allow only an already paired origin; each actual request still authenticates separately.
 
@@ -59,9 +59,9 @@ Creation requires `Content-Length`; `chunk_bytes` may be omitted to use 32 MiB. 
 
 The controller admits at most two requests at once, starts a 120-second absolute upload deadline before storage initialization/queueing, and streams binary bytes to disk with backpressure. An upload timeout or disconnect aborts the stream; clients may observe a closed connection and should query status before retrying. `maxConcurrentRequests` (1–8) and `uploadTimeoutMs` (1–600000) are operator options. Whole-file finalization may take longer than an upload deadline because it scans the staged dataset after the empty request body has been accepted.
 
-The controller runs TTL cleanup at most once per minute and before creating a new upload. File/count/byte/TTL limits from the table below can also be supplied through `renderUploads`. Storage startup failures return a generic `503`; quota/admission failures return `429`; incorrect bindings return `404`. Responses contain no internal paths or raw filesystem errors. `server.closeRenderUploads()` allows callers to await storage shutdown; the server also requests shutdown on its `close` event.
+The controller runs TTL cleanup at most once per minute and before creating a new upload. The server's shared-budget coordinator additionally sweeps both registered stores before each new upload or artifact-workspace reservation, so expired bytes in the other store do not block admission until its timer fires. Concurrent admissions share the same sweep; active leases, workers and readers remain protected. File/count/byte/TTL limits from the table below can also be supplied through `renderUploads`. Storage startup failures return a generic `503`; quota/admission failures return `429`; incorrect bindings return `404`. Responses contain no internal paths or raw filesystem errors. `server.closeRenderUploads()` allows callers to await storage shutdown; the server also requests shutdown on its `close` event.
 
-There is no HTTP download endpoint, execution endpoint, job submission, or automatic handoff to the existing encode API. Staging completion proves byte integrity, not that uploaded content is safe to execute or decode. Multi-GB payloads are supported by the chunk protocol and declared-size accounting; the regression suite exercises a real 13-MiB binary upload and multi-GB reservations, not a complete multi-GB production transfer.
+The upload API itself exposes no download or execution endpoint and performs no automatic handoff to the existing encode API. Explicit [Blender job submissions](render-blender-sandbox.md) can reference an upload ID and obtain an internal server lease. Staging completion proves byte integrity, not that uploaded content is safe to execute or decode. Multi-GB payloads are supported by the chunk protocol and declared-size accounting; the upload regression suite exercises a real 13-MiB binary upload and multi-GB reservations. Separate [Blender resource tests](blender-resource-settings.md) document a measured 2-GiB input transfer.
 
 ## Trust root and permissions
 
@@ -87,7 +87,7 @@ Writes use file synchronization and atomic rename to protect against process int
 
 The caller creates an upload with declared byte count, chunk size and whole-file SHA-256, then supplies consecutive indexed byte streams to `putChunk()`. Every chunk has a declared size/hash; an identical retry is verified, while conflicting retries fail. `finalize()` verifies the complete byte sequence before `openReadStream()` can return it. Status, writes, finalize, read and removal require the same principal/origin binding.
 
-Default limits are configurable when opening the store:
+The standalone store's default limits are configurable when opening it. HTTP server integration additionally enforces the shared budget described above:
 
 | Limit | Default |
 | --- | --- |
@@ -106,7 +106,7 @@ TTL is fixed at creation and is not extended by activity or finalization. New op
 
 ## Internal durable job leases
 
-The store additionally supports durable pins for a future server-side scheduler. **These methods have no HTTP or JobManager connection.** Neither an upload ID nor a job UUID alone grants permission to release a pin or read an expired upload.
+The store additionally supports durable pins. The current Blender coordinator uses these through a server-internal capability; there is no client-facing pin endpoint. The example below describes direct library use with a durable scheduler journal, which the current process-local Blender coordinator does not implement. Neither an upload ID nor a job UUID alone grants permission to release a pin or read an expired upload.
 
 ```js
 const capability = await store.createJobCapability(); // Generates a job UUID.
@@ -127,8 +127,8 @@ Opaque capabilities are scoped to a store instance. After restart, use `await st
 
 Pin/release updates write and synchronize a temporary lease manifest, then atomically rename it before changing memory or returning success. Pinning, cleanup, deletion and release share the same mutation queue. Recovery validates every manifest, quota, job identity and capability-key binding, preserves pins across elapsed TTL, and discards interrupted temporary writes. A process interruption after commit but before acknowledgement is resolved by retrying the same job capability. A failed release preserves its existing pin. Back up the complete private root including `.lease-key` together with the private job journal; missing key material with existing pins fails closed. The existing filesystem/power-loss limitations apply equally to lease metadata.
 
-The future scheduler must decide when a job is durably terminal, persist its credentials **before** pinning, release every input lease explicitly, and reconcile interrupted job transactions. No scheduler, job journal, automatic release on desktop shutdown, HTTP pin endpoint or execution path is implemented here.
+A future durable scheduler must decide when a job is durably terminal, persist its credentials **before** pinning, release every input lease explicitly, and reconcile interrupted job transactions. The current process-local Blender coordinator pins queued/running inputs, releases leases on settlement, and coordinates release during graceful shutdown. It supplies no durable job journal, restart-safe job lookup, HTTP pin endpoint or automatic recovery of interrupted jobs; unreconciled leases and owner locks require operator attention.
 
-This foundation supplies storage integrity, ownership and optional HTTP staging. Durable job scheduling, artifact downloads, sandbox execution, archive safety, job cancellation, and production-sized workload validation remain integration work.
+This primitive supplies storage integrity, ownership and optional HTTP staging. The separate Blender integration supplies sandbox execution, artifact downloads, project-ZIP validation and job cancellation; durable job scheduling and automatic crash reconciliation remain deferred. Its lab validation and limits are documented separately from the storage library tests.
 
 Run `node test/render-upload-store.test.js` and `node test/render-upload-routes.test.js` for regression suites; both are also included in `npm test` and `npm run test:release`.

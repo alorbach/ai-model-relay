@@ -196,6 +196,7 @@ function repackPartialPngZip(source, settings, limits = {}) {
           // canonical and PNG bytes/descriptors are preserved exactly.
           if (inputOffset !== outputOffset) invalid();
           entries.push(entry);
+          if (limits.on_frame) await limits.on_frame({ frame_count: entries.length, expected_frame_count: count });
           outputOffset += expected.length + entry.size + 24;
           const directoryBytes = entries.reduce((sum, e) => sum + 46 + e.name.length + 28, 0);
           if (outputOffset + directoryBytes + 98 > maximum) invalid();

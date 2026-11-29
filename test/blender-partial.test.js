@@ -65,6 +65,16 @@ async function valid(bytes, frames) { await validateArtifact(source(bytes), { ..
   let completed;
   await valid(await collect(input, { complete_only: true, on_complete(report) { completed = report; } }), 2);
   assert.deepStrictEqual(completed, { frame_count: 2, input_complete: true });
+  const progress = [];
+  await valid(await collect(input, { on_frame(report) { progress.push(report); } }), 2);
+  assert.deepStrictEqual(progress, [
+    { frame_count: 1, expected_frame_count: 2 },
+    { frame_count: 2, expected_frame_count: 2 },
+  ]);
+  const corruptSecond = Buffer.from(input); corruptSecond[entrySize + 30 + name(2).length + 20 + 29] ^= 1;
+  const beforeFailure = [];
+  await assert.rejects(collect(corruptSecond, { on_frame(report) { beforeFailure.push(report.frame_count); } }), { code: 'BLENDER_ARTIFACT_INVALID' });
+  assert.deepStrictEqual(beforeFailure, [1]);
   // A source failure cannot be treated as truncation, even after a valid frame.
   const failure = Object.assign(new Error('quota'), { code: 'QUOTA_EXCEEDED' });
   const failedSource = Readable.from((async function* () { yield input.subarray(0, entrySize); throw failure; })());

@@ -1,0 +1,198 @@
+{
+  "timestamp": "2026-11-29T22:23:24.130Z",
+  "image": "sha256:9050d09204aaab04163b536993e3c185049bd7237c62add51959d1c5e4095904",
+  "input_seconds": 5.815,
+  "synthesis_voice": "Microsoft Zira Desktop (en-US)",
+  "reference_text": "This is a short test. Speech is recognized safely inside a sandbox.",
+  "inference": {
+    "elapsed_ms": 2049,
+    "success": true,
+    "backend": "cuda",
+    "text": "This is a short test. Speech is recognized safely inside a sandbox.",
+    "language": "en",
+    "duration": 5.815,
+    "words": [
+      {
+        "word": "This",
+        "start": 0,
+        "end": 0.3
+      },
+      {
+        "word": "is",
+        "start": 0.3,
+        "end": 0.58
+      },
+      {
+        "word": "a",
+        "start": 0.58,
+        "end": 0.7
+      },
+      {
+        "word": "short",
+        "start": 0.7,
+        "end": 0.86
+      },
+      {
+        "word": "test.",
+        "start": 0.86,
+        "end": 1.4
+      },
+      {
+        "word": "Speech",
+        "start": 2.28,
+        "end": 2.52
+      },
+      {
+        "word": "is",
+        "start": 2.52,
+        "end": 2.82
+      },
+      {
+        "word": "recognized",
+        "start": 2.82,
+        "end": 3.22
+      },
+      {
+        "word": "safely",
+        "start": 3.22,
+        "end": 3.76
+      },
+      {
+        "word": "inside",
+        "start": 3.76,
+        "end": 4.18
+      },
+      {
+        "word": "a",
+        "start": 4.18,
+        "end": 4.5
+      },
+      {
+        "word": "sandbox.",
+        "start": 4.5,
+        "end": 4.72
+      }
+    ],
+    "segments": [
+      {
+        "text": "This is a short test.",
+        "start": 0,
+        "end": 1.4
+      },
+      {
+        "text": "Speech is recognized safely inside a sandbox.",
+        "start": 2.28,
+        "end": 4.72
+      }
+    ],
+    "srt": "1\n00:00:00,000 --> 00:00:01,400\nThis is a short test.\n\n2\n00:00:02,280 --> 00:00:04,720\nSpeech is recognized safely inside a sandbox.\n",
+    "termination_confirmed": true
+  },
+  "exact_normalized_reference_match": true,
+  "inference_container_removed": true,
+  "state_at_abort": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 2014596,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-11-29T22:23:26.505823922Z",
+    "FinishedAt": "0001-01-01T00:00:00Z"
+  },
+  "cancel": {
+    "success": false,
+    "code": "asr_cancelled",
+    "termination_confirmed": true,
+    "elapsed_ms": 2455
+  },
+  "cancel_container_removed": true,
+  "docker_cli_children": [
+    {
+      "exit_code": 0,
+      "signal_code": null
+    },
+    {
+      "exit_code": 0,
+      "signal_code": null
+    },
+    {
+      "exit_code": 0,
+      "signal_code": null
+    },
+    {
+      "exit_code": 0,
+      "signal_code": null
+    },
+    {
+      "exit_code": 0,
+      "signal_code": null
+    },
+    {
+      "exit_code": null,
+      "signal_code": "SIGKILL"
+    },
+    {
+      "exit_code": 0,
+      "signal_code": null
+    }
+  ],
+  "all_docker_cli_children_exited": true,
+  "create_specification": [
+    "container",
+    "create",
+    "--interactive",
+    "--name",
+    "relay-asr-37ac49ce-bc9a-43f8-8677-d039dad9fbb0",
+    "--pull",
+    "never",
+    "--network",
+    "none",
+    "--read-only",
+    "--user",
+    "10001:10001",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges=true",
+    "--gpus",
+    "device=0",
+    "--cpus",
+    "2",
+    "--memory",
+    "6g",
+    "--memory-swap",
+    "6g",
+    "--pids-limit",
+    "64",
+    "--ulimit",
+    "core=0",
+    "--ulimit",
+    "fsize=20971520:20971520",
+    "--stop-timeout",
+    "1",
+    "--log-driver",
+    "none",
+    "--tmpfs",
+    "/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777",
+    "--env",
+    "NVIDIA_DRIVER_CAPABILITIES=compute,utility",
+    "--env",
+    "HF_HUB_OFFLINE=1",
+    "--env",
+    "TRANSFORMERS_OFFLINE=1",
+    "--env",
+    "OMP_NUM_THREADS=2",
+    "--env",
+    "HOME=/tmp",
+    "--env",
+    "RELAY_ASR_SETTINGS={\"language\":\"en\"}",
+    "--entrypoint",
+    "/usr/bin/python3",
+    "sha256:9050d09204aaab04163b536993e3c185049bd7237c62add51959d1c5e4095904",
+    "/opt/relay/asr.py"
+  ]
+}

@@ -115,6 +115,9 @@ class RenderArtifactStore {
     if (options.privateRootConfirmed !== true) fail('INVALID_ARGUMENT', 'Explicit private-root permission confirmation is required');
     if (typeof options.root !== 'string' || !path.isAbsolute(options.root) || path.resolve(options.root) === path.parse(path.resolve(options.root)).root) fail('INVALID_ARGUMENT', 'A dedicated absolute private root is required');
     this.root = path.resolve(options.root);
+    this.storageBudget = options.storageBudget;
+    this.budgetScope = `artifacts:${this.root}`;
+    this.getTtlMs = options.getTtlMs;
     this.limits = {
       maxTotalBytes: options.maxTotalBytes ?? 64 * 1024 ** 3,
       maxOwnerBytes: options.maxOwnerBytes ?? 32 * 1024 ** 3,
@@ -166,6 +169,7 @@ class RenderArtifactStore {
         await this._recover(id);
       }
       this._budget();
+      this.storageBudget?.recover(this.budgetScope, [...this.entries.values()].map(entry => [entry.id, this._reservedBytes(entry)]), () => this.cleanup());
       this.closed = false;
     } catch (error) {
       await this.lock.close();
@@ -210,6 +214,7 @@ class RenderArtifactStore {
     if (meta.reservedBytes !== declaration.reservedBytes) fail('CORRUPT_STORE', 'Invalid reserved byte count');
     integer(meta.createdAt, 1, Number.MAX_SAFE_INTEGER, 'stored creation time');
     integer(meta.expiresAt, meta.createdAt, Number.MAX_SAFE_INTEGER, 'stored expiry');
+    if (meta.artifactTtlMs !== undefined) integer(meta.artifactTtlMs, 1, Number.MAX_SAFE_INTEGER, 'stored artifact TTL');
     const entry = { ...meta, ...declaration, ready: new Set(), readers: 0, worker: null, output: null, published: null };
     for (let index = 0; index < entry.inputs.length; index++) {
       if (files.includes(inputName(index))) {
@@ -249,7 +254,7 @@ class RenderArtifactStore {
     if (typeof id !== 'string' || !UUID.test(id)) fail('NOT_FOUND', 'Workspace not found');
     const key = ownerHash(owner);
     const entry = this.entries.get(id);
-    if (!entry || entry.ownerHash !== key || entry.jobId !== jobId) fail('NOT_FOUND', 'Workspace not found');
+    if (!entry || entry.deleting || entry.ownerHash !== key || entry.jobId !== jobId) fail('NOT_FOUND', 'Workspace not found');
     if (!allowExpired && this._expiry(entry) <= Date.now()) fail('WORKSPACE_EXPIRED', 'Workspace expired');
     return entry;
   }
@@ -278,7 +283,8 @@ class RenderArtifactStore {
     }
   }
 
-  reserve({ owner, jobId, inputs, maxOutputBytes }) {
+  async reserve({ owner, jobId, inputs, maxOutputBytes, retentionMs }) {
+    if (this.storageBudget) await this.storageBudget.prepareReservation();
     return this._run(async () => {
       const key = ownerHash(owner);
       if (typeof jobId !== 'string' || !UUID.test(jobId)) fail('INVALID_ARGUMENT', 'A server-generated job UUID is required');
@@ -291,13 +297,22 @@ class RenderArtifactStore {
         return this._snapshot(existing);
       }
       const createdAt = Date.now();
-      const meta = { version: 1, id: crypto.randomUUID(), ownerHash: key, jobId, ...declaration, createdAt, expiresAt: createdAt + this.limits.workspaceTtlMs };
+      const artifactTtlMs = retentionMs ?? (this.getTtlMs ? this.getTtlMs() : this.limits.artifactTtlMs);
+      integer(artifactTtlMs, 1, Number.MAX_SAFE_INTEGER, 'artifact TTL');
+      const workspaceTtlMs = retentionMs ?? (this.getTtlMs ? artifactTtlMs : this.limits.workspaceTtlMs);
+      const meta = { version: 1, id: crypto.randomUUID(), ownerHash: key, jobId, ...declaration, artifactTtlMs, createdAt, expiresAt: createdAt + workspaceTtlMs };
       integer(meta.expiresAt, createdAt, Number.MAX_SAFE_INTEGER, 'workspace expiry');
       this._budget(meta);
       const directory = path.join(this.root, meta.id);
-      await fsp.mkdir(directory, { mode: 0o700 });
-      try { await atomic(directory, 'meta.json', JSON.stringify(meta)); }
-      catch (error) { await fsp.rm(directory, { recursive: true, force: true }); throw error; }
+      this.storageBudget?.charge(this.budgetScope, meta.id, meta.reservedBytes);
+      try {
+        await fsp.mkdir(directory, { mode: 0o700 });
+        await atomic(directory, 'meta.json', JSON.stringify(meta));
+      } catch (error) {
+        await fsp.rm(directory, { recursive: true, force: true });
+        this.storageBudget?.release(this.budgetScope, meta.id);
+        throw error;
+      }
       const entry = { ...meta, ready: new Set(), readers: 0, worker: null, output: null, published: null };
       this.entries.set(entry.id, entry);
       return this._snapshot(entry);
@@ -426,10 +441,11 @@ class RenderArtifactStore {
       entry.output = output;
       if (!entry.published) {
         const publishedAt = Math.max(Date.now(), entry.createdAt);
-        const receipt = { version: 1, ...entry.output, publishedAt, expiresAt: publishedAt + this.limits.artifactTtlMs };
+        const receipt = { version: 1, ...entry.output, publishedAt, expiresAt: publishedAt + (entry.artifactTtlMs ?? this.limits.artifactTtlMs) };
         integer(receipt.expiresAt, publishedAt, Number.MAX_SAFE_INTEGER, 'artifact expiry');
         await atomic(path.join(this.root, entry.id), 'published.json', JSON.stringify(receipt));
         entry.published = receipt;
+        this.storageBudget?.charge(this.budgetScope, entry.id, this._reservedBytes(entry));
       }
       return this._snapshot(entry);
     });
@@ -480,16 +496,20 @@ class RenderArtifactStore {
   async _delete(entry) {
     if (entry.worker || entry.readers || entry.writing) fail('WORKSPACE_BUSY', 'Workspace has an active worker, writer or readers');
     const tombstone = path.join(this.root, `.deleted-${entry.id}`);
-    await fsp.rename(path.join(this.root, entry.id), tombstone);
-    this.entries.delete(entry.id);
+    if (!entry.deleting) {
+      await fsp.rename(path.join(this.root, entry.id), tombstone);
+      entry.deleting = true;
+    }
     await fsp.rm(tombstone, { recursive: true, force: true });
+    this.entries.delete(entry.id);
+    this.storageBudget?.release(this.budgetScope, entry.id);
   }
   remove(request) { return this._run(() => this._delete(this._entry(request, true))); }
   cleanup() {
     return this._run(async () => {
       let count = 0;
       for (const entry of this.entries.values()) {
-        if (this._expiry(entry) <= Date.now() && !entry.worker && !entry.readers && !entry.writing) { await this._delete(entry); count++; }
+        if ((entry.deleting || this._expiry(entry) <= Date.now()) && !entry.worker && !entry.readers && !entry.writing) { await this._delete(entry); count++; }
       }
       return count;
     });

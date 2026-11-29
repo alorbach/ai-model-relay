@@ -1,0 +1,74 @@
+{
+  "timestamp": "2026-11-29T22:23:57.477Z",
+  "host": "WIN11AL",
+  "images": [
+    {
+      "image": "sha256:9050d09204aaab04163b536993e3c185049bd7237c62add51959d1c5e4095904",
+      "remaining_container_ids": ""
+    },
+    {
+      "image": "sha256:b3285c328517f3faf80fdd8db87cafe495535a0479dd9b72cf403217f2682b29",
+      "remaining_container_ids": ""
+    }
+  ],
+  "sha256": {
+    "sandbox/asr/asr.py": "ed65be860b241c864c1792a38af1db086cb2f4e49dc8e7bcf6520eca6f8cdf81",
+    "src/asr-sandbox.js": "77cdcb2c2be38fce4e892313536555ebd8c5671bf817a60233f83ab468826d93",
+    "asr-provision-work/asr-provision.Dockerfile": "6a64cef9cd8d6d8398fc1c3a741cddd52c0281e89370e26df7d7e33af15c929b",
+    "asr-provision-work/asr-provision-fetch.py": "448ee5b5e2b7ecf1125bf9675eacadc6a25d39cf2480d289c2050ab72afee5cf",
+    "asr-provision-work/asr-provision-input.lock": "c30f7f9af40c5857f76094e44e0b1c5dcecbf9f937cad0a498c78aa844e7c73a",
+    "asr-provision-smoke.js": "7f793c09eeb8f229aceb2addbf6af7aa6661055bb2adf63661d0d51a3aef1fa6",
+    "asr-provision-smoke.wav": "2acca48a4b113df384b94ec7916e3f290ac2631b7eb0fc5dee538ba53f3ef07f",
+    "asr-provision-requirements.lock": "c30f7f9af40c5857f76094e44e0b1c5dcecbf9f937cad0a498c78aa844e7c73a",
+    "asr-provision-wheels.json": "9244e9433951bda0c94de9b40076cb77bf7da3d4d85dc322a91f0ab894b867dc",
+    "asr-provision-model.json": "5270849902e0dcf43a22004a0023b90d8e7e6323e8a455f16bd3e838ae95b1fd",
+    "asr-provision-work/asr-provision-worker.py": "ed65be860b241c864c1792a38af1db086cb2f4e49dc8e7bcf6520eca6f8cdf81",
+    "asr-provision-image-worker.py": "ed65be860b241c864c1792a38af1db086cb2f4e49dc8e7bcf6520eca6f8cdf81",
+    "asr-provision-image-requirements.lock": "c30f7f9af40c5857f76094e44e0b1c5dcecbf9f937cad0a498c78aa844e7c73a",
+    "asr-provision-image-wheels.json": "9244e9433951bda0c94de9b40076cb77bf7da3d4d85dc322a91f0ab894b867dc",
+    "asr-provision-image-model.json": "5270849902e0dcf43a22004a0023b90d8e7e6323e8a455f16bd3e838ae95b1fd",
+    "asr-provision-smoke-result.json": "f56b2aa080249b0494900939e3d70326049f6a4870feee05e84c66426c2e526f"
+  },
+  "final_manifests_match_exported_canonical": true,
+  "relay_configuration_modified": false,
+  "host_asr_invoked": false,
+  "image_export_comparisons": [
+    {
+      "workspace": "asr-provision-requirements.lock",
+      "image_export": "asr-provision-image-requirements.lock",
+      "workspace_sha256": "c30f7f9af40c5857f76094e44e0b1c5dcecbf9f937cad0a498c78aa844e7c73a",
+      "image_export_sha256": "c30f7f9af40c5857f76094e44e0b1c5dcecbf9f937cad0a498c78aa844e7c73a",
+      "byte_equal": true
+    },
+    {
+      "workspace": "asr-provision-wheels.json",
+      "image_export": "asr-provision-image-wheels.json",
+      "workspace_sha256": "9244e9433951bda0c94de9b40076cb77bf7da3d4d85dc322a91f0ab894b867dc",
+      "image_export_sha256": "9244e9433951bda0c94de9b40076cb77bf7da3d4d85dc322a91f0ab894b867dc",
+      "byte_equal": true
+    },
+    {
+      "workspace": "asr-provision-model.json",
+      "image_export": "asr-provision-image-model.json",
+      "workspace_sha256": "5270849902e0dcf43a22004a0023b90d8e7e6323e8a455f16bd3e838ae95b1fd",
+      "image_export_sha256": "5270849902e0dcf43a22004a0023b90d8e7e6323e8a455f16bd3e838ae95b1fd",
+      "byte_equal": true
+    },
+    {
+      "workspace": "asr-provision-work/asr-provision-worker.py",
+      "image_export": "asr-provision-image-worker.py",
+      "workspace_sha256": "ed65be860b241c864c1792a38af1db086cb2f4e49dc8e7bcf6520eca6f8cdf81",
+      "image_export_sha256": "ed65be860b241c864c1792a38af1db086cb2f4e49dc8e7bcf6520eca6f8cdf81",
+      "byte_equal": true
+    },
+    {
+      "workspace": "sandbox/asr/asr.py",
+      "image_export": "asr-provision-image-worker.py",
+      "workspace_sha256": "ed65be860b241c864c1792a38af1db086cb2f4e49dc8e7bcf6520eca6f8cdf81",
+      "image_export_sha256": "ed65be860b241c864c1792a38af1db086cb2f4e49dc8e7bcf6520eca6f8cdf81",
+      "byte_equal": true
+    }
+  ],
+  "image_export_source": "sha256:9050d09204aaab04163b536993e3c185049bd7237c62add51959d1c5e4095904",
+  "provenance_note": "Archived image-exported manifests and worker permit independent local byte/hash comparison; provenance still relies on the operator Docker export and is not a cryptographic image attestation."
+}
