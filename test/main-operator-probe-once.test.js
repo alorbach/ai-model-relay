@@ -1,0 +1,96 @@
+'use strict';
+
+const assert = require('assert');
+const { EventEmitter } = require('events');
+const fs = require('fs');
+const { createRequire } = require('module');
+const path = require('path');
+const vm = require('vm');
+
+const probeFlag = 'AI_MODEL_RELAY_OPERATOR_REMOTION_GPU_PROBE_ONCE';
+const mainPath = require.resolve('../src/main.js');
+const mainSource = fs.readFileSync(mainPath, 'utf8');
+const requireFromMain = createRequire(mainPath);
+
+async function launchTray(env, firstForkFailure) {
+	const forkEnvironments = [];
+	let menu;
+	class FakeTray extends EventEmitter {
+		setImage() {}
+		setToolTip() {}
+		setContextMenu(template) { menu = template; }
+	}
+	const replacements = new Map([
+		['electron', {
+			app: { whenReady: () => Promise.resolve(), getLoginItemSettings: () => ({}), on() {} },
+			Menu: { buildFromTemplate: (template) => template },
+			nativeImage: { createFromPath: () => ({ isEmpty: () => false, resize: () => ({}) }) },
+			Tray: FakeTray,
+		}],
+		['child_process', {
+			fork(_script, _args, options) {
+				forkEnvironments.push(options.env);
+				const failure = forkEnvironments.length === 1 && firstForkFailure;
+				if (failure === 'throw') throw new Error('fork failed');
+				const child = new EventEmitter();
+				child.send = () => {};
+				if (failure === 'error') {
+					queueMicrotask(() => child.emit('error', new Error('process could not be spawned')));
+				} else {
+					child.pid = 1000 + forkEnvironments.length;
+					queueMicrotask(() => child.emit('message', { type: 'ready' }));
+				}
+				return child;
+			},
+		}],
+		['./bridge-shutdown', { stopBridgeChild: async (child) => child.emit('exit', 0) }],
+		['./codex', {}],
+		['./diagnostics', { appendLog() {}, safeError: (error) => error }],
+		['./secure-pairing-code', { isSecureStorageAvailable: async () => false }],
+		['./security', { getPairings: () => ({}), readState: () => ({}) }],
+	]);
+	vm.runInNewContext(mainSource, {
+		__dirname: path.dirname(mainPath),
+		require: (name) => replacements.has(name) ? replacements.get(name) : requireFromMain(name),
+		process: { env, platform: process.platform, on() {} },
+		setTimeout() {},
+		setInterval: () => ({ unref() {} }),
+	}, { filename: mainPath });
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.strictEqual(forkEnvironments.length, 1);
+	return {
+		forkEnvironments,
+		restart: () => menu.find((item) => item.label === 'Restart bridge').click(),
+	};
+}
+
+async function run() {
+	const enabled = { [probeFlag]: '1' };
+	const tray = await launchTray(enabled);
+	assert.strictEqual(tray.forkEnvironments[0][probeFlag], '1');
+	assert.strictEqual(Object.hasOwn(enabled, probeFlag), false);
+	await tray.restart();
+	await tray.restart();
+	assert.deepStrictEqual(tray.forkEnvironments.map((env) => env[probeFlag]), ['1', undefined, undefined]);
+
+	for (const firstForkFailure of ['throw', 'error']) {
+		const retry = { [probeFlag]: '1' };
+		const failedTray = await launchTray(retry, firstForkFailure);
+		assert.strictEqual(retry[probeFlag], '1');
+		await failedTray.restart();
+		await failedTray.restart();
+		assert.deepStrictEqual(failedTray.forkEnvironments.map((env) => env[probeFlag]), ['1', '1', undefined]);
+	}
+
+	for (const disabled of [{}, { [probeFlag]: '0' }]) {
+		const coldTray = await launchTray({ ...disabled });
+		await coldTray.restart();
+		assert.deepStrictEqual(coldTray.forkEnvironments.map((env) => env[probeFlag]), [disabled[probeFlag], disabled[probeFlag]]);
+	}
+	console.log('main-operator-probe-once tests passed');
+}
+
+run().catch((error) => {
+	console.error(error);
+	process.exitCode = 1;
+});

@@ -2,9 +2,12 @@
 
 The Relay server can make one operator-authorized WebGL hardware probe when
 its loopback listener starts. Ordinary startup leaves it disabled.
-`AI_MODEL_RELAY_OPERATOR_REMOTION_GPU_PROBE_ONCE=1` enables the attempt for that
-server process. Keep the flag scoped to the supervised launch. An inherited
-flag would also request the probe in a later process. Existing local
+`AI_MODEL_RELAY_OPERATOR_REMOTION_GPU_PROBE_ONCE=1` enables the attempt for a
+direct server launch. When launching the tray app with the flag, the first
+successfully spawned Bridge child receives it, and later uses of **Restart
+bridge** in that tray session leave the probe disabled. Keep the flag scoped to
+the supervised launch so a new app or server process starts with a clean
+environment. Existing local
 `AI_MODEL_RELAY_REMOTION_DOCKER` and `AI_MODEL_RELAY_REMOTION_IMAGE` settings
 identify the trusted Docker CLI and the single source-pinned test image.
 The image must already exist on the local Docker engine with the exact approved
