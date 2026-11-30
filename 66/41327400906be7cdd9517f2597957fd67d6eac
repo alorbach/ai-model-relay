@@ -1,0 +1,60 @@
+sandbox/remotion-d3d12/probe.cjs
+  s_a693de8e77e04c::t_1d9fe1afaff215 58,70-75,109,115-118
+  s_a693de8e77e04c::t_d78d1635d66210 21-57,59-69,76-108,110-114,119-163,303-304,407-408
+docs/upscale-image-sandbox.md
+  s_a693de8e77e04c::t_c4cf9a2cb4154d 118-123
+src/media-operator-probe-batch.js
+  s_a693de8e77e04c::t_59d68b9125cab9 1-12,14-40,42-47,49-97
+  s_a693de8e77e04c::t_5362117dccad84 13,41,48
+src/remotion-probe-config.js
+  s_a693de8e77e04c::t_1d9fe1afaff215 11,21-23,38-47
+src/remotion-d3d12-experiment.js
+  s_a693de8e77e04c::t_5fde8e3fb1b3f5 29
+test/main-operator-probe-once.test.js
+  s_a693de8e77e04c::t_c4cf9a2cb4154d 13,82,88,94
+test/upscale-image-sandbox.test.js
+  s_a693de8e77e04c::t_c4cf9a2cb4154d 44
+test/remotion-d3d12-experiment.test.js
+  s_a693de8e77e04c::t_5fde8e3fb1b3f5 19,82-102,453,462-463
+src/asr-legacy-operator-probe.js
+  s_a693de8e77e04c::t_71123be8f5b90c 21,99-100,156
+src/asr-sandbox.js
+  s_a693de8e77e04c::t_59d68b9125cab9 10,158,160
+src/server.js
+  s_a693de8e77e04c::t_5362117dccad84 22-23,1867-1868,1873,1879-1891,1927,1934,1967-1973,1991-1992
+test/operator-gpu-coordinator.test.js
+  s_a693de8e77e04c::t_5fde8e3fb1b3f5 164,173
+test/media-operator-probes-server.test.js
+  s_a693de8e77e04c::t_c4cf9a2cb4154d 9,11,43,49,131-244,246
+  s_a693de8e77e04c::t_139c4b212b73fa 245
+test/asr-legacy-operator-probe.test.js
+  s_a693de8e77e04c::t_c4cf9a2cb4154d 106
+src/upscale-image-sandbox.js
+  s_a693de8e77e04c::t_59d68b9125cab9 13,154-155
+src/upscale-image-operator-probe.js
+  s_a693de8e77e04c::t_59d68b9125cab9 90-95,98-101
+docs/asr-legacy-sandbox.md
+  s_a693de8e77e04c::t_c4cf9a2cb4154d 121-141
+src/media-operator-probe-config.js
+  s_a693de8e77e04c::t_71123be8f5b90c 5-6,11,17-18
+docs/remotion-d3d12-experiment.md
+  s_a693de8e77e04c::t_4745b45e23ef87 19,44-45,77-82
+docs/remotion-operator-probe.md
+  s_a693de8e77e04c::t_4745b45e23ef87 57-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6641327400906be7cdd9517f2597957fd67d6eac",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
