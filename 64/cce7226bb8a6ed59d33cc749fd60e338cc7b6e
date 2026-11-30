@@ -1,0 +1,25 @@
+docs/remotion-operator-probe.md
+  s_a693de8e77e04c::t_14bd81ce6aa747 5-10
+test/main-operator-probe-once.test.js
+  s_a693de8e77e04c::t_5132ad856c6528 1-96
+src/main.js
+  s_a693de8e77e04c::t_14bd81ce6aa747 16-17,224-227
+package.json
+  s_a693de8e77e04c::t_2a0b847f76e146 13-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "64cce7226bb8a6ed59d33cc749fd60e338cc7b6e",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
