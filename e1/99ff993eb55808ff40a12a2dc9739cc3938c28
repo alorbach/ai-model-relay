@@ -1,0 +1,37 @@
+test/protected-build31-activation.test.ps1
+  s_a693de8e77e04c::t_7a3b185f4296aa 40-42,44
+  s_a693de8e77e04c::t_642ca4fe92bae2 70-81
+  s_a693de8e77e04c::t_f3c815d6a36b03 29
+  s_a693de8e77e04c::t_c2488f38ff3819 1-4,6-8,10-17,62,65,67-68,83-122,124-125,132-133
+  s_a693de8e77e04c::t_67d7d6b198ac41 9,30,39,43,45-61,123
+  s_a693de8e77e04c::t_bf34b8b8ff9ea1 5
+  s_a693de8e77e04c::t_ef796263d4c5bd 18-28,63-64,66,69,82,126-131
+  s_a693de8e77e04c::t_99de82caa73984 31-38
+docs/operations-snapshots/win11al-build31/activate-protected-build31.ps1.txt
+  s_a693de8e77e04c::t_bf34b8b8ff9ea1 1-431
+test/build31-staging-preflight.test.ps1
+  s_a693de8e77e04c::t_7cd971a53efaf9 1-3,5-8,10,12-23,52-83
+  s_a693de8e77e04c::t_bf34b8b8ff9ea1 4,9,84-92
+  s_a693de8e77e04c::t_b23730e75511c6 11,24-51
+docs/operations-snapshots/win11al-build31/README.md
+  s_a693de8e77e04c::t_bf34b8b8ff9ea1 1-36,38-41
+  s_a693de8e77e04c::t_642ca4fe92bae2 37
+docs/operations-snapshots/win11al-build31/stage-build31.ps1.txt
+  s_a693de8e77e04c::t_bf34b8b8ff9ea1 1-289
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e199ff993eb55808ff40a12a2dc9739cc3938c28",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
