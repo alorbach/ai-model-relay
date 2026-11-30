@@ -39,7 +39,7 @@ function createUpscaleVideoSandbox(options = {}) {
       const settle = (code, confirmed) => {
         if (done) return; done = true; clearTimeout(timer); clearTimeout(stopTimer); signal?.removeEventListener('abort', abort);
         if (!confirmed) quarantined = true;
-        resolve({ ok: code === 0 && !reason && confirmed, reason, stdout: Buffer.concat(parts), bytes, termination_confirmed: confirmed });
+        resolve({ ok: code === 0 && !reason && confirmed, reason, stdout: Buffer.concat(parts), bytes, termination_confirmed: confirmed, started: Boolean(child) });
       };
       const finish = code => {
         if (done || awaiting) return; awaiting = true;
@@ -74,6 +74,13 @@ function createUpscaleVideoSandbox(options = {}) {
       } catch { stop('cli_error'); }
     });
   }
+  async function create(args) {
+    // Let the daemon finish creating the named object before cancellation
+    // cleanup. Terminating the client does not roll back an in-flight create.
+    const result = await cli(args, { duration: Math.min(timeoutMs, 10000) });
+    if (result.started && !result.ok) quarantined = true;
+    return result.ok && /^[a-f0-9]{64}\s*$/.test(result.stdout.toString());
+  }
   async function remove(name) {
     await cli(['container', 'rm', '--force', name]);
     // A successful rm response is not independent absence evidence.
@@ -101,8 +108,8 @@ function createUpscaleVideoSandbox(options = {}) {
       framed.on('error', () => {});
       try {
         attempted = true;
-        const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--runtime', 'runc', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--cpus', '2', '--memory', '3g', '--memory-swap', '3g', '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${MAX_OUTPUT_BYTES}:${MAX_OUTPUT_BYTES}`, '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777', '--env', 'NVIDIA_VISIBLE_DEVICES=void', '--entrypoint', '/usr/local/bin/python', image, '-c', VERIFY_SCRIPT, String(settings.scale)], { signal: lifetime.signal });
-        if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString()) || lifetime.signal.aborted) throw new Error('create_failed');
+        const created = await create(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--runtime', 'runc', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--cpus', '2', '--memory', '3g', '--memory-swap', '3g', '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${MAX_OUTPUT_BYTES}:${MAX_OUTPUT_BYTES}`, '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777', '--env', 'NVIDIA_VISIBLE_DEVICES=void', '--entrypoint', '/usr/local/bin/python', image, '-c', VERIFY_SCRIPT, String(settings.scale)]);
+        if (!created || lifetime.signal.aborted) throw new Error('create_failed');
         const execution = await cli(['container', 'start', '--attach', '--interactive', name], { input: framed, signal: lifetime.signal, duration: timeoutMs, maxInputBytes: MAX_INPUT_BYTES + MAX_OUTPUT_BYTES + 4 });
         if (execution.ok && execution.stdout.toString().trim() === 'RELAY_UPSCALE_VIDEO_OK') {
           const inspected = await cli(['container', 'inspect', '--format', '{{json .State}}', name], { signal: lifetime.signal });
@@ -112,9 +119,9 @@ function createUpscaleVideoSandbox(options = {}) {
       } catch { /* Never publish parser diagnostics or filesystem information. */ }
       finally {
         lifetime.close();
-        if (lifetime.expired || signal?.aborted) result = failed(lifetime.expired ? 'upscale_timeout' : 'upscale_cancelled');
         input.destroy?.(); source?.destroy?.(); framed.destroy();
         const removed = !attempted || await remove(name);
+        if (lifetime.expired || signal?.aborted) result = failed(lifetime.expired ? 'upscale_timeout' : 'upscale_cancelled');
         if (!removed || quarantined) { quarantined = true; result = failed('upscale_termination_unconfirmed', false); }
         occupied = quarantined;
       }
@@ -132,8 +139,8 @@ function createUpscaleVideoSandbox(options = {}) {
       let attempted = false, result = failed('upscale_sandbox_failed');
       try {
         attempted = true;
-        const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', '--memory', '3g', '--memory-swap', '3g', '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${MAX_OUTPUT_BYTES}:${MAX_OUTPUT_BYTES}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777', '--env', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility', '--env', 'RELAY_UPSCALE_PROTOTYPE=offline-container-experiment', '--env', 'OMP_NUM_THREADS=2', '--env', 'OPENBLAS_NUM_THREADS=1', '--entrypoint', '/usr/local/bin/python', image, '/opt/relay/experiment.py', String(settings.scale)], { signal: lifetime.signal });
-        if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString()) || lifetime.signal.aborted) throw new Error('create_failed');
+        const created = await create(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', '--memory', '3g', '--memory-swap', '3g', '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${MAX_OUTPUT_BYTES}:${MAX_OUTPUT_BYTES}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777', '--env', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility', '--env', 'RELAY_UPSCALE_PROTOTYPE=offline-container-experiment', '--env', 'OMP_NUM_THREADS=2', '--env', 'OPENBLAS_NUM_THREADS=1', '--entrypoint', '/usr/local/bin/python', image, '/opt/relay/experiment.py', String(settings.scale)]);
+        if (!created || lifetime.signal.aborted) throw new Error('create_failed');
         const execution = await cli(['container', 'start', '--attach', '--interactive', name], { signal: lifetime.signal, input, output, duration: timeoutMs });
         if (!execution.ok) result = failed(`upscale_${execution.reason || 'failed'}`);
         else if (!execution.bytes) result = failed('upscale_output_empty');
@@ -145,9 +152,9 @@ function createUpscaleVideoSandbox(options = {}) {
       } catch { result = failed('upscale_sandbox_failed'); }
       finally {
         lifetime.close();
-        if (lifetime.expired || session.signal?.aborted) result = failed(lifetime.expired ? 'upscale_timeout' : 'upscale_cancelled');
         input.destroy?.();
         const removed = !attempted || await remove(name);
+        if (lifetime.expired || session.signal?.aborted) result = failed(lifetime.expired ? 'upscale_timeout' : 'upscale_cancelled');
         if (!removed || quarantined) { quarantined = true; result = failed('upscale_termination_unconfirmed', false); }
         occupied = quarantined;
       }

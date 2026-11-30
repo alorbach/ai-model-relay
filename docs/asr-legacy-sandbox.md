@@ -92,11 +92,57 @@ The legacy API continues to reject a no-speech result without word timings using
 `asr_transcription_missing_timestamps`; the upload coordinator's empty-result
 behavior is unchanged.
 
+## Local CUDA startup probe
+
+Relay reads a single model slug from `AI_MODEL_RELAY_OPERATOR_ASR_GPU_PROBE_ONCE`
+on startup. The tray consumes this request when it creates the Bridge child.
+Set the absolute `AI_MODEL_RELAY_ASR_DOCKER` path to the local Docker CLI. The
+packaged app includes the digest-pinned WAV fixture. The probe accepts these
+six slugs.
+
+- `whisper-small`, `whisper-medium`, `whisper-large-v3`
+- `qwen3-asr-0.6b`, `qwen3-asr-1.7b`, `qwen3-forced-aligner-0.6b`
+
+Each slug is pinned to one immutable image from the existing CPU provisioning
+receipts. If the Relay GPU lane already has pending work or the scheduler is
+full at startup, the probe skips the attempt. Before each worker run, it
+checks the fixed local Docker endpoint for any existing Relay containers. It
+then requires a single NVIDIA GPU with at most 25% reported utilization, no
+listed compute processes and free VRAM at or above the fixed model floor. The
+floor is 3, 5 or 9 GiB for Whisper Small, Medium or Large v3. It is 7024 MiB
+for Qwen 0.6B and the forced aligner, and 11024 MiB for Qwen 1.7B.
+
+The receipt records `gpu_scope: relay_queue_shared_gpu`,
+`host_exclusivity: unverified` and `gpu_priority: unverified`. The queue
+serializes this probe with other Relay GPU jobs in the same process. The
+host checks are snapshots, and other applications or containers can begin
+GPU work afterward.
+
+The first run checks the exact digest-pinned 5.815-second English WAV,
+the expected transcript and positive, bounded word timings. The alignment test
+supplies the same fixed sentence as reference. The second run repeats the audio
+for 480 seconds and aborts when Docker independently reports that specific
+container running. The worker confirms its CLI exited and checks exact-name
+container absence separately from removal. Unconfirmed termination quarantines
+the shared GPU lane.
+
+The probe reports the model, image and fixture digests with its outcome. A pass
+would establish CUDA and word timings for this fixture. The separate
+`container_cancelled_and_removed_after_start` field records the second
+container's cancellation and removal after Docker observed it running. The
+container can reach that state before loading the ASR model or starting an
+inference. The probe always reports `inference_cancellation_verified: false`.
+The legacy API gate still requires separate acceptance. German speech accuracy
+and sustained long-audio inference also require separate tests. This change
+contains no real CUDA probe result or legacy HTTP acceptance evidence. The
+prior Tiny upload coordinator experiment is documented in
+[`asr-coordinator-e2e.md`](asr-coordinator-e2e.md).
+
 Mock regression tests: `node test/asr-legacy-sandbox.test.js`,
-`node test/asr-sandbox.test.js`, and the existing ASR/coordinator suites.
+`node test/asr-sandbox.test.js`, `node --test test/asr-legacy-operator-probe.test.js`,
+and the existing ASR/coordinator suites.
 Framing-only Python checks: `python -B sandbox/asr/test_legacy_asr.py`.
 Registry/HTTP regression: `node test/asr-sandbox-relay-route.test.js` uses the real
 registry, adapter and local server route with an injected non-GPU worker.
-These do not prove runtime dependency compatibility, model accuracy, format
-coverage, GPU capacity or cancellation behavior on real hardware. No image was
-built, no live setting activated, and no process restarted as part of this change.
+These tests do not establish runtime dependency compatibility, model accuracy,
+format coverage, GPU capacity or cancellation behavior on real hardware.

@@ -8,6 +8,8 @@ const path = require('path');
 const vm = require('vm');
 
 const probeFlag = 'AI_MODEL_RELAY_OPERATOR_REMOTION_GPU_PROBE_ONCE';
+const asrProbeFlag = 'AI_MODEL_RELAY_OPERATOR_ASR_GPU_PROBE_ONCE';
+const imageProbeFlag = 'AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_GPU_PROBE_ONCE';
 const mainPath = require.resolve('../src/main.js');
 const mainSource = fs.readFileSync(mainPath, 'utf8');
 const requireFromMain = createRequire(mainPath);
@@ -65,21 +67,32 @@ async function launchTray(env, firstForkFailure) {
 }
 
 async function run() {
-	const enabled = { [probeFlag]: '1' };
-	const tray = await launchTray(enabled);
-	assert.strictEqual(tray.forkEnvironments[0][probeFlag], '1');
-	assert.strictEqual(Object.hasOwn(enabled, probeFlag), false);
-	await tray.restart();
-	await tray.restart();
-	assert.deepStrictEqual(tray.forkEnvironments.map((env) => env[probeFlag]), ['1', undefined, undefined]);
+	for (const mode of ['1', 'd3d12']) {
+		const enabled = { [probeFlag]: mode };
+		const tray = await launchTray(enabled);
+		assert.strictEqual(tray.forkEnvironments[0][probeFlag], mode);
+		assert.strictEqual(Object.hasOwn(enabled, probeFlag), false);
+		await tray.restart();
+		await tray.restart();
+		assert.deepStrictEqual(tray.forkEnvironments.map((env) => env[probeFlag]), [mode, undefined, undefined]);
+	}
 
 	for (const firstForkFailure of ['throw', 'error']) {
-		const retry = { [probeFlag]: '1' };
+		const retry = { [probeFlag]: '1', [asrProbeFlag]: 'whisper-small', [imageProbeFlag]: '1',
+			AI_MODEL_RELAY_ASR_DOCKER: 'C:\\Docker\\docker.exe', AI_MODEL_RELAY_IMAGE_UPSCALE_DOCKER: 'C:\\Docker\\docker.exe' };
 		const failedTray = await launchTray(retry, firstForkFailure);
 		assert.strictEqual(retry[probeFlag], '1');
+		assert.strictEqual(retry[asrProbeFlag], 'whisper-small');
+		assert.strictEqual(retry[imageProbeFlag], '1');
 		await failedTray.restart();
 		await failedTray.restart();
 		assert.deepStrictEqual(failedTray.forkEnvironments.map((env) => env[probeFlag]), ['1', '1', undefined]);
+		assert.deepStrictEqual(failedTray.forkEnvironments.map((env) => env[asrProbeFlag]), ['whisper-small', 'whisper-small', undefined]);
+		assert.deepStrictEqual(failedTray.forkEnvironments.map((env) => env[imageProbeFlag]), ['1', '1', undefined]);
+		for (const env of failedTray.forkEnvironments) {
+			assert.strictEqual(env.AI_MODEL_RELAY_ASR_DOCKER, retry.AI_MODEL_RELAY_ASR_DOCKER);
+			assert.strictEqual(env.AI_MODEL_RELAY_IMAGE_UPSCALE_DOCKER, retry.AI_MODEL_RELAY_IMAGE_UPSCALE_DOCKER);
+		}
 	}
 
 	for (const disabled of [{}, { [probeFlag]: '0' }]) {

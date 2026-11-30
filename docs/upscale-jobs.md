@@ -87,12 +87,16 @@ driver mounts exist; there is no per-job VRAM quota.
 
 The default absolute per-process create/run/inspect deadline is 240 seconds;
 operator configuration may choose a positive integer up to 1,800,000 ms.
-Cancellation/timeout kills the local CLI, force-removes the named container and
-independently checks its absence. Cleanup commands have separate bounded waits.
-An unconfirmed CLI exit or container absence quarantines the sandbox. The shared
-JobManager GPU lane, upload lease and durable artifact worker marker remain held
-for supervised recovery. A successful `kill()` or `rm` request alone is not exit
-or absence evidence. CLI environments exclude inherited proxy/cloud credentials.
+Cancellation during container creation waits for the create request to finish
+within its own deadline of up to 10 seconds. Afterwards, the worker skips start,
+force-removes the named container and independently checks its absence.
+Cancellation or timeout during start or inspect terminates the local CLI before
+the same cleanup. Cleanup commands have separate bounded waits.
+Unconfirmed daemon creation, CLI closure or container absence quarantines the
+sandbox. A timed-out create can still reach the daemon after the client exits and
+an inventory reports the name absent. The shared JobManager GPU lane, upload
+lease and durable artifact worker marker remain held for supervised recovery.
+CLI environments exclude inherited proxy/cloud credentials.
 
 The server must supply its shared `RenderStorageBudget`, including the recovery
 initializer for **all** upload/artifact roots, shared retention policy, shared
@@ -119,50 +123,30 @@ durable. Restart recovery must not erase an uncertain prior worker marker.
 | `AI_MODEL_RELAY_UPSCALE_CANCELLATION_VERIFIED` | Exact `1` after cancellation/removal evidence |
 | `AI_MODEL_RELAY_UPSCALE_HOSTILE_INPUT_VERIFIED` | Exact `1` after hostile-input/resource-limit evidence |
 
-These flags are operator assertions, never request fields. The evidence below
-supports the specific CUDA, independent-verifier and normal running-cancellation
-cases it records. It does not establish the general hostile-input/resource-limit
-gate. No environment flags were enabled for the running Relay; the acceptance
-server receives temporary test-only admission assertions to exercise its real
-dispatcher. The default configuration remains blocked. Without every gate and
-storage dependency, new admission returns 503. Authenticated idempotent replays
-can recover an existing job ID during a backend/storage fault without admitting
-new work. No host fallback occurs.
+These flags are operator assertions, never request fields. The [video acceptance
+gates](upscale-video-acceptance.md) describe the evidence required before setting
+them. The current evidence leaves production acceptance blocked. Without every
+gate and storage dependency, new admission returns 503. Authenticated idempotent
+replays can recover an existing job ID during a backend/storage fault without
+admitting new work. No host fallback occurs.
 
 ## Verification
 
 The standard Node tests cover routing, owner isolation, idempotency, shared
 storage quota, source pins, cancellation, download shutdown/idle timeout,
 cleanup races, strict GPU serialization and quarantine with injected workers.
-The optional real test uses only synthetic media:
-
-```powershell
-$env:RELAY_UPSCALE_SMOKE = '1'
-$env:RELAY_UPSCALE_SMOKE_DOCKER = 'C:\Program Files\Docker\Docker\resources\bin\docker.exe'
-node test/upscale-video-smoke.test.js
-```
-
-It tests x2/x4 with and without non-silent PCM, independent CPU decoding,
-corrupt-result rejection, and a real upload/202/poll/artifact flow.
-[The recorded smoke evidence](upscale-coordinator-smoke-evidence.json) applies
+The [historical smoke evidence](upscale-coordinator-smoke-evidence.json) records
+x2/x4 with and without non-silent PCM, independent CPU decoding, corrupt-result
+rejection and an upload/202/poll/artifact flow on an isolated test server. It applies
 only to image
 `sha256:cbb9b88f23033f05a8160db466a79841983095bad98468ba4dbab9eabb06a330`
-and its four-frame fixtures. The earlier research build is not interchangeable
-with this image ID.
+and its four-frame fixtures.
 
-The separate adversarial/cancellation acceptance exercises `createServer()` on
-an ephemeral loopback port with a new temporary state/storage directory and a
-configured 1 GiB shared ledger. It does not connect to the running Relay:
-
-```powershell
-node scripts/upscale-adversarial-acceptance.js `
-  'C:\Program Files\Docker\Docker\resources\bin\docker.exe' `
-  'D:\git\alorbach\ai-model-relay\docs\upscale-adversarial-evidence.json'
-```
-
-Run hardware acceptances sequentially. This isolated server owns its own
-JobManager; its GPU lane does not serialize jobs submitted by another Relay
-process or another independent acceptance server.
+The historical adversarial test used `createServer()` on an ephemeral loopback
+port with temporary storage and a 1 GiB storage ledger. Both historical scripts
+are disabled because their private JobManagers cannot coordinate with the
+running Relay. Any future production acceptance uses the authenticated HTTP
+routes on the running instance and its shared JobManager.
 
 [The recorded adversarial evidence](upscale-adversarial-evidence.json) passed on
 that same exact image and records these specific observations:

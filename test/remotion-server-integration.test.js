@@ -271,6 +271,28 @@ function developmentConfig(mode, state) {
         assert.strictEqual(server.jobManager.queue.length + server.jobManager.running.size, 0);
       } finally { await server.prepareShutdown(); }
     }
+    process.env[keys[3]] = 'd3d12';
+    const portHolder = await listen(http.createServer());
+    const port = portHolder.address().port;
+    await new Promise(resolve => portHolder.close(resolve));
+    const jobManager = new JobManager();
+    let finish;
+    const existing = jobManager.enqueue({ resource: 'gpu' }, () => new Promise(resolve => { finish = resolve; }));
+    const { server } = await startServer({ ...options, port, jobManager, remotionSandbox: {}, persistPairingFailures: false });
+    try {
+      assert.equal(server.jobManager, jobManager);
+      assert.equal(server.operatorRemotionProbeStatus().test, 'remotion-d3d12-webgl');
+      assert.equal(server.operatorRemotionProbeStatus().outcome, 'busy');
+      assert.equal(jobManager.running.get(existing.id).cancelled, false);
+      assert.equal(jobManager.queue.length, 0);
+      const { body } = await call(server, PREFIX + '/capabilities');
+      assert.equal(body.remotion.operational, false);
+      assert.equal(body.remotion.renderer.configured, false);
+    } finally {
+      finish({ success: true, termination_confirmed: true });
+      await existing.promise;
+      await server.prepareShutdown();
+    }
   } finally {
     keys.forEach((key, index) => { if (previous[index] === undefined) delete process.env[key]; else process.env[key] = previous[index]; });
   }

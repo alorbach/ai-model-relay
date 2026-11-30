@@ -6,11 +6,17 @@ const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
+const { createHash } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 const test = require('node:test');
-const { containerArgs, inspectBoundary, pinnedSource, maintenanceSnapshot, safeDockerMounts, relaySnapshotScript } = require('../scripts/remotion-d3d12-experiment');
-const { runBounded, cleanupNamed } = require('../scripts/remotion-d3d12-runtime');
-const { acquireMaintenanceLock } = require('../scripts/remotion-d3d12-lock');
-const { accepted, verifyPixels, IMAGE } = require('../sandbox/remotion-d3d12/probe.cjs');
+const { containerArgs, inspectBoundary, pinnedSource, maintenanceSnapshot, safeDockerMounts, relaySnapshotScript,
+  runExperiment, runQueuedD3D12Probe, DRIVER_IMAGE } = require('../src/remotion-d3d12-experiment');
+const { createStartupRemotionProbe } = require('../src/operator-gpu-coordinator');
+const { JobManager } = require('../src/job-manager');
+const { createServer } = require('../src/server');
+const { runBounded, cleanupNamed } = require('../src/remotion-d3d12-runtime');
+const { acquireMaintenanceLock } = require('../src/remotion-d3d12-lock');
+const { accepted, verifyPixels, IMAGE, DRIVER_PINS } = require('../sandbox/remotion-d3d12/probe.cjs');
 
 test('hardware acceptance requires NVIDIA D3D12 in both WebGL contexts and browser CDP', () => {
   const hardware = 'ANGLE (Microsoft Corporation, D3D12 (NVIDIA GeForce RTX 3060), OpenGL 4.5)';
@@ -53,7 +59,7 @@ test('copy-only staging evidence requires a writable, never-started container wi
     Config: { User: '10001:10001', Entrypoint: ['/usr/local/bin/node'], Cmd: ['-e', ''], OpenStdin: false,
       Env: ['NVIDIA_VISIBLE_DEVICES=void'] },
   };
-  const verify = value => inspectBoundary(value, 'staging', '', false, false, IMAGE, true);
+  const verify = value => inspectBoundary(value, 'staging', '', false, false, IMAGE, { staging: true });
   const { state, started_at, read_only, network, mounts, devices } = verify(inspection);
   assert.deepEqual({ state, started_at, read_only, network, mounts, devices },
     { state: 'created', started_at: '0001-01-01T00:00:00Z', read_only: false, network: 'none', mounts: [], devices: [] });
@@ -146,14 +152,14 @@ test('maintenance mount inspection rejects explicit and indirect GPU path exposu
 test('Windows PowerShell correctly identifies packaged and source Relay processes', { skip: process.platform !== 'win32' }, async () => {
   const fixtures = String.raw`
   function Get-CimInstance {
-    [pscustomobject]@{Name='AI Model Relay.exe'; CommandLine='irrelevant'}
-    [pscustomobject]@{Name='node.exe'; CommandLine='node C:\scratch\server.js'}
-    [pscustomobject]@{Name='node.exe'; CommandLine='node C:\scratch\serverXjs'}
+    [pscustomobject]@{Name='AI Model Relay.exe'; CommandLine='irrelevant'; ProcessId=11}
+    [pscustomobject]@{Name='node.exe'; CommandLine='node C:\scratch\server.js'; ProcessId=12}
+    [pscustomobject]@{Name='node.exe'; CommandLine='node C:\scratch\serverXjs'; ProcessId=13}
     [pscustomobject]@{Name='notepad.exe'; CommandLine='notepad'}
   }
   function Get-NetTCPConnection {
-    [pscustomobject]@{LocalPort=8765}
-    [pscustomobject]@{LocalPort=9164}
+    [pscustomobject]@{LocalPort=8765; OwningProcess=12}
+    [pscustomobject]@{LocalPort=9164; OwningProcess=11}
   }
   `;
   const command = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -162,29 +168,309 @@ test('Windows PowerShell correctly identifies packaged and source Relay processe
   assert.deepEqual(JSON.parse(result.stdout.toString('utf8')), { relay_candidates: 2, default_port_listeners: 1 });
 });
 
+function fakeEngine({ foreignMount = false, foreignCollision = false, unverifiedImage = false, interrupt, gpuStatus, gpuOutput } = {}) {
+  const containers = new Map(), started = [], released = [], events = [];
+  const outsideId = 'f'.repeat(64);
+  const media = Buffer.alloc(40, 31);
+  const reply = (value, { encoding = 'utf8', ...status } = {}) => ({ ok: true, closed: true, status: 0,
+    stdout: Buffer.from(typeof value === 'string' ? value : JSON.stringify(value), encoding), stderr: '', ...status });
+  const ownerLabel = 'io.alorbach.relay.remotion-d3d12-owner';
+  return {
+    started, released, containers, events,
+    async takeLock(owner, file) {
+      assert.match(owner, /^relay-remotion-d3d12-[0-9a-f-]{36}$/);
+      assert.equal(file, undefined, 'The fixture must use the machine-wide lock path.');
+      return { held: true, async finish(release) { released.push(release); return release; } };
+    },
+    async executeCommand(executable, args, options) {
+      if (executable.endsWith('powershell.exe')) {
+        events.push('windows-inventory');
+        return reply({ relay_candidates: 0, default_port_listeners: 0 });
+      }
+      if (executable.endsWith('wsl.exe')) return reply('docker-desktop', { encoding: 'utf16le' });
+      if (executable.endsWith('nvidia-smi.exe')) {
+        if (args[0] === '--query-gpu=index,name,memory.total,memory.used,memory.free,utilization.gpu') {
+          assert.equal(args[1], '--format=csv,noheader,nounits');
+          assert.equal(options.timeout, 3000);
+          events.push('gpu-capacity');
+          return reply(gpuOutput ?? '0, NVIDIA GeForce RTX 3060, 12288, 8000, 4096, 25', gpuStatus);
+        }
+        return reply(args[0].startsWith('--query-compute') ? '' : 'NVIDIA GeForce RTX 3060, 0');
+      }
+      assert.deepEqual(args.slice(2, 4), ['--host', 'npipe:////./pipe/dockerDesktopLinuxEngine']);
+      const [scope, operation, ...params] = args.slice(4);
+      if (scope === 'image' && operation === 'inspect') {
+        return reply(unverifiedImage && params.at(-1) === DRIVER_IMAGE ? '' : params.at(-1));
+      }
+      if (scope === 'version') return reply('29.8.2');
+      if (scope !== 'container') assert.fail(`unexpected Docker operation ${scope} ${operation}`);
+      if (operation === 'ls') {
+        const filter = params.find(value => value.startsWith('name='));
+        if (!filter) {
+          events.push('foreign-inventory');
+          return reply(foreignMount ? outsideId : '');
+        }
+        return reply([...containers.values()].find(record => filter === `name=^${record.Name}$`)?.Id || '');
+      }
+      if (operation === 'inspect') {
+        if (params.at(-1) === outsideId) {
+          return reply('null\tnull\tnull\t"runc"\tfalse\t["/host:/data:ro"]\tnull\t[]');
+        }
+        const record = containers.get(params.at(-1)) || [...containers.values()].find(item => `/${params.at(-1)}` === item.Name);
+        assert.ok(record);
+        if (record.Name.endsWith('-gpu') && record.State.Status === 'created' && params[0] !== '--format') events.push('gpu-inspect');
+        return reply(params[0] === '--format' ? `${record.Id} ${record.Config.Labels[ownerLabel]}` : [record]);
+      }
+      if (operation === 'create') {
+        const name = params[params.indexOf('--name') + 1];
+        const image = params.at(-3), worker = params.at(-1);
+        const gpu = params.includes('--device');
+        const id = String(containers.size + 1).repeat(64);
+        const collision = foreignCollision && gpu;
+        const owner = collision ? 'foreign' : params[params.indexOf('--label') + 1].split('=')[1];
+        const env = params.flatMap((value, index) => value === '--env' ? [params[index + 1]] : []);
+        containers.set(id, {
+          Id: id, Name: `/${name}`, Image: image, State: { Status: 'created' }, Mounts: [], NetworkSettings: { Networks: { none: {} } },
+          HostConfig: { Runtime: 'runc', NetworkMode: 'none', IpcMode: 'private', CgroupnsMode: 'private', PidMode: '',
+            ReadonlyRootfs: true, Privileged: false, CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges=true'], PublishAllPorts: false,
+            NanoCpus: 2e9, Memory: 5 * 1024 ** 3, MemorySwap: 5 * 1024 ** 3, PidsLimit: 256, ShmSize: 128 * 1024 ** 2,
+            CpuShares: params.includes('--cpu-shares') ? Number(params[params.indexOf('--cpu-shares') + 1]) : 0,
+            LogConfig: { Type: 'none' }, Tmpfs: { '/tmp': 'rw,nosuid,nodev,size=2g,mode=1777' },
+            Ulimits: [{ Name: 'core', Hard: 0, Soft: 0 }, { Name: 'fsize', Hard: 536870912, Soft: 536870912 }],
+            Devices: gpu ? [{ PathOnHost: '/dev/dxg', PathInContainer: '/dev/dxg', CgroupPermissions: 'rw' }] : [] },
+          Config: { User: '10001:10001', Entrypoint: ['/usr/local/bin/node'], Cmd: ['-e', worker], OpenStdin: params.includes('--interactive'),
+            Env: env, Labels: { [ownerLabel]: owner } },
+        });
+        return collision ? reply('', { ok: false, status: 1 }) : reply(id);
+      }
+      if (operation === 'start') {
+        const record = containers.get(params.at(-1));
+        const role = record.Name.split('-').at(-1);
+        if (role === 'gpu') events.push('gpu-start');
+        started.push(record.Name.endsWith('-driver-cpu') ? 'driver-cpu' : role);
+        if (role === 'gpu' && interrupt) {
+          interrupt.abort();
+          return reply('', { ok: false, reason: 'interrupted' });
+        }
+        record.State = { Status: 'exited', ExitCode: 0, Running: false, OOMKilled: false };
+        if (record.Name.endsWith('-driver-cpu')) return reply(DRIVER_PINS);
+        if (role === 'gpu') return reply({ accepted: true, media: media.toString('base64') });
+        if (role === 'verify') {
+          assert.deepEqual(options.input, media);
+          return reply({ sha256: createHash('sha256').update(media).digest('hex'), frames: 30 });
+        }
+        assert.equal(role, 'cpu');
+        return reply({ mesa_d3d12_present: true, chromium: 'Chromium 156', verifier_executables: true });
+      }
+      if (operation === 'rm') {
+        assert.equal(options.signal, undefined, 'Cleanup must complete after abort');
+        const id = params.at(-1);
+        assert.notEqual(id, outsideId);
+        assert.equal(containers.get(id)?.Config.Labels[ownerLabel].startsWith('relay-remotion-d3d12-'), true);
+        containers.delete(id);
+        return reply(id);
+      }
+      assert.fail(`unexpected Docker operation ${operation}`);
+    },
+  };
+}
+
+async function queuedFixture(engine) {
+  const server = createServer({
+    operatorRemotionGpuProbe: 'd3d12', backgroundRefresh: false, backends: {}, statusCache: {},
+    remotionD3D12ProbeDependencies: {
+      ...engine,
+      async takeLock(...args) {
+        assert.ok([...server.jobManager.running.values()].some(job => job.resource === 'gpu' && job.model === 'remotion-d3d12-128-v1'));
+        return engine.takeLock(...args);
+      },
+    },
+  });
+  try {
+    const listening = new Promise((resolve, reject) => {
+      server.once('listening', resolve);
+      server.once('error', reject);
+    });
+    server.listen(0, '127.0.0.1');
+    await listening;
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const status = server.operatorRemotionProbeStatus();
+      if (status.termination_confirmed !== null) {
+        if (status.termination_confirmed) await server.prepareShutdown();
+        return { status, server };
+      }
+      await delay(5);
+    }
+    assert.fail('Timed out waiting for the queued server fixture');
+  } catch (error) {
+    await server.prepareShutdown().catch(() => {});
+    throw error;
+  }
+}
+
+test('queued fixture refuses execution outside the shared JobManager reservation', async () => {
+  const engine = fakeEngine();
+  const report = await runQueuedD3D12Probe(DRIVER_IMAGE, { signal: new AbortController().signal }, engine);
+  assert.deepEqual(report, { success: false, code: 'remotion_operator_configuration_required', termination_confirmed: true });
+  assert.deepEqual(engine.started, []);
+  assert.deepEqual(engine.released, []);
+});
+
+test('a separate JobManager cannot mint a server D3D12 session', async () => {
+  const engine = fakeEngine();
+  const jobManager = new JobManager();
+  const probe = createStartupRemotionProbe({ jobManager, enabled: true, d3d12: true,
+    imageId: DRIVER_IMAGE, approvedImageId: DRIVER_IMAGE, runProbe: (image, session) => runQueuedD3D12Probe(image, session, engine) });
+  const status = await probe.start();
+  assert.equal(status.outcome, 'configuration_required');
+  assert.equal(status.termination_confirmed, true);
+  assert.deepEqual(engine.started, []);
+  assert.deepEqual(engine.released, []);
+  assert.equal(jobManager.running.size, 0);
+  await probe.close();
+});
+
+test('queued fixture uses fresh NVIDIA capacity without enumerating foreign workloads', { skip: process.platform !== 'win32' }, async () => {
+  const engine = fakeEngine({ foreignMount: true });
+  const { status } = await queuedFixture(engine);
+  assert.deepEqual(engine.started, ['cpu', 'driver-cpu', 'gpu', 'verify']);
+  assert.deepEqual(engine.events, ['gpu-inspect', 'gpu-capacity', 'gpu-start']);
+  assert.equal(status.outcome, 'passed');
+  assert.equal(status.execution_scope, 'relay_queue_shared_gpu');
+  assert.equal(status.host_exclusivity, 'unverified');
+  assert.equal(status.publication_approved, false);
+  assert.deepEqual(engine.released, [true]);
+  assert.equal(engine.containers.size, 0);
+});
+
+test('queued fixture rejects unavailable capacity, high load and insufficient VRAM', { skip: process.platform !== 'win32' }, async () => {
+  const cases = [
+    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 8100, 4095, 25', outcome: 'gpu_capacity_insufficient' },
+    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 8000, 4096, 26', outcome: 'gpu_capacity_insufficient' },
+    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 10, [N/A], 6', outcome: 'gpu_capacity_unverified' },
+    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 100, 8000, 4096, 25', outcome: 'gpu_capacity_unverified' },
+    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 50, 9000, 101', outcome: 'gpu_capacity_unverified' },
+    { gpuOutput: '0, NVIDIA GeForce RTX 4090, 12288, 50, 9000, 0', outcome: 'gpu_capacity_unverified' },
+    { gpuOutput: '1, NVIDIA GeForce RTX 3060, 12288, 50, 9000, 0', outcome: 'gpu_capacity_unverified' },
+    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 5, 9000, 0\n1, NVIDIA GeForce RTX 3060, 12288, 5, 9000, 0', outcome: 'gpu_capacity_unverified' },
+    { gpuStatus: { ok: false, closed: false }, outcome: 'gpu_capacity_unverified' },
+    { unverifiedImage: true, outcome: 'image_unverified' },
+  ];
+  for (const entry of cases) {
+    const engine = fakeEngine(entry);
+    const { status } = await queuedFixture(engine);
+    assert.equal(status.outcome, entry.outcome);
+    assert.deepEqual(engine.started, entry.unverifiedImage ? [] : ['cpu', 'driver-cpu']);
+    assert.deepEqual(engine.released, [true]);
+    assert.equal(engine.containers.size, 0);
+  }
+});
+
+test('queued fixture keeps the shared slot after an unconfirmed Docker mutation', { skip: process.platform !== 'win32' }, async () => {
+  const engine = fakeEngine({ interrupt: new AbortController() });
+  const { status, server } = await queuedFixture(engine);
+  const shutdown = assert.rejects(server.prepareShutdown(), { code: 'REMOTION_OPERATOR_GPU_SHUTDOWN_UNCONFIRMED' });
+  assert.deepEqual(engine.events, ['gpu-inspect', 'gpu-capacity', 'gpu-start']);
+  assert.equal(status.outcome, 'quarantined');
+  assert.equal(status.termination_confirmed, false);
+  const [reservation] = server.jobManager.running.values();
+  assert.equal(reservation.resource, 'gpu');
+  assert.equal(reservation.status, 'quarantined');
+  await shutdown;
+  assert.deepEqual(engine.released, [false]);
+  assert.equal(engine.containers.size, 0);
+});
+
+test('standalone fixture retains foreign mount guard, exact image pin and separate CPU verification', async () => {
+  for (const variant of [{ foreignMount: true }, { unverifiedImage: true }, {}]) {
+    const engine = fakeEngine(variant);
+    const report = await runExperiment('--hardware', engine, 'relay_queue_shared_gpu');
+    const expected = variant.foreignMount ? ['cpu', 'driver-cpu'] : variant.unverifiedImage ? [] : ['cpu', 'driver-cpu', 'gpu', 'verify'];
+    assert.deepEqual(engine.started, expected);
+    assert.equal(report.failure_code, variant.foreignMount ? 'remotion_gpu_coexistence_unverified' :
+      variant.unverifiedImage ? 'remotion_operator_image_unverified' : undefined);
+    assert.equal(report.hardware_acceptance, !variant.foreignMount && !variant.unverifiedImage);
+    assert.equal(report.cleanup.containers_absent, true);
+    assert.deepEqual(engine.released, [true]);
+    assert.equal(engine.containers.size, 0);
+  }
+});
+
+test('driver CPU inventory checks both image IDs and driver bytes without requesting a device', async () => {
+  const engine = fakeEngine({ foreignMount: true });
+  const report = await runExperiment('--driver-cpu-only', engine);
+  assert.deepEqual(engine.started, ['cpu', 'driver-cpu']);
+  assert.deepEqual(report.driver_image_pins, DRIVER_PINS);
+  assert.deepEqual(report.boundaries['driver-cpu'].devices, []);
+  assert.deepEqual(engine.released, []);
+  assert.equal(report.cleanup.containers_absent, true);
+  assert.equal(report.hardware_acceptance, false);
+});
+
+test('ambiguous container ownership is never removed and interruption retains quarantine', async () => {
+  const collision = fakeEngine({ foreignCollision: true });
+  const conflict = await runExperiment('--hardware', collision);
+  assert.deepEqual(collision.started, ['cpu', 'driver-cpu']);
+  assert.equal(collision.containers.size, 1);
+  assert.equal(conflict.cleanup.containers_absent, false);
+  assert.deepEqual(collision.released, [false]);
+
+  const interrupt = new AbortController();
+  const engine = fakeEngine({ interrupt });
+  const report = await runExperiment('--hardware', { ...engine, signal: interrupt.signal });
+  assert.deepEqual(engine.started, ['cpu', 'driver-cpu', 'gpu']);
+  assert.equal(report.hardware_acceptance, false);
+  assert.equal(report.cleanup.daemon_mutations_confirmed, false);
+  assert.equal(report.cleanup.containers_absent, true);
+  assert.deepEqual(engine.released, [false]);
+});
+
 test('Windows maintenance lock prevents replacement and releases only the owned file', { skip: process.platform !== 'win32' }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-lock-test-'));
   const owner = 'relay-remotion-d3d12-' + '1'.repeat(36);
+  const secondOwner = 'relay-remotion-d3d12-' + '2'.repeat(36);
   const file = path.join(dir, 'lock');
   const renamed = path.join(dir, 'replaced');
   let lock;
   try {
-    lock = await acquireMaintenanceLock(file, owner);
+    lock = await acquireMaintenanceLock(owner, file);
     assert.equal(lock.held, true);
     assert.throws(() => fs.renameSync(file, renamed));
-    await assert.rejects(acquireMaintenanceLock(file, owner), /maintenance lock unavailable/);
+    await assert.rejects(acquireMaintenanceLock(secondOwner, file), /maintenance lock unavailable/);
     assert.equal(await lock.finish(true), true);
     assert.ok(!fs.existsSync(file));
 
-    lock = await acquireMaintenanceLock(file, owner);
+    lock = await acquireMaintenanceLock(owner, file);
     assert.equal(await lock.finish(false), false);
     assert.equal(fs.readFileSync(file, 'utf8'), owner + '\n');
-    await assert.rejects(acquireMaintenanceLock(file, owner), /maintenance lock unavailable/);
+    await assert.rejects(acquireMaintenanceLock(secondOwner, file), /maintenance lock unavailable/);
     assert.equal(fs.readFileSync(file, 'utf8'), owner + '\n');
   } finally {
     if (lock?.held) await lock.finish(true);
     if (fs.existsSync(file)) fs.unlinkSync(file);
     if (fs.existsSync(renamed)) fs.unlinkSync(renamed);
+    fs.rmdirSync(dir);
+  }
+});
+
+test('Windows machine-wide lock admission preserves a legacy per-user quarantine', { skip: process.platform !== 'win32' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-legacy-lock-test-'));
+  const file = path.join(dir, 'relay-remotion-d3d12-maintenance.lock');
+  try {
+    const owner = 'relay-remotion-d3d12-' + '3'.repeat(36);
+    fs.writeFileSync(file, owner + '\n', { flag: 'wx' });
+    const location = require.resolve('../src/remotion-d3d12-lock');
+    const script = `
+      const assert = require('node:assert/strict');
+      const { acquireMaintenanceLock } = require(${JSON.stringify(location)});
+      assert.rejects(acquireMaintenanceLock(${JSON.stringify(owner)}), /legacy maintenance lock requires supervised recovery/)
+        .catch(error => { console.error(error.message); process.exitCode = 1; });
+    `;
+    const result = await runBounded(process.execPath, ['-e', script], { env: { ...process.env, TEMP: dir, TMP: dir } });
+    assert.ok(result.ok, result.stderr);
+    assert.equal(fs.readFileSync(file, 'utf8'), owner + '\n');
+  } finally {
+    fs.unlinkSync(file);
     fs.rmdirSync(dir);
   }
 });
@@ -200,7 +486,7 @@ test('Windows maintenance lock will not delete a foreign hardlink or follow a su
   fs.writeFileSync(outside, 'foreign file');
   try {
     fs.linkSync(outside, hardlink);
-    await assert.rejects(acquireMaintenanceLock(hardlink, owner), /maintenance lock unavailable/);
+    await assert.rejects(acquireMaintenanceLock(owner, hardlink), /maintenance lock unavailable/);
     assert.equal(fs.readFileSync(hardlink, 'utf8'), 'foreign file');
     try {
       fs.symlinkSync(target, junction, 'junction');
@@ -209,8 +495,8 @@ test('Windows maintenance lock will not delete a foreign hardlink or follow a su
       t.diagnostic('Junction creation denied by the test environment');
       return;
     }
-    await assert.rejects(acquireMaintenanceLock(path.join(junction, 'lock'), owner), /maintenance lock unavailable/);
-    await assert.rejects(acquireMaintenanceLock(path.join(junction, 'new-lock'), owner), /maintenance lock unavailable/);
+    await assert.rejects(acquireMaintenanceLock(owner, path.join(junction, 'lock')), /maintenance lock unavailable/);
+    await assert.rejects(acquireMaintenanceLock(owner, path.join(junction, 'new-lock')), /maintenance lock unavailable/);
     assert.ok(!fs.existsSync(path.join(target, 'new-lock')));
     assert.equal(fs.readFileSync(outside, 'utf8'), 'foreign file');
   } finally {

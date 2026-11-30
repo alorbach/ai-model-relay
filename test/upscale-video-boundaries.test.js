@@ -10,10 +10,12 @@ const path = require('path');
 const { createUpscaleVideoSandbox, EXPERIMENT_IMAGE, MAX_INPUT_BYTES } = require('../src/upscale-video-sandbox');
 const payload = { upload_id: crypto.randomUUID(), source_mime_type: 'video/x-matroska', scale: 2 };
 
-function harness(mode) {
-  const calls = [];
-  let start;
+function harness(mode, timeoutMs = 2000) {
+  const calls = [], killed = [];
+  let start, create, remove, finishCreate, finishRemove;
   const started = new Promise(resolve => { start = resolve; });
+  const creating = new Promise(resolve => { create = resolve; });
+  const removing = new Promise(resolve => { remove = resolve; });
   const spawn = (executable, raw) => {
     const args = raw.slice(2);
     calls.push(args);
@@ -25,30 +27,39 @@ function harness(mode) {
       if (closed) return;
       closed = true; child.stdout.end(bytes); child.stderr.end(); child.emit('close', code);
     };
-    child.kill = () => { setImmediate(() => end('', -1)); return true; };
+    child.kill = () => { killed.push(args[1]); setImmediate(() => end('', -1)); return true; };
     setImmediate(() => {
-      if (args[1] === 'create') end(mode === 'malformed-id' ? 'not-a-container-id' : 'a'.repeat(64));
+      if (args[1] === 'create') {
+        finishCreate = () => end(mode === 'malformed-id' ? 'not-a-container-id' : 'a'.repeat(64));
+        create();
+        if (!['delayed-create', 'create-timeout'].includes(mode)) finishCreate();
+      }
       else if (args[1] === 'start') {
         start();
         if (mode === 'blocked') return;
         if (mode === 'stderr-flood') { child.stderr.write(Buffer.alloc(1024 ** 2 + 1)); return; }
-        const complete = () => end(mode.startsWith('verify') ? 'RELAY_UPSCALE_VIDEO_OK' : 'synthetic-video');
+        const complete = () => end(calls[0].includes('-c') ? 'RELAY_UPSCALE_VIDEO_OK' : 'synthetic-video');
         if (child.stdin.readableEnded) complete(); else child.stdin.once('end', complete);
       } else if (args[1] === 'inspect') {
         const state = { Running: false, Status: 'exited', ExitCode: 0, OOMKilled: false };
         if (mode === 'oom') state.OOMKilled = true;
         if (mode === 'running') state.Running = true;
         end(JSON.stringify(state));
-      } else if (args[1] === 'rm') end(args.at(-1));
+      } else if (args[1] === 'rm') {
+        finishRemove = () => end(args.at(-1));
+        remove();
+        if (mode !== 'delayed-remove') finishRemove();
+      }
       else if (args[1] === 'ls') end(mode === 'still-present' ? 'a'.repeat(64) : '');
       else throw new Error('Unexpected Docker operation');
     });
     return child;
   };
   const runner = createUpscaleVideoSandbox({ enabled: true, dockerExecutable: process.execPath,
-    imageId: EXPERIMENT_IMAGE, timeoutMs: 2000, stopGraceMs: 50, spawn });
+    imageId: EXPERIMENT_IMAGE, timeoutMs, stopGraceMs: 50, spawn });
   const output = () => { const stream = new PassThrough(); stream.resume(); stream.on('error', () => {}); return stream; };
-  return { runner, calls, started, output };
+  return { runner, calls, killed, started, creating, removing, output,
+    finishCreate: () => finishCreate(), finishRemove: () => finishRemove() };
 }
 
 async function main() {
@@ -60,6 +71,11 @@ async function main() {
   });
   assert.equal(legacy.status, 1);
   assert.match(legacy.stderr, /Direct GPU smoke is disabled/);
+  const isolated = spawnSync(process.execPath, [path.join(__dirname, '../scripts/upscale-adversarial-acceptance.js')], {
+    windowsHide: true, timeout: 5000, encoding: 'utf8',
+  });
+  assert.equal(isolated.status, 1);
+  assert.match(isolated.stderr, /Isolated GPU acceptance is disabled/);
 
   for (const mode of ['oom', 'running', 'malformed-id', 'stderr-flood', 'still-present']) {
     const h = harness(mode), output = h.output();
@@ -74,6 +90,62 @@ async function main() {
       assert.equal(h.calls.length, before, 'Quarantine must prevent further starts');
     }
     output.destroy();
+  }
+
+  for (const phase of ['producer', 'verifier']) {
+    function run(h, signal, output) {
+      return phase === 'producer'
+        ? h.runner.runStream(payload, { signal }, Readable.from(['source']), output)
+        : h.runner.verifyVideo(payload, Readable.from(['source']), Readable.from(['result']), signal, 6);
+    }
+
+    // Cancelling during create must account for the daemon mutation before cleanup.
+    {
+      const h = harness('delayed-create'), controller = new AbortController(), output = h.output();
+      const pending = run(h, controller.signal, output);
+      await h.creating;
+      controller.abort();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(h.killed, []);
+      assert.deepEqual(h.calls.map(args => args[1]), ['create']);
+      h.finishCreate();
+      const result = await pending;
+      assert.equal(result.code, 'upscale_cancelled');
+      assert.equal(result.termination_confirmed, true);
+      assert.deepEqual(h.calls.map(args => args[1]), ['create', 'rm', 'ls']);
+      assert.equal(h.calls[1].at(-1), h.calls[0][h.calls[0].indexOf('--name') + 1]);
+      output.destroy();
+    }
+
+    // An empty inventory and confirmed CLI close cannot rule out late create.
+    {
+      const h = harness('create-timeout', 25), output = h.output();
+      const result = await run(h, undefined, output);
+      assert.deepEqual(h.killed, ['create']);
+      assert.deepEqual(h.calls.map(args => args[1]), ['create', 'rm', 'ls']);
+      assert.equal(result.code, 'upscale_termination_unconfirmed');
+      assert.equal(result.termination_confirmed, false);
+      assert.equal(h.runner.availability().quarantined, true);
+      assert.equal((await run(h, undefined, output)).termination_confirmed, false);
+      assert.equal(h.calls.length, 3);
+      output.destroy();
+    }
+
+    // Cancelling during otherwise successful removal must prevent success.
+    {
+      const h = harness('delayed-remove'), controller = new AbortController(), output = h.output();
+      const pending = run(h, controller.signal, output);
+      await h.removing;
+      assert.deepEqual(h.calls.map(args => args[1]), ['create', 'start', 'inspect', 'rm']);
+      controller.abort();
+      h.finishRemove();
+      const result = await pending;
+      assert.equal(result.code, 'upscale_cancelled');
+      assert.equal(result.termination_confirmed, true);
+      assert.deepEqual(h.killed, []);
+      assert.equal(h.calls.at(-1)[1], 'ls');
+      output.destroy();
+    }
   }
 
   // Stream input quotas must work for generators without trusting declared sizes.

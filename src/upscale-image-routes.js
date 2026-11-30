@@ -123,7 +123,7 @@ function createUpscaleImageRoutes({ config = {}, jobManager, security, requirePa
     let model = String(payload.model || '').trim();
     if (!model) model = Number(payload.scale) === 4 && (!provider || provider === 'local-upscale') ? MODELS[4] : (!provider ? String(getDefaultModel() || '') : '');
     if (provider && provider !== 'local-upscale') { fail(503, 'local_upscale_sandbox_model_unavailable', 'configuration'); return true; }
-    const profile = PROFILES[model];
+    const profile = Object.hasOwn(PROFILES, model) ? PROFILES[model] : undefined;
     const admission = () => imageModelAdmission(profile, profile?.academic_only ? savedRestrictedUseAcknowledgement(model) : null);
     if (admission() === 'legacy') return false;
     if (admission() === 'acknowledgement_required') { fail(403, 'local_upscale_restriction_acknowledgement_required', 'configuration'); return true; }

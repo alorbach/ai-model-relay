@@ -144,6 +144,31 @@ const coordinator = (jobManager, runFixture = () => done) => new OperatorGpuCoor
 		release(done);
 	}
 	{
+		const manager = new JobManager();
+		let resolve;
+		const probe = createStartupRemotionProbe({ jobManager: manager, enabled: true, d3d12: true, imageId: IMAGE, approvedImageId: IMAGE,
+			runProbe: imageId => {
+				assert.strictEqual(imageId, IMAGE);
+				return new Promise(done => { resolve = done; });
+			} });
+		const attempt = probe.start();
+		await tick();
+		const [job] = manager.running.values();
+		assert.strictEqual(job.model, 'remotion-d3d12-128-v1');
+		assert.strictEqual(job.resource, 'gpu');
+		assert.strictEqual(job.requireTerminationConfirmation, true);
+		assert.throws(() => coordinator(manager).submit(TEST), { code: 'operator_gpu_busy' });
+		resolve({ success: false, code: 'remotion_gpu_capacity_unverified', termination_confirmed: true });
+		const evidence = await attempt;
+		assert.strictEqual(evidence.test, 'remotion-d3d12-webgl');
+		assert.strictEqual(evidence.outcome, 'gpu_capacity_unverified');
+		assert.strictEqual(evidence.execution_scope, 'relay_queue_shared_gpu');
+		assert.strictEqual(evidence.host_exclusivity, 'unverified');
+		assert.strictEqual(evidence.publication_approved, false);
+		assert.strictEqual(manager.running.size, 0);
+		await probe.close();
+	}
+	{
 		const manager = new JobManager({ maxConcurrent: 1 });
 		let completeCpu;
 		const cpu = manager.enqueue({}, () => new Promise(resolve => { completeCpu = resolve; }));

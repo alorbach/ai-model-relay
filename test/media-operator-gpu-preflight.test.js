@@ -1,0 +1,68 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { checkMediaOperatorGpu } = require('../src/media-operator-gpu-preflight');
+
+const windows = process.platform === 'win32';
+const dockerHost = windows ? 'npipe:////./pipe/dockerDesktopLinuxEngine' : 'unix:///var/run/docker.sock';
+const nvidiaSmi = windows ? 'C:\\Windows\\System32\\nvidia-smi.exe' : '/usr/bin/nvidia-smi';
+const result = (stdout = '', options) => ({ ok: true, closed: true, stdout: Buffer.from(stdout), ...options });
+
+async function evaluate(results, controller = new AbortController()) {
+	const commands = [];
+	const outcome = await checkMediaOperatorGpu({
+		dockerExecutable: process.execPath, minimumFreeMiB: 6144, signal: controller.signal,
+	}, (executable, args, options) => {
+		assert.ok(commands.length < results.length, 'Unexpected preflight command');
+		assert.equal(options.signal, controller.signal);
+		assert.deepEqual(options.env, { PATH: '/usr/bin:/bin', HOME: '/nonexistent', DOCKER_CONFIG: '/nonexistent',
+			...(windows ? { SystemRoot: process.env.SystemRoot } : {}) });
+		assert.equal(options.timeout, 2500);
+		assert.equal(options.closeGrace, 1000);
+		assert.equal(options.stdoutLimit, 8192);
+		const response = results[commands.length];
+		commands.push({ executable, args });
+		return typeof response === 'function' ? response() : response;
+	});
+	return { outcome, commands };
+}
+
+test('allows bounded desktop activity and exactly the required VRAM using fixed read-only commands', async () => {
+	const { outcome, commands } = await evaluate([result(), result(), result('0, 6144, 12288, 25\r\n')]);
+	assert.equal(outcome, null);
+	assert.deepEqual(commands, [
+		{ executable: process.execPath, args: ['--host', dockerHost, 'container', 'ls', '--all', '--filter', 'name=^/relay-', '--format', '{{.Names}}'] },
+		{ executable: nvidiaSmi, args: ['--query-compute-apps=pid', '--format=csv,noheader,nounits'] },
+		{ executable: nvidiaSmi, args: ['--query-gpu=index,memory.free,memory.total,utilization.gpu', '--format=csv,noheader,nounits'] },
+	]);
+});
+
+for (const [label, expected, values] of [
+	['any existing Relay container', 'operator_gpu_other_relay_container', [result('relay-asr-test\n')]],
+	['daemon failure', 'operator_gpu_docker_inventory_unavailable', [result('', { ok: false })]],
+	['active compute', 'operator_gpu_compute_active', [result(), result('10\r\n21\r\n')]],
+	['unavailable compute information', 'operator_gpu_compute_snapshot_unavailable', [result(), result('[N/A]')]],
+	['GPU device index mismatch', 'operator_gpu_device_snapshot_unavailable', [result(), result(), result('1, 12000, 12288, 2')]],
+	['multiple GPU devices', 'operator_gpu_device_snapshot_unavailable', [result(), result(), result('0, 9000, 12288, 4\r\n1, 9000, 12288, 0')]],
+	['impossible free memory', 'operator_gpu_device_snapshot_unavailable', [result(), result(), result('0, 12289, 12288, 0')]],
+	['high device activity', 'operator_gpu_device_active', [result(), result(), result('0, 6000, 12288, 26')]],
+	['low free memory', 'operator_gpu_vram_insufficient', [result(), result(), result('0, 6143, 12288, 6')]],
+]) {
+	test(`refuses a worker start for ${label}`, async () => {
+		const { outcome, commands } = await evaluate(values);
+		assert.deepEqual(outcome, { success: false, code: expected, termination_confirmed: true });
+		assert.equal(commands.length, values.length);
+	});
+}
+
+test('an aborted query admits nothing, and uncertainty can quarantine the reservation', async () => {
+	const controller = new AbortController();
+	const cancelled = { success: false, category: 'cancelled', termination_confirmed: true };
+	const first = await evaluate([() => { controller.abort(); return result(); }], controller);
+	assert.deepEqual(first.outcome, cancelled);
+	assert.deepEqual(await evaluate([], controller), { outcome: cancelled, commands: [] });
+	const uncertain = await evaluate([result('', { ok: false, closed: false })]);
+	assert.deepEqual(uncertain.outcome, { success: false, code: 'operator_gpu_docker_inventory_unavailable',
+		termination_confirmed: false });
+});

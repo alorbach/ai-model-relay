@@ -9,6 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 const https = require('https');
 const { spawn } = require('child_process');
+const { daemonMutationUncertain } = require('../src/remotion-d3d12-runtime');
 const ROOT = path.resolve(__dirname, '..');
 const DOCKER = process.env.RELAY_TEST_DOCKER || 'C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe';
 const BASE = 'docker.io/library/node@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1';
@@ -42,10 +43,6 @@ function validFixtureReadiness(value) {
   const expected = new Set(PORTS.flatMap(port => [`tcp:${port}`, `udp:${port}`]));
   return Array.isArray(value) && value.length === expected.size && value.every(item =>
     item && item.address === '0.0.0.0' && item.family === 'IPv4' && expected.delete(`${item.kind}:${item.port}`)) && !expected.size;
-}
-function daemonMutationUncertain(args, reason, closeConfirmed) {
-  const readonly = args[0] === 'version' || (['container', 'network', 'image'].includes(args[0]) && ['inspect', 'ls'].includes(args[1]));
-  return !readonly && Boolean(reason || !closeConfirmed);
 }
 function ownedImageTag(prefix, role) {
   if (!/^relay-registry-acceptance-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(prefix) ||

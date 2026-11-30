@@ -18,10 +18,15 @@ const { createBlenderRoutes, blenderConfigFromEnv } = require('./render-blender-
 const { createRemotionRoutes, remotionConfigFromEnv } = require('./render-remotion-routes');
 const { createRemotionSandbox } = require('./render-remotion-sandbox');
 const { createStartupRemotionProbe, APPROVED_REMOTION_PROBE_IMAGE_ID } = require('./operator-gpu-coordinator');
+const { OPERATOR_REMOTION_GPU_PROBE_ENV, operatorRemotionProbeMode } = require('./remotion-probe-config');
+const { OPERATOR_ASR_GPU_PROBE_ENV, OPERATOR_IMAGE_UPSCALE_GPU_PROBE_ENV } = require('./media-operator-probe-config');
+const { runQueuedD3D12Probe, DRIVER_IMAGE } = require('./remotion-d3d12-experiment');
 const { createEncodeRoutes, encodeConfigFromEnv } = require('./encode-coordinator-routes');
 const { createAsrRoutes, asrConfigFromEnv } = require('./asr-coordinator-routes');
+const { createStartupAsrProbe } = require('./asr-legacy-operator-probe');
 const { createUpscaleRoutes, upscaleConfigFromEnv } = require('./upscale-coordinator-routes');
 const { createUpscaleImageRoutes, imageUpscaleConfigFromEnv } = require('./upscale-image-routes');
+const { createStartupImageUpscaleProbe } = require('./upscale-image-operator-probe');
 const { RenderStorageBudget } = require('./render-storage-budget');
 const { attachBridgeShutdown } = require('./bridge-shutdown');
 const security = require('./security');
@@ -35,6 +40,12 @@ const { createAnthropicUsage } = require('./anthropic-usage');
 const { createStatusCache } = require('./status-cache');
 const packageInfo = require('../package.json');
 const { appendLog, safeError, safeProcessSend } = require('./diagnostics');
+
+// Only the listening Bridge's callback can issue a diagnostic session.
+const serverD3D12Sessions = new WeakSet();
+function claimServerD3D12QueueSession(session) {
+	return serverD3D12Sessions.delete(session);
+}
 
 const STATUS_PAGE_COOKIE_NAME = 'ai_model_relay_status_page';
 const STATUS_PAGE_COOKIE_PATH = '/v1/status';
@@ -1820,21 +1831,50 @@ function createServer(options = {}) {
 	context.renderUrlImports = createRenderUrlImportRoutes({ config: options.renderUploads, security: context.security, requirePairing, uploads: context.renderUploads.fileImports, download: options.renderUrlDownload });
 	context.blenderRoutes = createBlenderRoutes({ config: options.blenderSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getBlenderSettings: () => context.relaySettings.settings().blender });
 	const remotionConfig = options.remotionSandbox || {};
-	const operatorRemotionEnabled = options.operatorRemotionGpuProbe === true;
-	const operatorImageApproved = APPROVED_REMOTION_PROBE_IMAGE_ID && remotionConfig.imageId === APPROVED_REMOTION_PROBE_IMAGE_ID;
-	const remotionRenderer = createRemotionSandbox({ ...remotionConfig, enabled: remotionConfig.developmentEnabled === true || (operatorRemotionEnabled && !!operatorImageApproved) });
+	const operatorRemotionD3D12 = options.operatorRemotionGpuProbe === 'd3d12';
+	const operatorRemotionNvidia = options.operatorRemotionGpuProbe === true;
+	const nvidiaImageApproved = remotionConfig.imageId === APPROVED_REMOTION_PROBE_IMAGE_ID;
+	const remotionRenderer = createRemotionSandbox({ ...remotionConfig, enabled: remotionConfig.developmentEnabled === true || (operatorRemotionNvidia && nvidiaImageApproved) });
 	context.remotionRoutes = createRemotionRoutes({ config: remotionConfig, sandbox: remotionRenderer, jobManager: context.jobManager, security: context.security, requirePairing });
+	async function runD3D12InServerQueue(imageId, session) {
+		if (!server.listening || server.address()?.address !== '127.0.0.1') {
+			return { success: false, code: 'remotion_operator_configuration_required', termination_confirmed: true };
+		}
+		serverD3D12Sessions.add(session);
+		try {
+			return await runQueuedD3D12Probe(imageId, session, options.remotionD3D12ProbeDependencies);
+		} finally {
+			serverD3D12Sessions.delete(session);
+		}
+	}
 	const operatorRemotionProbe = createStartupRemotionProbe({
 		jobManager: context.jobManager,
-		enabled: operatorRemotionEnabled,
-		imageId: remotionConfig.imageId,
-		runProbe: (imageId, session) => remotionRenderer.probeGpuForOperator(imageId, session),
+		enabled: operatorRemotionNvidia || operatorRemotionD3D12,
+		d3d12: operatorRemotionD3D12,
+		imageId: operatorRemotionD3D12 ? DRIVER_IMAGE : remotionConfig.imageId,
+		approvedImageId: operatorRemotionD3D12 ? DRIVER_IMAGE : APPROVED_REMOTION_PROBE_IMAGE_ID,
+		runProbe: operatorRemotionD3D12 ? runD3D12InServerQueue : (imageId, session) => remotionRenderer.probeGpuForOperator(imageId, session),
+		deadlineMs: operatorRemotionD3D12 ? 360000 : undefined,
 		report: evidence => appendLog('server', 'Operator Remotion hardware probe.', evidence),
 	});
 	context.encodeRoutes = createEncodeRoutes({ config: options.encodeSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
 	context.asrRoutes = createAsrRoutes({ config: options.asrSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
 	context.upscaleRoutes = createUpscaleRoutes({ config: options.upscaleSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
 	context.imageUpscaleRoutes = createUpscaleImageRoutes({ config: options.imageUpscaleSandbox, jobManager: context.jobManager, security: context.security, requirePairing, getDefaultModel: () => context.relaySettings.settings().defaults.upscale });
+	// Local synthetic probes share the Relay GPU lane and run a read-only
+	// Docker and NVIDIA preflight before each worker launch.
+	const operatorAsrProbe = createStartupAsrProbe({
+		jobManager: context.jobManager,
+		modelId: options.operatorAsrGpuProbe,
+		dockerExecutable: options.asrSandbox?.dockerExecutable,
+		report: evidence => appendLog('server', 'Operator ASR hardware probe.', evidence),
+	});
+	const operatorImageUpscaleProbe = createStartupImageUpscaleProbe({
+		jobManager: context.jobManager,
+		enabled: options.operatorImageUpscaleGpuProbe === true,
+		dockerExecutable: options.imageUpscaleSandbox?.dockerExecutable,
+		report: evidence => appendLog('server', 'Operator image upscale hardware probe.', evidence),
+	});
 	renderStorageBudget.initializeWith(() => Promise.all([context.renderUploads.initializeStorage(), context.blenderRoutes.initializeStorage(), context.encodeRoutes.initializeStorage(), context.asrRoutes.initializeStorage(), context.upscaleRoutes.initializeStorage()]));
 	let initialRefreshTimer;
 	if (options.backgroundRefresh !== false) {
@@ -1864,17 +1904,18 @@ function createServer(options = {}) {
 		});
 	});
 	server.jobManager = context.jobManager;
-	// Local operator-only development coordinator. HTTP cannot enqueue its GPU
-	// probes or render harness; public Remotion availability stays fail-closed.
+	// Local operator-only state for in-process diagnostics and tests.
 	server.remotionRoutes = context.remotionRoutes;
 	server.operatorRemotionProbeStatus = operatorRemotionProbe.status;
+	server.operatorAsrProbeStatus = operatorAsrProbe.status;
+	server.operatorImageUpscaleProbeStatus = operatorImageUpscaleProbe.status;
 	let cleanupPromise;
 	function closeRenderServices() {
 		if (!cleanupPromise) {
 			// Invoke every closer, including when another throws synchronously, and
 			// retain one result across explicit and HTTP-event shutdown paths. Keep
 			// storage locked if any worker cannot establish its termination.
-			const closers = [context.blenderRoutes, context.remotionRoutes, operatorRemotionProbe, context.encodeRoutes, context.asrRoutes, context.upscaleRoutes, context.imageUpscaleRoutes, context.renderUrlImports];
+			const closers = [context.blenderRoutes, context.remotionRoutes, operatorRemotionProbe, context.encodeRoutes, context.asrRoutes, operatorAsrProbe, context.upscaleRoutes, context.imageUpscaleRoutes, operatorImageUpscaleProbe, context.renderUrlImports];
 			cleanupPromise = Promise.allSettled(closers.map(service => Promise.resolve().then(() => service.close()))).then(results => {
 				const failure = results.find(result => result.status === 'rejected');
 				if (failure) throw failure.reason;
@@ -1908,6 +1949,8 @@ function createServer(options = {}) {
 		if (address && address.port) context.listenPort = address.port;
 	});
 	server.once('listening', operatorRemotionProbe.start);
+	server.once('listening', operatorAsrProbe.start);
+	server.once('listening', operatorImageUpscaleProbe.start);
 	return server;
 }
 
@@ -1920,7 +1963,11 @@ function startServer(options = {}) {
 		blenderSandbox: options.blenderSandbox !== undefined ? options.blenderSandbox : blenderConfigFromEnv(),
 		remotionSandbox: options.remotionSandbox !== undefined ? options.remotionSandbox : remotionConfigFromEnv(),
 		operatorRemotionGpuProbe: options.operatorRemotionGpuProbe === undefined
-			? process.env.AI_MODEL_RELAY_OPERATOR_REMOTION_GPU_PROBE_ONCE === '1' : options.operatorRemotionGpuProbe,
+			? operatorRemotionProbeMode(process.env[OPERATOR_REMOTION_GPU_PROBE_ENV]) : options.operatorRemotionGpuProbe,
+		operatorAsrGpuProbe: options.operatorAsrGpuProbe === undefined
+			? process.env[OPERATOR_ASR_GPU_PROBE_ENV] : options.operatorAsrGpuProbe,
+		operatorImageUpscaleGpuProbe: options.operatorImageUpscaleGpuProbe === undefined
+			? process.env[OPERATOR_IMAGE_UPSCALE_GPU_PROBE_ENV] === '1' : options.operatorImageUpscaleGpuProbe,
 		encodeSandbox: options.encodeSandbox !== undefined ? options.encodeSandbox : encodeConfigFromEnv(),
 		asrSandbox: options.asrSandbox !== undefined ? options.asrSandbox : asrConfigFromEnv(),
 		upscaleSandbox: options.upscaleSandbox !== undefined ? options.upscaleSandbox : upscaleConfigFromEnv(),
@@ -1963,6 +2010,7 @@ function startServer(options = {}) {
 }
 
 module.exports = {
+	claimServerD3D12QueueSession,
 	createServer,
 	createStatusEvents,
 	createJobManager,

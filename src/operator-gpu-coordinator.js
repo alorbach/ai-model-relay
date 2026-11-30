@@ -1,6 +1,7 @@
 'use strict';
 
 const { JobManager } = require('./job-manager');
+const { D3D12_QUEUE_EVIDENCE } = require('./remotion-probe-config');
 
 // Internal fixtures only. Adding another acceptance test requires a code change.
 // The trusted runner implements this fixture; there is no command/path/upload API.
@@ -12,6 +13,11 @@ const REMOTION_WEBGL_FIXTURE = Object.freeze({
 	fps: 30,
 	frames: 30,
 	requireHardwareWebgl: true,
+});
+const REMOTION_D3D12_FIXTURE = Object.freeze({
+	...REMOTION_WEBGL_FIXTURE,
+	id: 'remotion-d3d12-128-v1',
+	compositionId: 'D3D12Fixture',
 });
 // CPU-only source and isolation receipt: docs/remotion-operator-probe-image.json.
 // This pin admits one hardware probe; it grants no public rendering approval.
@@ -60,7 +66,8 @@ class OperatorGpuCoordinator {
 
 	submit(testId) {
 		if (!this.#enabled) throw refusal('operator_gpu_disabled', 'Operator GPU acceptance is disabled.');
-		if (arguments.length !== 1 || testId !== REMOTION_WEBGL_FIXTURE.id) {
+		const fixture = [REMOTION_WEBGL_FIXTURE, REMOTION_D3D12_FIXTURE].find(candidate => candidate.id === testId);
+		if (arguments.length !== 1 || !fixture) {
 			throw refusal('operator_gpu_unknown_test', 'An internal acceptance test ID is required.');
 		}
 		// No await, callbacks or external snapshot hooks between inspection and
@@ -73,10 +80,10 @@ class OperatorGpuCoordinator {
 			const handle = this.#manager.enqueue({
 				type: 'operator-gpu-acceptance',
 				provider: 'operator-gpu-acceptance',
-				model: REMOTION_WEBGL_FIXTURE.id,
+				model: fixture.id,
 				resource: 'gpu',
 			}, (context) => this.#runFixture(Object.freeze({
-				fixture: REMOTION_WEBGL_FIXTURE,
+				fixture,
 				imageId: this.#imageId,
 				context: Object.freeze(context),
 			})));
@@ -97,9 +104,10 @@ class OperatorGpuCoordinator {
 }
 
 /** One local startup attempt. The shared manager owns both scheduling and quarantine. */
-function createStartupRemotionProbe({ jobManager, enabled, imageId, approvedImageId = APPROVED_REMOTION_PROBE_IMAGE_ID,
+function createStartupRemotionProbe({ jobManager, enabled, d3d12 = false, imageId, approvedImageId = APPROVED_REMOTION_PROBE_IMAGE_ID,
 	runProbe, report, deadlineMs = 120000 }) {
-	const base = { test: 'remotion-hardware-webgl', publication_approved: false };
+	const base = { test: d3d12 ? 'remotion-d3d12-webgl' : 'remotion-hardware-webgl', publication_approved: false,
+		...(d3d12 ? D3D12_QUEUE_EVIDENCE : {}) };
 	let status = Object.freeze({ ...base, outcome: enabled ? 'waiting_for_startup' : 'disabled', termination_confirmed: null });
 	let attempt, handle, closing = false, began = false;
 	const deadline = new AbortController();
@@ -122,20 +130,21 @@ function createStartupRemotionProbe({ jobManager, enabled, imageId, approvedImag
 				running = true;
 				status = Object.freeze({ ...base, outcome: 'running', termination_confirmed: null, elapsed_ms: elapsed() });
 				const signal = AbortSignal.any([context.signal, deadline.signal]);
+				const session = Object.freeze({ signal });
 				let onDeadline;
 				const expired = new Promise(resolve => {
 					onDeadline = () => resolve({ success: false, termination_confirmed: false });
 					deadline.signal.addEventListener('abort', onDeadline, { once: true });
 				});
 				try {
-					const result = await Promise.race([runProbe(imageId, { signal }), expired]);
+					const result = await Promise.race([runProbe(imageId, session), expired]);
 					const confirmed = result?.termination_confirmed === true;
 					return {
 						success: confirmed && result?.success === true && !signal.aborted,
 						termination_confirmed: confirmed,
 						category: signal.aborted ? 'cancelled' : 'runtime',
 						code: ['remotion_operator_configuration_required', 'remotion_operator_image_unverified', 'remotion_gpu_unavailable',
-							'remotion_busy', 'remotion_timeout'].includes(result?.code) ? result.code : 'operator_gpu_probe_finished',
+							'remotion_gpu_capacity_unverified', 'remotion_gpu_capacity_insufficient', 'remotion_busy', 'remotion_timeout'].includes(result?.code) ? result.code : 'operator_gpu_probe_finished',
 					};
 				} catch {
 					return { success: false, termination_confirmed: false };
@@ -146,7 +155,7 @@ function createStartupRemotionProbe({ jobManager, enabled, imageId, approvedImag
 		let coordinator;
 		try {
 			coordinator = new OperatorGpuCoordinator({ jobManager, enabled: true, imageId, runFixture });
-			handle = coordinator.submit(REMOTION_WEBGL_FIXTURE.id);
+			handle = coordinator.submit(d3d12 ? REMOTION_D3D12_FIXTURE.id : REMOTION_WEBGL_FIXTURE.id);
 		} catch (error) {
 			return (attempt = Promise.resolve(record(error?.code === 'operator_gpu_busy' ? 'busy' : 'admission_failed', true, elapsed())));
 		}
@@ -166,6 +175,8 @@ function createStartupRemotionProbe({ jobManager, enabled, imageId, approvedImag
 			else if (result.code === 'remotion_operator_configuration_required') outcome = 'configuration_required';
 			else if (result.code === 'remotion_operator_image_unverified') outcome = 'image_unverified';
 			else if (result.code === 'remotion_gpu_unavailable') outcome = 'hardware_unavailable';
+			else if (result.code === 'remotion_gpu_capacity_unverified') outcome = 'gpu_capacity_unverified';
+			else if (result.code === 'remotion_gpu_capacity_insufficient') outcome = 'gpu_capacity_insufficient';
 			else if (result.code === 'remotion_busy') outcome = 'busy';
 			return record(outcome, confirmed, elapsed());
 		};

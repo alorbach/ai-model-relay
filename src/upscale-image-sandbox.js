@@ -5,13 +5,17 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
-const WORKER = require('./upscale-image-worker');
+const WORKER = require('./upscale-image-legacy-worker');
+const CANDIDATE_WORKER = require('./upscale-image-worker');
 const { validateImagePng } = require('./upscale-image-integrity');
 const { PROFILES } = require('./upscale-image-models');
 const { hasRestrictedUseAcknowledgement, savedRestrictedUseAcknowledgement } = require('./upscale-image-consent');
 const IMAGE_ID = 'sha256:a38632ca301d717677eecff746d5b07a026a50857e580831b91552d95d37456d';
-const WORKER_SHA256 = '0f3bac470524c3fd8222f7aa12f31430d63f606d34f509c575256228fc30c1c2';
-const workerVerified = crypto.createHash('sha256').update(WORKER).digest('hex') === WORKER_SHA256;
+const WORKER_SHA256 = '88ab0eef3fb1dfd938ff49d96f26089411a3541ad39dcc0460195ca0f97afa9b';
+const CANDIDATE_IMAGE_ID = 'sha256:6fce9fe891af75b93a5db4eef8cb92f23901b0fd7814ed5abdb5b7b8d489b073';
+const CANDIDATE_WORKER_SHA256 = '0f3bac470524c3fd8222f7aa12f31430d63f606d34f509c575256228fc30c1c2';
+const LEGACY_RUNTIME = Object.freeze({ imageId: IMAGE_ID, worker: WORKER, workerSha256: WORKER_SHA256 });
+const CANDIDATE_RUNTIME = Object.freeze({ imageId: CANDIDATE_IMAGE_ID, worker: CANDIDATE_WORKER, workerSha256: CANDIDATE_WORKER_SHA256 });
 const LIMITS = Object.freeze({ input_bytes: 64 * 1024 ** 2, output_bytes: 256 * 1024 ** 2,
   source_pixels: 24 * 1024 ** 2, source_dimension: 8192, output_pixels: 64 * 1024 ** 2,
   output_dimension: 16384, tile: 128, precision: 'fp16' });
@@ -57,13 +61,15 @@ async function parseImageResult(bytes, settings, signal) {
   return { output: { width: output.width, height: output.height, mime_type: 'image/png', byte_size: data.length, checksum: output.checksum }, provenance, data };
 }
 
-function createUpscaleImageSandbox(options = {}) {
+function createSandbox(options, runtime) {
   const executable = options.dockerExecutable || '', image = options.imageId || '';
   const platform = options.platform || process.platform, spawnProcess = options.spawn || spawn;
   const arch = options.arch || process.arch;
   const timeoutMs = options.timeoutMs ?? 1800000, stopGraceMs = options.stopGraceMs ?? 1000;
+  const isCandidate = runtime === CANDIDATE_RUNTIME;
+  const workerVerified = crypto.createHash('sha256').update(runtime.worker).digest('hex') === runtime.workerSha256;
   let occupied = false, quarantined = false;
-  const configured = () => workerVerified && options.enabled === true && arch === 'x64' && ['linux', 'win32'].includes(platform) && typeof executable === 'string' && path.isAbsolute(executable) && image === IMAGE_ID && Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 1800000 && Number.isSafeInteger(stopGraceMs) && stopGraceMs > 0 && stopGraceMs <= 5000;
+  const configured = () => workerVerified && options.enabled === true && arch === 'x64' && ['linux', 'win32'].includes(platform) && typeof executable === 'string' && path.isAbsolute(executable) && image === runtime.imageId && Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 1800000 && Number.isSafeInteger(stopGraceMs) && stopGraceMs > 0 && stopGraceMs <= 5000;
   function cli(args, { input, signal, duration = 10000, maxBytes = 65536 } = {}) {
     return new Promise(resolve => {
       let child, timer, stopTimer, closed = false, done = false, reason = '', count = 0, errors = 0;
@@ -106,13 +112,31 @@ function createUpscaleImageSandbox(options = {}) {
   }
   return {
     availability() { return { enabled: options.enabled === true, operational: false, connected: false,
-      execution_configured: configured() && !quarantined, quarantined, image_id: IMAGE_ID, worker_sha256: WORKER_SHA256,
+      execution_configured: configured() && !quarantined, quarantined, image_id: runtime.imageId, worker_sha256: runtime.workerSha256,
       cuda_only: true, cpu_fallback: false, gpu_memory_isolated: false, user_configured_host_mounts: false,
-      network: 'none_with_loopback', scales: [2, 4], models: { ...MODELS }, model_profiles: Object.values(PROFILES).map(profile => ({ model: profile.id, native_scale: profile.scale, image_verified: profile.image_verified, blocked_reason: profile.blocked_reason, academic_only: profile.academic_only })), limits: { ...LIMITS } }; },
+      network: 'none_with_loopback', scales: [2, 4], models: { ...MODELS }, model_profiles: Object.values(PROFILES).map(profile => ({
+        model: profile.id, native_scale: profile.scale, image_verified: profile.image_verified,
+        blocked_reason: !profile.image_verified && profile.checksum ? 'sandbox_cuda_acceptance_required' : profile.blocked_reason,
+        candidate_provisioned: !!profile.checksum, academic_only: profile.academic_only,
+      })), limits: { ...LIMITS } }; },
+    async inspectCandidate(session) {
+      if (!isCandidate || !configured()) return failure('local_upscale_sandbox_disabled');
+      const { signal } = session;
+      const inspected = await cli(['image', 'inspect', image, '--format', '{{.Id}}'], { signal });
+      if (!inspected.termination_confirmed) return failure('local_upscale_termination_unconfirmed', false);
+      if (!inspected.ok || inspected.stdout.toString().trim() !== image) return failure('local_upscale_candidate_image_unavailable');
+      // Avoid overlapping a running Relay worker before checking individual
+      // model launches in the local operator probe.
+      const running = await cli(['container', 'ls', '--filter', 'name=^/relay-', '--format', '{{.Names}}'], { signal });
+      if (!running.termination_confirmed) return failure('local_upscale_termination_unconfirmed', false);
+      if (!running.ok) return failure('local_upscale_candidate_inventory_unavailable');
+      if (running.stdout.toString().trim()) return failure('local_upscale_candidate_other_relay_container');
+      return { success: true, termination_confirmed: true };
+    },
     async run(payload, session = {}) {
       const settings = validateImageUpscalePayload(payload);
       if (!settings) return failure('local_upscale_contract_invalid');
-      if (!PROFILES[settings.model].image_verified) return failure('local_upscale_sandbox_model_unavailable');
+      if (!isCandidate && !PROFILES[settings.model].image_verified) return failure('local_upscale_sandbox_model_unavailable');
       if (PROFILES[settings.model].academic_only && !hasRestrictedUseAcknowledgement(settings.model, savedRestrictedUseAcknowledgement(settings.model))) return failure('local_upscale_restriction_acknowledgement_required');
       if (!configured() || quarantined) return failure(quarantined ? 'local_upscale_termination_unconfirmed' : 'local_upscale_sandbox_disabled', !quarantined);
       if (occupied || session.signal?.aborted) return failure(occupied ? 'local_upscale_busy' : 'local_upscale_cancelled');
@@ -126,7 +150,7 @@ function createUpscaleImageSandbox(options = {}) {
       const input = Readable.from([prefix, header, payload.source_bytes], { objectMode: false });
       try {
         attempted = true;
-        const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', '--memory', '3g', '--memory-swap', '3g', '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${LIMITS.output_bytes}:${LIMITS.output_bytes}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777', '--env', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility', '--env', 'RELAY_UPSCALE_PROTOTYPE=offline-container-experiment', '--env', 'OMP_NUM_THREADS=2', '--env', 'OPENBLAS_NUM_THREADS=1', '--entrypoint', '/usr/local/bin/python', image, '-c', WORKER], { signal: lifetime.signal });
+        const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', '--memory', '3g', '--memory-swap', '3g', '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${LIMITS.output_bytes}:${LIMITS.output_bytes}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777', '--env', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility', '--env', 'RELAY_UPSCALE_PROTOTYPE=offline-container-experiment', '--env', 'OMP_NUM_THREADS=2', '--env', 'OPENBLAS_NUM_THREADS=1', '--entrypoint', '/usr/local/bin/python', image, '-c', runtime.worker], { signal: lifetime.signal });
         if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString()) || lifetime.signal.aborted) throw new Error('create_failed');
         const execution = await cli(['container', 'start', '--attach', '--interactive', name], { input, signal: lifetime.signal, duration: timeoutMs, maxBytes: LIMITS.output_bytes + 8196 });
         if (!execution.ok) result = failure(`local_upscale_${execution.reason || 'sandbox_failed'}`);
@@ -155,4 +179,15 @@ function createUpscaleImageSandbox(options = {}) {
   };
 }
 
-module.exports = { createUpscaleImageSandbox, validateImageUpscalePayload, parseImageResult, IMAGE_ID, WORKER_SHA256, MODELS, PROFILES, WEIGHTS, LIMITS };
+function createUpscaleImageSandbox(options = {}) {
+  return createSandbox(options, LEGACY_RUNTIME);
+}
+
+// Only the internal operator coordinator uses the candidate image. Public
+// routes must use createUpscaleImageSandbox with the separately reviewed pin.
+function createCandidateImageUpscaleSandbox(options = {}) {
+  return createSandbox({ ...options, imageId: CANDIDATE_IMAGE_ID }, CANDIDATE_RUNTIME);
+}
+
+module.exports = { createUpscaleImageSandbox, createCandidateImageUpscaleSandbox, validateImageUpscalePayload, parseImageResult,
+  IMAGE_ID, WORKER_SHA256, CANDIDATE_IMAGE_ID, CANDIDATE_WORKER_SHA256, MODELS, PROFILES, WEIGHTS, LIMITS };

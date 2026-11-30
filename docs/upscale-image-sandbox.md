@@ -21,16 +21,15 @@ the Dockerfile checks both before offline/no-dependency installation.
 The parent image supplies the unchanged pinned Real-ESRGAN code and x2/x4 weights.
 
 The exact fixed worker string is SHA-256
-`0f3bac470524c3fd8222f7aa12f31430d63f606d34f509c575256228fc30c1c2`.
+`88ab0eef3fb1dfd938ff49d96f26089411a3541ad39dcc0460195ca0f97afa9b`.
 The adapter checks this literal pin before it can execute. `python -c` receives
 only this repository-controlled string; all request data goes through a bounded
 binary stdin frame, with no user data interpolated into code or command arguments.
 No host Python, host image decoder, bind mount, image pull or host fallback exists.
 
-The worker changed during the multi-model preparation below. Historical CUDA
-acceptance JSON names the previous worker, so it does **not** satisfy the current
-worker gate. No production settings were changed and no GPU test was run for
-this revision.
+The image adapter uses the original Real-ESRGAN worker, whose exact image and
+worker pair matches both checked-in CUDA acceptance reports. The multi-model
+candidate uses its own worker and acceptance path.
 
 ## Multi-model candidate preparation (not activated)
 
@@ -64,15 +63,16 @@ reviewed image above, adding SwinIR x2, DRCT x4, HAT-S x2/x4 and APISR x2 source
 and checkpoints. `image-model-artifacts.json` pins every downloaded source,
 original license, wheel and checkpoint by URL, byte count and SHA-256. The DRCT
 source is `drct/archs/DRCT_arch.py` with its upstream case preserved. Acquisition
-occurs only at build time; runtime has no network or host mount. The candidate
-is not selected by the Relay and mutable tags cannot satisfy the runtime gate.
+occurs only at build time; runtime has no network or host mount. The public
+route continues to require the Real-ESRGAN image and worker pins.
 
 The completed GPU-free candidate build produced
 `sha256:6fce9fe891af75b93a5db4eef8cb92f23901b0fd7814ed5abdb5b7b8d489b073`.
 All five added profiles passed strict CPU checkpoint loading against their exact
-architectures; the original two checkpoints are inherited unchanged. See
-`upscale-image-model-build-evidence.json`. This is build/CPU evidence only;
-the runtime image pin deliberately remains the original reviewed image.
+architectures and the image inherits the two Real-ESRGAN checkpoints. The
+multi-model worker SHA-256 is
+`0f3bac470524c3fd8222f7aa12f31430d63f606d34f509c575256228fc30c1c2`.
+The build evidence records CPU compatibility and the exact candidate pair. [Build evidence](upscale-image-model-build-evidence.json)
 
 `image-model-runner.py` contains direct strict-state-dictionary adapters for the
 five added profiles. It verifies the fixed checkpoint before `weights_only`
@@ -98,10 +98,33 @@ if ($LASTEXITCODE -ne 0 -or $base -ne 'sha256:a38632ca301d717677eecff746d5b07a02
 docker build --pull=false --platform linux/amd64 -f sandbox/upscale/Dockerfile.image-models -t relay-upscale-image-models:candidate-20261130 sandbox/upscale
 ```
 
-Before any new profile can be migrated, review and pin its completed image,
-resolve every incompatible checkpoint, then obtain per-model CUDA, image
-integrity, cancellation and ownership evidence through the shared production
-GPU queue. Updating `image_verified` or a Docker tag alone is not acceptance.
+Setting `AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_GPU_PROBE_ONCE=1` requests the
+local startup probe. The tray consumes the request when it creates the Bridge
+child. Set the absolute `AI_MODEL_RELAY_IMAGE_UPSCALE_DOCKER` path to the local
+Docker CLI. If the Relay GPU lane already has pending work or the scheduler is
+full at startup, the probe skips the attempt.
+
+The probe reserves the shared Relay GPU lane to test each provisioned model
+with a fixed synthetic fixture. It checks the exact candidate image on the
+fixed local Docker endpoint. Before each worker run it checks for existing
+Relay containers and requires a single NVIDIA GPU with at most 25% reported
+utilization, no listed compute processes and at least 6144 MiB free VRAM.
+The receipt records `gpu_scope: relay_queue_shared_gpu`,
+`host_exclusivity: unverified` and `gpu_priority: unverified`. The queue
+serializes Relay GPU jobs in the same process. Other applications or
+containers can begin GPU work after the checks.
+The fixture crops a generated RGB PNG across horizontal and vertical tile
+boundaries.
+Per-model results record CUDA success, output integrity, checkpoint SHA-256 and
+confirmed termination. APISR requires its saved restrictions acknowledgement.
+DRCT ×2 still requires a reviewed checkpoint and an updated build. The upstream
+discussion currently offers a separately trained third-party model. [DRCT upstream issue #33](https://github.com/ming053l/DRCT/issues/33)
+
+The probe produces evidence for review and grants no serving approval. Candidate
+promotion still requires reviewed CUDA, HTTP owner binding and cancellation
+evidence for the exact image and worker that would serve each model. The probe
+has no public submission route or user-supplied fixture. A failed cleanup holds
+the reservation in quarantine. No CUDA probe was executed for this revision.
 
 ## Preserved image contract and gaps
 

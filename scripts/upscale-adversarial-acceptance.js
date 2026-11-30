@@ -1,7 +1,9 @@
 'use strict';
 
-// Explicit operator acceptance. All state, uploads and workers are synthetic
-// and isolated from the running Relay. No production enable flags are changed.
+// Historical isolated-server procedure retained with its recorded evidence.
+// Its private JobManager cannot coordinate with a running Relay.
+throw new Error('Isolated GPU acceptance is disabled: use the existing Relay HTTP shared queue for video acceptance.');
+
 const assert = require('assert/strict');
 const fs = require('fs');
 const path = require('path');

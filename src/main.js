@@ -13,7 +13,8 @@ const security = require('./security');
 const securePairingCode = require('./secure-pairing-code');
 const { buildTrayMenuTemplate, shortText, formatElapsed } = require('./tray-menu');
 
-const OPERATOR_REMOTION_GPU_PROBE_ENV = 'AI_MODEL_RELAY_OPERATOR_REMOTION_GPU_PROBE_ONCE';
+const { OPERATOR_REMOTION_GPU_PROBE_ENV, operatorRemotionProbeMode } = require('./remotion-probe-config');
+const { consumeMediaOperatorProbeRequests } = require('./media-operator-probe-config');
 
 let buildInfo = {};
 try {
@@ -222,8 +223,11 @@ function startBridge() {
 			return;
 		}
 		// Consume the authorization once a child exists, before any tray restart.
-		if (child.pid && process.env[OPERATOR_REMOTION_GPU_PROBE_ENV] === '1') {
-			delete process.env[OPERATOR_REMOTION_GPU_PROBE_ENV];
+		if (child.pid) {
+			consumeMediaOperatorProbeRequests(process.env);
+			if (operatorRemotionProbeMode(process.env[OPERATOR_REMOTION_GPU_PROBE_ENV])) {
+				delete process.env[OPERATOR_REMOTION_GPU_PROBE_ENV];
+			}
 		}
 		serverProcess = child;
 

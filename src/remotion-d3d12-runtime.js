@@ -2,6 +2,11 @@
 
 const { spawn } = require('node:child_process');
 
+function daemonMutationUncertain(args, reason, closeConfirmed) {
+  const readonly = args[0] === 'version' || (['container', 'network', 'image'].includes(args[0]) && ['inspect', 'ls'].includes(args[1]));
+  return !readonly && Boolean(reason || !closeConfirmed);
+}
+
 function runBounded(executable, args, { input, timeout = 20000, closeGrace = 3000, stdoutLimit = 2 * 1024 ** 2,
   signal, env, start = spawn } = {}) {
   if (signal?.aborted) return Promise.resolve({ ok: false, closed: true, status: null, reason: 'interrupted_before_spawn', stdout: Buffer.alloc(0), stderr: '' });
@@ -67,4 +72,4 @@ async function cleanupNamed(items, list, remove) {
   return pending;
 }
 
-module.exports = { runBounded, cleanupNamed };
+module.exports = { runBounded, cleanupNamed, daemonMutationUncertain };

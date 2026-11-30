@@ -75,8 +75,11 @@ nonempty independent inventory, source framing mismatch, stream failure,
 overlapping execution and cancellation. Contract cases include dimension,
 packet/frame/count/timeline limits, unsupported codecs/streams, invalid audio
 timing and changes in PCM packet bytes and timing. Existing lifecycle tests cover
-stdout overflow, timeout and CLI exit uncertainty. Quarantine must remain sticky
-when either process termination or independent container absence is uncertain.
+stdout overflow, timeout and CLI exit uncertainty. Producer and verifier
+regressions cover cancellation before daemon create completes, a timed-out
+create followed by an empty inventory, and cancellation during removal.
+Quarantine must remain sticky when daemon create completion, process
+termination or independent container absence is uncertain.
 
 ## Required real acceptance gates
 
@@ -105,7 +108,6 @@ an exit code, success marker, synthetic mock or operator flag cannot stand in fo
 an actual observation. A GPU capacity policy must be established because Docker
 does not supply per-job VRAM isolation.
 
-The former `RELAY_UPSCALE_SMOKE=1` direct-worker script now fails before process
-creation. Its retained research procedure bypasses the production shared queue
-and cannot be used as an acceptance path. An unset variable reports a skip,
-never a passed release gate.
+The historical direct-worker smoke and isolated adversarial test fail before
+process or server creation. Their retained procedures use private queues. An
+unset `RELAY_UPSCALE_SMOKE` reports a skip.

@@ -1,0 +1,154 @@
+'use strict';
+
+const { createHash, randomBytes } = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { Readable } = require('stream');
+const { createAsrSandbox } = require('./asr-sandbox');
+const { JobManager } = require('./job-manager');
+const { GPU_SCOPE, relayGpuSlotBusy, checkMediaOperatorGpu } = require('./media-operator-gpu-preflight');
+
+// CPU provisioning receipts pin exactly which images an operator may test.
+// No entry here grants API admission or overrides the legacy ASR evidence gate.
+const PROBE_IMAGES = Object.freeze({
+	'whisper-small': 'sha256:22e67454071d06a2e8b6002a66065f281fbc74157b05d875e4e9d2d30271d58c',
+	'whisper-medium': 'sha256:bfe4e90a5c97495bc86bb639c38e64e89addf57ee53efda6d72f67d97f43e6f5',
+	'whisper-large-v3': 'sha256:1c15d3efaa1f9c95159d8c673216f200263dc39d346f0c22efc7599a93d88837',
+	'qwen3-asr-0.6b': 'sha256:dc74aa05d145c8b91dae19eb99ff26456ba3b34e89eda32ff01239d28a1b66b5',
+	'qwen3-asr-1.7b': 'sha256:43f1a99b518d12f142a29d8bfd1c0a50ec01d2e512614d36e85440eff6e9822d',
+	'qwen3-forced-aligner-0.6b': 'sha256:0bd3cf33440c0f6685ebc276976be6271e78555aa880ff52c6e595b2f151267e',
+});
+
+// Fixed operator admission floors in MiB, using the existing host ASR model
+// profiles plus 1 GiB of headroom. They are snapshots, never GPU quotas.
+const MINIMUM_FREE_MIB = Object.freeze({
+	'whisper-small': 3072, 'whisper-medium': 5120, 'whisper-large-v3': 9216,
+	'qwen3-asr-0.6b': 7024, 'qwen3-asr-1.7b': 11024, 'qwen3-forced-aligner-0.6b': 7024,
+});
+
+const FIXTURE_PATH = path.join(__dirname, '..', 'asr-provision-smoke.wav');
+const FIXTURE_SHA256 = '2acca48a4b113df384b94ec7916e3f290ac2631b7eb0fc5dee538ba53f3ef07f';
+const FIXTURE_BYTE_LENGTH = 186126;
+const FIXTURE_HEADER_BYTES = 46;
+const PCM_BYTES_PER_SECOND = 32000;
+const REFERENCE = 'This is a short test. Speech is recognized safely inside a sandbox.';
+const normalize = value => String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const REFERENCE_NORMALIZED = normalize(REFERENCE);
+
+function readFixture() {
+	if (fs.statSync(FIXTURE_PATH).size !== FIXTURE_BYTE_LENGTH) throw new Error('Invalid ASR probe fixture.');
+	const bytes = fs.readFileSync(FIXTURE_PATH);
+	if (createHash('sha256').update(bytes).digest('hex') !== FIXTURE_SHA256) throw new Error('Invalid ASR probe fixture.');
+	return bytes;
+}
+
+function* repeatedFixture(bytes) {
+	// This fixed WAV is 16 kHz, mono PCM16. Extend it for cancellation by
+	// repeating only its samples and writing the two RIFF lengths in its header.
+	const total = 480 * PCM_BYTES_PER_SECOND;
+	const header = Buffer.from(bytes.subarray(0, FIXTURE_HEADER_BYTES));
+	const samples = bytes.subarray(FIXTURE_HEADER_BYTES);
+	header.writeUInt32LE(total + header.length - 8, 4);
+	header.writeUInt32LE(total, header.length - 4);
+	yield header;
+	for (let remaining = total; remaining > 0; remaining -= samples.length) {
+		yield samples.subarray(0, remaining);
+	}
+}
+
+function fixtureMatches(result) {
+	if (result.backend !== 'cuda' || result.language !== 'en' || !Number.isFinite(result.duration) ||
+		Math.abs(result.duration - (FIXTURE_BYTE_LENGTH - FIXTURE_HEADER_BYTES) / PCM_BYTES_PER_SECOND) > 0.1 ||
+		normalize(result.text) !== REFERENCE_NORMALIZED || !Array.isArray(result.words)) return false;
+	let previousStart = 0;
+	for (const word of result.words) {
+		if (!word || !Number.isFinite(word.start) || !Number.isFinite(word.end) || word.start < previousStart ||
+			word.end <= word.start || word.end > result.duration + 0.1) return false;
+		previousStart = word.start;
+	}
+	return normalize(result.words.map(word => word.word).join(' ')) === REFERENCE_NORMALIZED;
+}
+
+/** Local startup capability with a fixed speech fixture and no HTTP dispatch. */
+function createStartupAsrProbe({ jobManager, modelId, dockerExecutable, report,
+	gpuPreflight = checkMediaOperatorGpu, createWorker = createAsrSandbox }) {
+	if (!(jobManager instanceof JobManager)) throw new TypeError('The shared JobManager is required.');
+	const imageId = typeof modelId === 'string' && Object.hasOwn(PROBE_IMAGES, modelId) ? PROBE_IMAGES[modelId] : null;
+	const base = { test: 'asr-legacy-cuda', model_id: imageId ? modelId : null, image_id: imageId,
+		fixture_sha256: FIXTURE_SHA256, activation_approved: false, inference_cancellation_verified: false, ...GPU_SCOPE };
+	const owner = { origin: 'https://asr-operator.invalid', ownerHash: randomBytes(32).toString('hex') };
+	const checks = { cuda_word_timestamps: false, observed_running_before_cancel: false, container_cancelled_and_removed_after_start: false };
+	let status = Object.freeze({ ...base, ...checks, outcome: modelId ? 'waiting_for_startup' : 'disabled', termination_confirmed: null });
+	let attempted = false, closing = false, handle, attempt;
+	function record(outcome, confirmed, code) {
+		status = Object.freeze({ ...base, ...checks, outcome, termination_confirmed: confirmed, ...(code ? { code } : {}) });
+		try { Promise.resolve(report?.(status)).catch(() => {}); } catch { /* Reporting cannot affect the GPU reservation. */ }
+		return status;
+	}
+
+	function start() {
+		if (attempted || closing || !modelId) return attempt;
+		attempted = true;
+		if (!imageId) return (attempt = Promise.resolve(record('unknown_model', true)));
+		if (typeof dockerExecutable !== 'string' || !path.isAbsolute(dockerExecutable) ||
+			!['linux', 'win32'].includes(process.platform)) return (attempt = Promise.resolve(record('configuration_required', true)));
+		if (relayGpuSlotBusy(jobManager)) return (attempt = Promise.resolve(record('busy', true)));
+		let bytes;
+		try { bytes = readFixture(); } catch { return (attempt = Promise.resolve(record('fixture_unavailable', true))); }
+		const options = { enabled: true, dockerExecutable, imageId, legacyContract: true, verifyRemoval: true, timeoutMs: 120000 };
+		const settings = { language: 'en', reference_text: modelId === 'qwen3-forced-aligner-0.6b' ? REFERENCE : '' };
+		const minimumFreeMiB = MINIMUM_FREE_MIB[modelId];
+		try {
+			handle = jobManager.enqueue({ ...owner, type: 'operator-gpu-acceptance', provider: 'operator-gpu-acceptance', model: modelId, resource: 'gpu' }, async ({ signal }) => {
+				status = Object.freeze({ ...base, ...checks, outcome: 'running', termination_confirmed: null });
+				const failure = (outcome, confirmed = true) => ({ success: false, outcome, termination_confirmed: confirmed });
+				const preflight = await gpuPreflight({ signal, dockerExecutable, minimumFreeMiB });
+				if (preflight) return preflight;
+				if (signal.aborted) return failure('cancelled');
+				const inference = await createWorker(options).run(settings, { signal }, Readable.from([bytes]));
+				if (inference?.termination_confirmed !== true) return failure('quarantined', false);
+				if (signal.aborted) return failure('cancelled');
+				if (inference.success !== true || !fixtureMatches(inference)) return failure('inference_failed');
+				checks.cuda_word_timestamps = true;
+
+				const cancellationPreflight = await gpuPreflight({ signal, dockerExecutable, minimumFreeMiB });
+				if (cancellationPreflight) return cancellationPreflight;
+				if (signal.aborted) return failure('cancelled');
+				const cancellation = new AbortController();
+				const cancelSignal = AbortSignal.any([signal, cancellation.signal]);
+				const worker = createWorker({ ...options, onContainerRunning() {
+					checks.observed_running_before_cancel = true;
+					cancellation.abort();
+				} });
+				const cancelled = await worker.run(settings, { signal: cancelSignal }, Readable.from(repeatedFixture(bytes)));
+				if (cancelled?.termination_confirmed !== true) return failure('quarantined', false);
+				if (signal.aborted) return failure('cancelled');
+				if (!checks.observed_running_before_cancel || cancelled.success !== false || cancelled.code !== 'asr_cancelled') return failure('cancellation_failed');
+				checks.container_cancelled_and_removed_after_start = true;
+				return { success: true, outcome: 'passed', termination_confirmed: true };
+			});
+		} catch { return (attempt = Promise.resolve(record('admission_failed', true))); }
+		status = Object.freeze({ ...base, ...checks, outcome: 'queued', termination_confirmed: null });
+		attempt = handle.promise.then(result => {
+			if (result?.termination_confirmed !== true) return record('quarantined', false);
+			if (result.category === 'cancelled') return record('cancelled', true);
+			if (result.code) return record('preflight_failed', true, result.code);
+			return record(result.outcome, true);
+		}, () => record('quarantined', false));
+		if (closing) jobManager.cancelOwned(handle.id, owner);
+		return attempt;
+	}
+
+	async function close() {
+		closing = true;
+		if (handle) jobManager.cancelOwned(handle.id, owner);
+		if ((await attempt)?.termination_confirmed === false) {
+			throw Object.assign(new Error('Operator ASR probe termination is unconfirmed.'), {
+				code: 'ASR_OPERATOR_GPU_SHUTDOWN_UNCONFIRMED', termination_confirmed: false,
+			});
+		}
+	}
+	return { start, close, status: () => status };
+}
+
+module.exports = { createStartupAsrProbe };

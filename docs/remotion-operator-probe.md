@@ -13,15 +13,28 @@ identify the trusted Docker CLI and the single source-pinned test image.
 The image must already exist on the local Docker engine with the exact approved
 ID in the [CPU-only image receipt](remotion-operator-probe-image.json).
 
-The probe runs the immutable image's hardware-only WebGL check in the
+The `=1` mode runs the immutable image's hardware-only WebGL check in the
 production JobManager GPU lane. The check requires NVIDIA-backed ANGLE,
 WebGL 1 and 2, and successful pixel readback. It accepts zero inputs and produces
 zero media artifacts. The public rendering gate remains closed regardless of
 the outcome. A separate approval is needed before attempting a real GPU run.
 
+For a supervised Windows Bridge launch, `=d3d12` selects the separately
+pinned [D3D12 fixture](remotion-d3d12-experiment.md) in the same GPU lane. That
+fixture renders synthetic video and independently decodes it in a CPU worker.
+Media stays private to the probe. D3D12 admits only the pinned local image pair
+and measures available VRAM and utilization before allowing Chromium to start.
+The capacity outcomes are `gpu_capacity_unverified` and
+`gpu_capacity_insufficient`. Its status records the shared Relay GPU queue and
+unverified host exclusivity. The separate standalone hardware test still
+requires an offline maintenance window.
+
 An active or queued GPU job causes immediate refusal. A saturated CPU queue
-can delay an admitted probe until its 120-second deadline. Timeout or shutdown
-can cancel only the operator job. Docker configuration is inspected before
+can delay an admitted probe until its deadline, 120 seconds for `=1` and 360
+seconds for `=d3d12`. GPU jobs admitted after the D3D12 probe starts wait for
+its termination and confirmed cleanup. The probe has no verified low GPU
+priority or GPU preemption. Timeout or shutdown can cancel only the operator
+job. Docker configuration is inspected before
 execution. The runner verifies container exit and exact-name absence, and
 requires confirmed Docker CLI closure. An uncertain mutation or missing
 termination evidence quarantines the GPU reservation in the running Relay.

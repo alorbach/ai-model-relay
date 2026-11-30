@@ -51,11 +51,11 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.strictEqual(settled, false, 'Daemon cleanup must finish before releasing the lane.');
     const result = await pending;
     assert.strictEqual(result.success, mode === 'success', mode);
-    assert.strictEqual(result.termination_confirmed, !['unconfirmed', 'cli-unconfirmed'].includes(mode), mode);
+    assert.strictEqual(result.termination_confirmed, !['unconfirmed', 'cli-unconfirmed', 'failed-create'].includes(mode), mode);
     if (mode === 'success') { assert.strictEqual(result.content_verified, false); assert.strictEqual(result.publication_approved, false); }
     for (const arg of ['--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--memory', '3g', '--memory-swap', '--pids-limit', '--pull', 'never', '--gpus', 'device=0', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility']) assert.ok(createArgs.includes(arg), arg);
     for (const arg of ['--volume', '--mount', '--privileged', '--device', '--env-file']) assert.ok(!createArgs.includes(arg), arg);
-    if (['unconfirmed', 'cli-unconfirmed'].includes(mode)) {
+    if (['unconfirmed', 'cli-unconfirmed', 'failed-create'].includes(mode)) {
       assert.strictEqual(runner.availability().quarantined, true);
       assert.strictEqual((await runner.runStream(payload, {}, Readable.from(['x']), output)).termination_confirmed, false);
     }

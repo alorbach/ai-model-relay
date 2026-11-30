@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
+const { setTimeout: delay } = require('timers/promises');
 const MAX_INPUT_BYTES = 20 * 1024 ** 2;
 const MAX_OUTPUT_BYTES = 8 * 1024 ** 2;
 const MAX_DURATION_SECONDS = 600;
@@ -105,9 +106,31 @@ function createAsrSandbox(options = {}) {
   }
   async function remove(name) {
     const result = await cli(['container', 'rm', '--force', name]);
-    if (result.ok && result.stdout.toString().trim() === name) return true;
+    if (!options.verifyRemoval && result.ok && result.stdout.toString().trim() === name) return true;
     const inventory = await cli(['container', 'ls', '--all', '--filter', `name=^/${name}$`, '--format', '{{.ID}}']);
     return inventory.ok && inventory.stdout.toString().trim() === '';
+  }
+  async function inspect(name, options) {
+    const result = await cli(['container', 'inspect', '--format', '{{json .State}}', name], options);
+    if (!result.ok) return null;
+    try { return JSON.parse(result.stdout.toString()); } catch { return null; }
+  }
+  async function start(name, io) {
+    const execution = cli(['container', 'start', '--attach', '--interactive', name], io);
+    if (typeof options.onContainerRunning !== 'function') return execution;
+    // The operator test can cancel only after Docker independently observes its
+    // exact container running. Keep cleanup behind the bounded inspect client.
+    let finished = false;
+    const result = execution.finally(() => { finished = true; });
+    while (!finished && !io.signal?.aborted && !quarantined) {
+      const state = await inspect(name, { duration: 2000 });
+      if (!finished && !io.signal?.aborted && state?.Running === true && state.Status === 'running') {
+        try { options.onContainerRunning(); } catch { /* The normal timeout still owns cleanup. */ }
+        break;
+      }
+      if (!finished && !io.signal?.aborted) await delay(50);
+    }
+    return result;
   }
   return {
     availability() { return { operational: false, connected: false, verified: false, configured: configured(), quarantined, host_mounts: false, gpu_memory_isolated: false, max_input_bytes: MAX_INPUT_BYTES, max_output_bytes: MAX_OUTPUT_BYTES, max_duration_seconds: MAX_DURATION_SECONDS }; },
@@ -134,12 +157,11 @@ function createAsrSandbox(options = {}) {
         const settingsEnv = options.legacyContract === true ? [] : ['--env', `RELAY_ASR_SETTINGS=${JSON.stringify(settings)}`];
         const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', '--memory', memory, '--memory-swap', memory, '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${MAX_INPUT_BYTES}:${MAX_INPUT_BYTES}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777', '--env', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility', '--env', 'HF_HUB_OFFLINE=1', '--env', 'TRANSFORMERS_OFFLINE=1', '--env', 'OMP_NUM_THREADS=2', '--env', 'HOME=/tmp', ...settingsEnv, '--entrypoint', '/usr/bin/python3', image, options.legacyContract === true ? '/opt/relay/legacy_asr.py' : '/opt/relay/asr.py'], { signal: session.signal });
         if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString())) throw new Error('create_failed');
-        const execution = await cli(['container', 'start', '--attach', '--interactive', name], { signal: session.signal, input, prefix, duration: timeoutMs, limit: MAX_OUTPUT_BYTES });
+        const execution = await start(name, { signal: session.signal, input, prefix, duration: timeoutMs, limit: MAX_OUTPUT_BYTES });
         if (!execution.ok) result = failed(`asr_${execution.reason || 'failed'}`);
         else {
-          const inspected = await cli(['container', 'inspect', '--format', '{{json .State}}', name], { signal: session.signal });
-          let state; try { state = JSON.parse(inspected.stdout.toString()); } catch {}
-          if (!inspected.ok || state?.Running !== false || state.Status !== 'exited' || state.ExitCode !== 0 || state.OOMKilled !== false) result = failed('asr_exit_unconfirmed');
+          const state = await inspect(name, { signal: session.signal });
+          if (state?.Running !== false || state.Status !== 'exited' || state.ExitCode !== 0 || state.OOMKilled !== false) result = failed('asr_exit_unconfirmed');
           else result = { success: true, backend: 'cuda', ...parseResult(execution.stdout), termination_confirmed: true };
         }
       } catch { result = failed('asr_sandbox_failed'); }

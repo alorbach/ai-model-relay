@@ -4,7 +4,7 @@ const http = require('http');
 const crypto = require('crypto');
 const { JobManager } = require('../src/job-manager');
 const { createUpscaleImageRoutes, imageUpscaleConfigFromEnv } = require('../src/upscale-image-routes');
-const { IMAGE_ID, WORKER_SHA256 } = require('../src/upscale-image-sandbox');
+const { IMAGE_ID, WORKER_SHA256, CANDIDATE_IMAGE_ID, CANDIDATE_WORKER_SHA256 } = require('../src/upscale-image-sandbox');
 const { png, payload } = require('../scripts/upscale-image-acceptance');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { resolve, promise }; };
@@ -69,6 +69,7 @@ async function tests() {
       assert.strictEqual(legacy.body.source_checksum, crypto.createHash('sha256').update(source.source_bytes).digest('hex'), 'Legacy route receives the complete original request bytes.');
     }
     assert.strictEqual((await h.signed('provider', { ...payload(2), provider: 'evil' })).status, 503);
+    assert.strictEqual((await h.signed('unknown-model', { ...payload(2), model: 'constructor' })).status, 503);
     assert.strictEqual((await h.signed('checksum', { ...payload(2), source_checksum: '0'.repeat(64) })).status, 400);
     assert.strictEqual(runs, 0);
     const success = await h.signed('complete'); assert.strictEqual(success.status, 200);
@@ -114,6 +115,13 @@ async function tests() {
   } finally { cleanup?.resolve(); await h.close(); }
   const disabled = await harness(sandbox, { config: {} }); try { assert.strictEqual((await disabled.signed('default')).status, 418); } finally { await disabled.close(); }
   const unready = await harness(sandbox, { config: { ...config, enabled: false } }); try { assert.strictEqual((await unready.signed('gated')).status, 503); assert.strictEqual(unready.fallthrough, 0); } finally { await unready.close(); }
+  const candidate = await harness(sandbox, { config: { ...config, imageId: CANDIDATE_IMAGE_ID, validationEvidence: { ...config.validationEvidence,
+    image_id: CANDIDATE_IMAGE_ID, worker_sha256: CANDIDATE_WORKER_SHA256 } } });
+  try {
+    assert.strictEqual(candidate.routes.availability().operational, false);
+    assert.strictEqual((await candidate.signed('unapproved-candidate')).status, 503);
+    assert.strictEqual(candidate.fallthrough, 0, 'Candidate evidence cannot replace the serving pin or route a migrated model to the host.');
+  } finally { await candidate.close(); }
   let videoClaims = 0;
   const precedingRoutes = { async handle(req, res, url) {
     if (req.method !== 'POST' || url.pathname !== '/v1/relay/jobs/upscale' || req.headers.prefer !== 'respond-async' || req.headers['content-type'] !== 'application/json') return false;

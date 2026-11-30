@@ -6,6 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
+const LOCK_NAME = 'relay-remotion-d3d12-maintenance.lock';
+
 // Windows PowerShell supplies the .NET Framework overload that atomically sets
 // the private ACL at creation. Release marks the held handle for deletion.
 const helper = String.raw`
@@ -65,7 +67,13 @@ public static class RelayMaintenanceLock {
         return info;
     }
 
-    public static void Run(string file, string owner) {
+    public static void Run(string file, string owner, string lockName) {
+        if (String.IsNullOrEmpty(file)) {
+            string common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            if (String.IsNullOrEmpty(common) || !Path.IsPathRooted(common))
+                throw new IOException("Windows common application data directory is unavailable");
+            file = Path.Combine(common, lockName);
+        }
         string path = Path.GetFullPath(file);
         CheckParent(path);
         SecurityIdentifier sid = WindowsIdentity.GetCurrent().User;
@@ -93,21 +101,39 @@ public static class RelayMaintenanceLock {
             if (!SetFileInformationByHandle(stream.SafeFileHandle, 4, ref delete, 1))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
         }
-        Console.WriteLine("RELEASED");
+        try {
+            File.GetAttributes(path);
+        } catch (FileNotFoundException) {
+            Console.WriteLine("RELEASED");
+            return;
+        }
+        throw new IOException("maintenance lock absence could not be confirmed");
     }
 }
 '@
-[RelayMaintenanceLock]::Run($env:RELAY_D3D12_LOCK_FILE, $env:RELAY_D3D12_LOCK_OWNER)
+[RelayMaintenanceLock]::Run($env:RELAY_D3D12_LOCK_FILE, $env:RELAY_D3D12_LOCK_OWNER, $env:RELAY_D3D12_LOCK_NAME)
 `;
 
-function acquireMaintenanceLock(file, owner) {
+async function acquireMaintenanceLock(owner, file) {
   assert.equal(process.platform, 'win32');
   assert.match(owner, /^relay-remotion-d3d12-[0-9a-f-]{36}$/);
-  assert.ok(path.isAbsolute(file));
+  if (file === undefined) {
+    // Older versions left the marker under the user's temp directory.
+    // Preserve this user's outstanding quarantine across the migration.
+    try {
+      fs.lstatSync(path.join(os.tmpdir(), LOCK_NAME));
+      throw new Error('legacy maintenance lock requires supervised recovery');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  } else {
+    assert.ok(path.isAbsolute(file));
+  }
   const powershell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
   const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(helper, 'utf16le').toString('base64')], {
     windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-    env: { SystemRoot: process.env.SystemRoot, TEMP: os.tmpdir(), TMP: os.tmpdir(), RELAY_D3D12_LOCK_FILE: file, RELAY_D3D12_LOCK_OWNER: owner },
+    env: { SystemRoot: process.env.SystemRoot, TEMP: os.tmpdir(), TMP: os.tmpdir(), RELAY_D3D12_LOCK_NAME: LOCK_NAME,
+      RELAY_D3D12_LOCK_FILE: file, RELAY_D3D12_LOCK_OWNER: owner },
   });
   let output = '', ended = false, finishing = false;
   const closed = new Promise(resolve => {
@@ -141,9 +167,7 @@ function acquireMaintenanceLock(file, owner) {
           let timer;
           const status = await Promise.race([closed, new Promise(done => { timer = setTimeout(() => { stop(); done(null); }, 5000); })]);
           clearTimeout(timer);
-          if (status !== 0 || output.trim().split(/\r?\n/).at(-1) !== 'RELEASED') return false;
-          try { fs.lstatSync(file); } catch (error) { return error.code === 'ENOENT'; }
-          return false;
+          return status === 0 && output.trim().split(/\r?\n/).at(-1) === 'RELEASED';
         },
       });
     });
