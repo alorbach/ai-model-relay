@@ -1,0 +1,30 @@
+docs/remotion-operator-probe.md
+  s_a693de8e77e04c::t_4012e9e63589f0 27-28
+test/remotion-d3d12-experiment.test.js
+  s_a693de8e77e04c::t_d443661888721f 172,179,196-199,202,284,289-293,307-308,358-392,407,422-435
+  s_a693de8e77e04c::t_d9386915615b28 171,201,414-421
+  s_a693de8e77e04c::t_95c43824ac9cfa 400,436-452
+  s_a693de8e77e04c::t_77ebf377e200bf 453
+src/remotion-d3d12-experiment.js
+  s_a693de8e77e04c::t_95c43824ac9cfa 260,268-275,408
+  s_a693de8e77e04c::t_a415297a4fc5dd 9,42-43,207,210,212,231-249,322
+docs/remotion-d3d12-experiment.md
+  s_a693de8e77e04c::t_95c43824ac9cfa 41
+  s_a693de8e77e04c::t_4012e9e63589f0 37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "72129261148f7578cc6fe9f8d6c3346decc42c22",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
