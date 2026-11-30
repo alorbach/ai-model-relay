@@ -26,6 +26,7 @@ Media stays private to the probe. D3D12 admits only the pinned local image pair
 and measures available VRAM and utilization before allowing Chromium to start.
 If a valid sample shows insufficient capacity, the probe can recheck at
 one-second intervals within a five-second window while holding its queue slot.
+Each retry requires at least one second of remaining measurement time.
 The capacity outcomes are `gpu_capacity_unverified` and
 `gpu_capacity_insufficient`. Its status records the shared Relay GPU queue and
 unverified host exclusivity. The separate standalone hardware test still
@@ -49,6 +50,8 @@ its configured state directory. Evidence includes the fixed probe name,
 outcome, elapsed milliseconds, a termination flag and the closed publication
 flag. The projection uses allowlisted outcomes and omits Docker output,
 hardware strings, paths, image/container IDs, configuration and credentials.
+After a D3D12 capacity check it also includes the allowlisted reason, sample
+count and duration capped at 6000 milliseconds under `capacity_check`.
 
 The [candidate build script](../scripts/prepare-remotion-operator-probe-image.js)
 uses a pinned official Node base and an enumerated build context. The recorded

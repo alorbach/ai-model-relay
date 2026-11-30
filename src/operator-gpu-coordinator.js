@@ -1,7 +1,7 @@
 'use strict';
 
 const { JobManager } = require('./job-manager');
-const { D3D12_QUEUE_EVIDENCE } = require('./remotion-probe-config');
+const { D3D12_QUEUE_EVIDENCE, D3D12_CAPACITY_REASONS, D3D12_CAPACITY_TIMING } = require('./remotion-probe-config');
 
 // Internal fixtures only. Adding another acceptance test requires a code change.
 // The trusted runner implements this fixture; there is no command/path/upload API.
@@ -32,6 +32,17 @@ function refusal(code, message) {
 	const error = new Error(message);
 	error.code = code;
 	return error;
+}
+
+function d3d12CapacityEvidence(value) {
+	if (!value) return null;
+	const { reason, samples, elapsed_ms } = value;
+	const { windowMs, closeGraceMs, retryDelayMs } = D3D12_CAPACITY_TIMING;
+	if (!D3D12_CAPACITY_REASONS.includes(reason) || !Number.isInteger(samples) || samples < 0 ||
+		samples > Math.ceil(windowMs / retryDelayMs) || !Number.isInteger(elapsed_ms) || elapsed_ms < 0 || elapsed_ms > windowMs + closeGraceMs) {
+		return null;
+	}
+	return Object.freeze({ reason, samples, elapsed_ms });
 }
 
 const IMMUTABLE_IMAGE = /^sha256:[0-9a-f]{64}$/;
@@ -110,9 +121,10 @@ function createStartupRemotionProbe({ jobManager, enabled, d3d12 = false, imageI
 		...(d3d12 ? D3D12_QUEUE_EVIDENCE : {}) };
 	let status = Object.freeze({ ...base, outcome: enabled ? 'waiting_for_startup' : 'disabled', termination_confirmed: null });
 	let attempt, handle, closing = false, began = false;
+	let capacityCheck = null;
 	const deadline = new AbortController();
 	const record = (outcome, termination_confirmed, elapsed_ms) => {
-		status = Object.freeze({ ...base, outcome, termination_confirmed, elapsed_ms });
+		status = Object.freeze({ ...base, outcome, termination_confirmed, elapsed_ms, ...(capacityCheck ? { capacity_check: capacityCheck } : {}) });
 		try { report?.(status); } catch { /* Diagnostics do not own the reservation. */ }
 		return status;
 	};
@@ -139,6 +151,7 @@ function createStartupRemotionProbe({ jobManager, enabled, d3d12 = false, imageI
 				try {
 					const result = await Promise.race([runProbe(imageId, session), expired]);
 					const confirmed = result?.termination_confirmed === true;
+					if (d3d12) capacityCheck = d3d12CapacityEvidence(result?.capacity_check);
 					return {
 						success: confirmed && result?.success === true && !signal.aborted,
 						termination_confirmed: confirmed,

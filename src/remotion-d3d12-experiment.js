@@ -9,7 +9,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { runBounded, cleanupNamed, daemonMutationUncertain } = require('./remotion-d3d12-runtime');
 const { acquireMaintenanceLock } = require('./remotion-d3d12-lock');
-const { D3D12_QUEUE_EVIDENCE } = require('./remotion-probe-config');
+const { D3D12_QUEUE_EVIDENCE, D3D12_CAPACITY_TIMING } = require('./remotion-probe-config');
 
 const IMAGE = 'sha256:90103e6dcd76f1540bc29df037e66cf28bdff97e2bd6556446a405b5dcbd60c3';
 const ADAPTER = 'NVIDIA GeForce RTX 3060';
@@ -38,9 +38,6 @@ const QUEUE_SCOPE = Symbol(D3D12_QUEUE_EVIDENCE.execution_scope);
 const QUEUE_CPU_SHARES = 128;
 const QUEUE_MIN_FREE_MIB = 4096;
 const QUEUE_MAX_GPU_UTILIZATION = 25;
-const QUEUE_MEASUREMENT_MS = 3000;
-const QUEUE_CAPACITY_WAIT_MS = 5000;
-const QUEUE_RECHECK_MS = 1000;
 const hash = value => createHash('sha256').update(value).digest('hex');
 const TMPFS = '/tmp:rw,nosuid,nodev,size=2g,mode=1777';
 const IMAGE_ENV = ['PATH', 'NODE_VERSION', 'YARN_VERSION', 'HOME', 'XDG_CACHE_HOME', 'NVIDIA_DRIVER_CAPABILITIES'];
@@ -204,20 +201,34 @@ async function maintenanceSnapshot(docker, execute) {
   return snapshot;
 }
 
+function capacityError(reason) {
+  const error = new Error(`NVIDIA GPU capacity check: ${reason}`);
+  error.capacityReason = reason;
+  return error;
+}
+
 async function queuedGpuSnapshot(execute, timeout) {
   const started = process.hrtime.bigint();
   const result = await execute(NVIDIA, ['--query-gpu=index,name,memory.total,memory.used,memory.free,utilization.gpu',
-    '--format=csv,noheader,nounits'], { timeout, closeGrace: 1000, stdoutLimit: 512 });
+    '--format=csv,noheader,nounits'], { timeout, closeGrace: D3D12_CAPACITY_TIMING.closeGraceMs, stdoutLimit: 512 });
   const ageMs = Number(process.hrtime.bigint() - started) / 1e6;
-  assert.ok(result.ok && result.closed && ageMs <= timeout, 'NVIDIA GPU capacity measurement unavailable or stale');
-  const rows = result.stdout.toString('utf8').trim().split(/\r?\n/);
-  assert.equal(rows.length, 1, 'Expected one NVIDIA adapter for the fixed fixture');
+  if (result.reason === 'timeout') throw capacityError('timeout');
+  if (result.reason === 'output_limit') throw capacityError('parse');
+  if (result.closed !== true) throw capacityError('unavailable');
+  if (Number.isInteger(result.status) && result.status !== 0) throw capacityError('nonzero');
+  if (!result.ok) throw capacityError('unavailable');
+  if (ageMs > timeout) throw capacityError('stale');
+  if (!Buffer.isBuffer(result.stdout)) throw capacityError('parse');
+  const output = result.stdout.toString('utf8').trim();
+  if (!output) throw capacityError('parse');
+  const rows = output.split(/\r?\n/);
+  if (rows.length !== 1) throw capacityError('adapter');
   const [index, adapter, ...values] = rows[0].split(',').map(value => value.trim());
-  assert.ok(index === '0' && adapter === ADAPTER && values.length === 4 && values.every(value => /^\d{1,8}$/.test(value)),
-    'NVIDIA adapter or capacity measurement unverified');
+  if (values.length !== 4 || !values.every(value => /^\d{1,8}$/.test(value))) throw capacityError('parse');
+  if (index !== '0' || adapter !== ADAPTER) throw capacityError('adapter');
   const [totalMiB, usedMiB, freeMiB, utilization] = values.map(Number);
   // Reserved framebuffer memory can leave total above used + free.
-  assert.ok(totalMiB > 0 && usedMiB + freeMiB <= totalMiB && utilization <= 100, 'Inconsistent NVIDIA capacity measurement');
+  if (totalMiB <= 0 || usedMiB + freeMiB > totalMiB || utilization > 100) throw capacityError('parse');
   return {
     checked_at: new Date().toISOString(),
     total_mib: totalMiB,
@@ -228,23 +239,35 @@ async function queuedGpuSnapshot(execute, timeout) {
   };
 }
 
-async function waitForQueuedGpuCapacity(execute, signal) {
-  const deadline = performance.now() + QUEUE_CAPACITY_WAIT_MS;
+async function waitForQueuedGpuCapacity(execute, signal, diagnostics) {
+  const { windowMs, queryMs, closeGraceMs, retryDelayMs, minRetryBudgetMs } = D3D12_CAPACITY_TIMING;
+  const started = performance.now();
+  const deadline = started + windowMs;
   let capacity;
-  for (;;) {
-    signal?.throwIfAborted();
-    const remaining = Math.floor(deadline - performance.now());
-    if (remaining <= 0) break;
-    capacity = await queuedGpuSnapshot(execute, Math.min(QUEUE_MEASUREMENT_MS, remaining));
-    if (capacity.sufficient) {
-      assert.ok(performance.now() <= deadline, 'NVIDIA GPU capacity measurement arrived after the admission deadline');
-      return capacity;
+  try {
+    for (;;) {
+      signal?.throwIfAborted();
+      const remaining = Math.floor(deadline - performance.now());
+      if (remaining <= 0 || (capacity && remaining < minRetryBudgetMs)) break;
+      diagnostics.samples++;
+      capacity = await queuedGpuSnapshot(execute, Math.min(queryMs, remaining));
+      if (capacity.sufficient) {
+        if (performance.now() > deadline) throw capacityError('stale');
+        diagnostics.reason = 'sufficient';
+        return capacity;
+      }
+      if (deadline - performance.now() < retryDelayMs + minRetryBudgetMs) break;
+      await delay(retryDelayMs, undefined, { signal });
     }
-    if (deadline - performance.now() <= QUEUE_RECHECK_MS) break;
-    await delay(QUEUE_RECHECK_MS, undefined, { signal });
+    if (!capacity) throw capacityError('timeout');
+    diagnostics.reason = 'insufficient';
+    return capacity;
+  } catch (error) {
+    diagnostics.reason = signal?.aborted ? 'cancelled' : error?.capacityReason || 'unavailable';
+    throw error;
+  } finally {
+    diagnostics.elapsed_ms = Math.min(windowMs + closeGraceMs, Math.floor(performance.now() - started));
   }
-  assert.ok(capacity, 'NVIDIA GPU capacity admission deadline expired');
-  return capacity;
 }
 
 async function runExperiment(mode, { signal, createTar, executeCommand = runBounded, takeLock = acquireMaintenanceLock } = {}, scope) {
@@ -319,8 +342,10 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
     report.boundaries[role] = inspectBoundary(before, name, worker, withDevice, interactive, image, { queued });
     if (withDevice) {
       try {
-        if (queued) report.gpu_capacity = await waitForQueuedGpuCapacity(execute, signal);
-        else report.maintenance = await maintenanceSnapshot(docker, execute);
+        if (queued) {
+          report.capacity_check = { samples: 0 };
+          report.gpu_capacity = await waitForQueuedGpuCapacity(execute, signal, report.capacity_check);
+        } else report.maintenance = await maintenanceSnapshot(docker, execute);
       } catch (error) {
         report.failure_code = queued ? 'remotion_gpu_capacity_unverified' : 'remotion_gpu_coexistence_unverified';
         throw error;
@@ -442,6 +467,7 @@ async function runQueuedD3D12Probe(image, session, { executeCommand, takeLock } 
   const report = await runExperiment('--hardware', { signal: session.signal, executeCommand, takeLock }, QUEUE_SCOPE);
   return {
     ...D3D12_QUEUE_EVIDENCE,
+    capacity_check: report.capacity_check,
     success: report.hardware_acceptance,
     code: report.failure_code,
     termination_confirmed: Object.values(report.cleanup).every(Boolean),

@@ -351,6 +351,8 @@ test('queued fixture uses fresh NVIDIA capacity without enumerating foreign work
   assert.equal(status.execution_scope, 'relay_queue_shared_gpu');
   assert.equal(status.host_exclusivity, 'unverified');
   assert.equal(status.publication_approved, false);
+  assert.equal(status.capacity_check.reason, 'sufficient');
+  assert.equal(status.capacity_check.samples, 1);
   assert.deepEqual(engine.released, [true]);
   assert.equal(engine.containers.size, 0);
 });
@@ -372,6 +374,8 @@ test('queued fixture retries a short load peak while keeping the GPU queue reser
   });
   assert.equal((await nextJob.promise).success, true);
   assert.equal(status.outcome, 'passed');
+  assert.equal(status.capacity_check.reason, 'sufficient');
+  assert.equal(status.capacity_check.samples, 2);
   assert.deepEqual(engine.events, ['gpu-inspect', 'gpu-capacity', 'gpu-capacity', 'gpu-start']);
 });
 
@@ -381,7 +385,10 @@ test('queued fixture stops after the bounded capacity window if load or VRAM rem
     const engine = fakeEngine({ gpuOutput });
     const { status } = await queuedFixture(engine);
     assert.equal(status.outcome, 'gpu_capacity_insufficient');
+    assert.equal(status.capacity_check.reason, 'insufficient');
+    assert.equal(status.capacity_check.samples, engine.capacityTimeouts.length);
     assert.ok(engine.capacityTimeouts.length > 1 && engine.capacityTimeouts.length <= 5);
+    assert.ok(engine.capacityTimeouts.every(timeout => timeout >= 1000), 'An undersized tail budget must not launch another query.');
     assert.ok(engine.capacityTimeouts.at(-1) < 3000, 'Late measurements are bounded by the remaining capacity window.');
     assert.deepEqual(engine.started, ['cpu', 'driver-cpu']);
     assert.deepEqual(engine.released, [true]);
@@ -391,19 +398,28 @@ test('queued fixture stops after the bounded capacity window if load or VRAM rem
 
 test('queued fixture rejects unavailable or invalid capacity without retrying', { skip: process.platform !== 'win32' }, async () => {
   const cases = [
-    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 10, [N/A], 6', outcome: 'gpu_capacity_unverified' },
-    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 100, 8000, 4096, 25', outcome: 'gpu_capacity_unverified' },
-    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 50, 9000, 101', outcome: 'gpu_capacity_unverified' },
-    { gpuOutput: '0, NVIDIA GeForce RTX 4090, 12288, 50, 9000, 0', outcome: 'gpu_capacity_unverified' },
-    { gpuOutput: '1, NVIDIA GeForce RTX 3060, 12288, 50, 9000, 0', outcome: 'gpu_capacity_unverified' },
-    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 5, 9000, 0\n1, NVIDIA GeForce RTX 3060, 12288, 5, 9000, 0', outcome: 'gpu_capacity_unverified' },
-    { gpuStatus: { ok: false, status: 1 }, outcome: 'gpu_capacity_unverified' },
+    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 10, [N/A], 6', outcome: 'gpu_capacity_unverified', reason: 'parse' },
+    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 100, 8000, 4096, 25', outcome: 'gpu_capacity_unverified', reason: 'parse' },
+    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 50, 9000, 101', outcome: 'gpu_capacity_unverified', reason: 'parse' },
+    { gpuOutput: '0, NVIDIA GeForce RTX 4090, 12288, 50, 9000, 0', outcome: 'gpu_capacity_unverified', reason: 'adapter' },
+    { gpuOutput: '1, NVIDIA GeForce RTX 3060, 12288, 50, 9000, 0', outcome: 'gpu_capacity_unverified', reason: 'adapter' },
+    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 5, 9000, 0\n1, NVIDIA GeForce RTX 3060, 12288, 5, 9000, 0',
+      outcome: 'gpu_capacity_unverified', reason: 'adapter' },
+    { gpuStatus: { ok: false, status: 1 }, outcome: 'gpu_capacity_unverified', reason: 'nonzero' },
+    { gpuStatus: { ok: false, status: null, reason: 'timeout' }, outcome: 'gpu_capacity_unverified', reason: 'timeout' },
+    { gpuStatus: { ok: false, status: null, reason: 'spawn_failed' }, outcome: 'gpu_capacity_unverified', reason: 'unavailable' },
     { unverifiedImage: true, outcome: 'image_unverified' },
   ];
   for (const entry of cases) {
     const engine = fakeEngine(entry);
     const { status } = await queuedFixture(engine);
     assert.equal(status.outcome, entry.outcome);
+    if (entry.unverifiedImage) assert.equal(status.capacity_check, undefined);
+    else {
+      assert.equal(status.capacity_check.reason, entry.reason);
+      assert.equal(status.capacity_check.samples, 1);
+      assert.ok(Number.isInteger(status.capacity_check.elapsed_ms) && status.capacity_check.elapsed_ms >= 0 && status.capacity_check.elapsed_ms <= 6000);
+    }
     assert.equal(engine.capacityTimeouts.length, entry.unverifiedImage ? 0 : 1);
     assert.deepEqual(engine.started, entry.unverifiedImage ? [] : ['cpu', 'driver-cpu']);
     assert.deepEqual(engine.released, [true]);
@@ -415,6 +431,8 @@ test('queued fixture rejects a sufficient GPU sample that arrives after its meas
   const engine = fakeEngine({ lateGpuSample: true });
   const { status } = await queuedFixture(engine);
   assert.equal(status.outcome, 'gpu_capacity_unverified');
+  assert.equal(status.capacity_check.reason, 'stale');
+  assert.equal(status.capacity_check.samples, 1);
   assert.deepEqual(engine.events, ['gpu-inspect', 'gpu-capacity']);
   assert.deepEqual(engine.started, ['cpu', 'driver-cpu']);
   assert.deepEqual(engine.released, [true]);
@@ -429,6 +447,8 @@ test('queued fixture aborts capacity retry on shutdown and cleans up before rele
   });
   await shutdown;
   assert.equal(status.outcome, 'cancelled');
+  assert.equal(status.capacity_check.reason, 'cancelled');
+  assert.equal(status.capacity_check.samples, 1);
   assert.deepEqual(engine.events, ['gpu-inspect', 'gpu-capacity']);
   assert.deepEqual(engine.started, ['cpu', 'driver-cpu']);
   assert.deepEqual(engine.released, [true]);
@@ -441,6 +461,8 @@ test('queued fixture quarantines an unconfirmed NVIDIA-SMI exit even after remov
   const shutdown = assert.rejects(server.prepareShutdown(), { code: 'REMOTION_OPERATOR_GPU_SHUTDOWN_UNCONFIRMED' });
   assert.equal(status.outcome, 'quarantined');
   assert.equal(status.termination_confirmed, false);
+  assert.equal(status.capacity_check.reason, 'timeout');
+  assert.equal(status.capacity_check.samples, 1);
   assert.deepEqual(engine.events, ['gpu-inspect', 'gpu-capacity']);
   assert.deepEqual(engine.started, ['cpu', 'driver-cpu']);
   assert.equal(engine.containers.size, 0);
