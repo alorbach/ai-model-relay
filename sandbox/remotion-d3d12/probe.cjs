@@ -18,6 +18,149 @@ const DRIVER_FILES = Object.freeze(Object.keys(DRIVER_PINS));
 const MAX_VIDEO = 512 * 1024;
 const COMPOSITOR = '/opt/relay/node_modules/@remotion/compositor-linux-x64-gnu';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+// Run outside Chromium in the same container and driver environment. Only
+// categorical evidence crosses the helper's stdio boundary.
+const EGL_PROBE = String.raw`
+import ctypes as c
+import json
+import re
+
+EGL_NONE = 0x3038
+EGL_PLATFORM_SURFACELESS_MESA, EGL_OPENGL_ES_API = 0x31DD, 0x30A0
+EGL_SURFACE_TYPE, EGL_PBUFFER_BIT = 0x3033, 0x0001
+EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT = 0x3040, 0x0040
+EGL_WIDTH, EGL_HEIGHT, EGL_CONTEXT_CLIENT_VERSION = 0x3057, 0x3056, 0x3098
+EGL_RGBA_SIZES = (0x3024, 0x3023, 0x3022, 0x3021)
+GL_RENDERER, GL_RGBA, GL_UNSIGNED_BYTE, GL_COLOR_BUFFER_BIT = 0x1F01, 0x1908, 0x1401, 0x4000
+
+def bind(lib, name, result, *args):
+    func = getattr(lib, name)
+    func.restype, func.argtypes = result, args
+    return func
+
+def attrs(*values):
+    return (c.c_int * (len(values) + 1))(*values, EGL_NONE)
+
+def renderer_category(value):
+    if not value or len(value) > 512:
+        return "unavailable"
+    if re.search(rb"swiftshader|llvmpipe|softpipe|software|lavapipe|microsoft basic|\bwarp\b|\bsubzero\b", value, re.I):
+        return "software"
+    if re.fullmatch(rb"D3D12\s*\(NVIDIA GeForce RTX 3060\)", value):
+        return "nvidia_d3d12"
+    if re.search(rb"\bD3D12\b", value, re.I):
+        return "other_d3d12"
+    return "other"
+
+def measure(report):
+    ptr, uint, int_ptr = c.c_void_p, c.c_uint, c.POINTER(c.c_int)
+    egl = c.CDLL("/usr/lib/x86_64-linux-gnu/libEGL.so.1")
+    get_proc = bind(egl, "eglGetProcAddress", ptr, c.c_char_p)
+    get_display = bind(egl, "eglGetPlatformDisplay", ptr, uint, ptr, ptr)
+    initialize = bind(egl, "eglInitialize", uint, ptr, int_ptr, int_ptr)
+    bind_api = bind(egl, "eglBindAPI", uint, uint)
+    choose_config = bind(egl, "eglChooseConfig", uint, ptr, int_ptr, c.POINTER(ptr), c.c_int, int_ptr)
+    create_surface = bind(egl, "eglCreatePbufferSurface", ptr, ptr, ptr, int_ptr)
+    create_context = bind(egl, "eglCreateContext", ptr, ptr, ptr, ptr, int_ptr)
+    make_current = bind(egl, "eglMakeCurrent", uint, ptr, ptr, ptr, ptr)
+    destroy_context = bind(egl, "eglDestroyContext", uint, ptr, ptr)
+    destroy_surface = bind(egl, "eglDestroySurface", uint, ptr, ptr)
+    terminate = bind(egl, "eglTerminate", uint, ptr)
+
+    def bind_gl(name, result, *args):
+        address = get_proc(name)
+        if not address:
+            raise RuntimeError("GL entry point unavailable")
+        return c.CFUNCTYPE(result, *args)(address)
+
+    report["stage"] = "display"
+    display = get_display(EGL_PLATFORM_SURFACELESS_MESA, None, None)
+    if not display:
+        return
+    report["stage"] = "initialize"
+    if not initialize(display, None, None):
+        return
+
+    surface = context = None
+    current = False
+    try:
+        report["stage"] = "bind_api"
+        if not bind_api(EGL_OPENGL_ES_API):
+            return
+        report["stage"] = "choose_config"
+        config, count = ptr(), c.c_int()
+        color_sizes = [value for size in EGL_RGBA_SIZES for value in (size, 8)]
+        config_attrs = attrs(EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, *color_sizes)
+        if not choose_config(display, config_attrs, c.byref(config), 1, c.byref(count)) or count.value != 1:
+            return
+        report["stage"] = "surface"
+        surface = create_surface(display, config, attrs(EGL_WIDTH, 1, EGL_HEIGHT, 1))
+        if not surface:
+            return
+        report["stage"] = "context"
+        context = create_context(display, config, None, attrs(EGL_CONTEXT_CLIENT_VERSION, 3))
+        if not context:
+            return
+        report["stage"] = "make_current"
+        current = bool(make_current(display, surface, surface, context))
+        if not current:
+            return
+        report["stage"] = "renderer"
+        get_string = bind_gl(b"glGetString", c.c_char_p, uint)
+        report["renderer"] = renderer_category(get_string(GL_RENDERER))
+        if report["renderer"] != "nvidia_d3d12":
+            report["outcome"] = "rejected"
+            return
+        report["stage"] = "readback"
+        clear_color = bind_gl(b"glClearColor", None, *([c.c_float] * 4))
+        clear = bind_gl(b"glClear", None, uint)
+        read_pixels = bind_gl(b"glReadPixels", None, *([c.c_int] * 4), uint, uint, ptr)
+        get_error = bind_gl(b"glGetError", uint)
+        pixel = (c.c_ubyte * 4)()
+        clear_color(1, 0, 0, 1)
+        clear(GL_COLOR_BUFFER_BIT)
+        read_pixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel)
+        report["readback"] = "unavailable" if get_error() else "passed" if list(pixel) == [255, 0, 0, 255] else "mismatch"
+        if report["readback"] == "passed":
+            report.update(stage="complete", outcome="passed")
+        else:
+            report["outcome"] = "rejected"
+    finally:
+        clean = not current or bool(make_current(display, None, None, None))
+        if context:
+            clean = bool(destroy_context(display, context)) and clean
+        if surface:
+            clean = bool(destroy_surface(display, surface)) and clean
+        if not terminate(display) or not clean:
+            report.update(stage="cleanup", outcome="error")
+
+report = {"stage": "libraries", "outcome": "error"}
+try:
+    measure(report)
+except Exception:
+    report["outcome"] = "error"
+print(json.dumps(report), flush=True)
+`;
+
+function probeMesaEgl(spawnProcess = spawnSync) {
+  const failure = { stage: 'process', outcome: 'error' };
+  try {
+    const result = spawnProcess('/usr/bin/python3', ['-I', '-c', EGL_PROBE], {
+      encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 16 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (result.error?.code === 'ETIMEDOUT') return { ...failure, outcome: 'timeout' };
+    if (result.error || result.status !== 0 || typeof result.stdout !== 'string') return failure;
+    const { stage, outcome, renderer, readback } = JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1));
+    if (!['libraries', 'display', 'initialize', 'bind_api', 'choose_config', 'surface', 'context', 'make_current',
+      'renderer', 'readback', 'cleanup', 'complete'].includes(stage) || !['passed', 'rejected', 'error'].includes(outcome)) return failure;
+    return { stage, outcome,
+      ...(['nvidia_d3d12', 'other_d3d12', 'software', 'other', 'unavailable'].includes(renderer) ? { renderer } : {}),
+      ...(['passed', 'mismatch', 'unavailable'].includes(readback) ? { readback } : {}) };
+  } catch {
+    return failure;
+  }
+}
 
 function hardwareRenderer(value) {
   return typeof value === 'string' && value.length <= 512 && /\bANGLE\b/.test(value) &&
@@ -157,6 +300,8 @@ async function probe() {
   try {
     const libraries = workerBoundary(true);
     report.libraries = libraries;
+    diagnostics.stage = 'mesa_egl';
+    diagnostics.egl = probeMesaEgl();
     diagnostics.stage = 'load_browser';
     const load = createRequire('/opt/relay/package.json');
     const { openBrowser, selectComposition, renderMedia } = load('@remotion/renderer');
@@ -259,4 +404,5 @@ function verifyPixels(rgb) {
   return samples;
 }
 
-module.exports = { IMAGE, ADAPTER, DRIVER_FILES, DRIVER_PINS, MAX_VIDEO, accepted, hardwareRenderer, workerBoundary, probe, verifyBrowser, verifyVideo, verifyPixels };
+module.exports = { IMAGE, ADAPTER, DRIVER_FILES, DRIVER_PINS, MAX_VIDEO, accepted, hardwareRenderer, workerBoundary, probe,
+  probeMesaEgl, verifyBrowser, verifyVideo, verifyPixels };

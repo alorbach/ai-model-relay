@@ -8,7 +8,7 @@ const D3D12_CAPACITY_TIMING = Object.freeze({
 const D3D12_CAPACITY_REASONS = Object.freeze([
   'sufficient', 'insufficient', 'timeout', 'stale', 'nonzero', 'adapter', 'parse', 'unavailable', 'cancelled',
 ]);
-const RENDERER_STAGES = ['docker_worker', 'worker_boundary', 'load_browser', 'open_browser',
+const RENDERER_STAGES = ['docker_worker', 'worker_boundary', 'mesa_egl', 'load_browser', 'open_browser',
   'pre_render', 'render', 'post_render', 'verify_worker_output', 'close_browser', 'complete'];
 const RENDERER_STEPS = ['cdp_gpu', 'cdp_command_line', 'page_open', 'webgl', 'page_close', 'complete'];
 const RENDERERS = ['nvidia_d3d12', 'other_d3d12', 'other_nvidia', 'swiftshader', 'llvmpipe', 'software', 'other', 'unavailable'];
@@ -18,6 +18,9 @@ const RENDERER_CHECK_FIELDS = {
   cdp: RENDERERS, webgl: WEBGL_RENDERERS, webgl2: WEBGL_RENDERERS, webgl_feature: FEATURES, webgl2_feature: FEATURES,
   flags: ['expected', 'unexpected', 'unavailable'], readback: ['passed', 'mismatch', 'unavailable'],
 };
+const EGL_STAGES = ['process', 'libraries', 'display', 'initialize', 'bind_api', 'choose_config', 'surface', 'context', 'make_current',
+  'renderer', 'readback', 'cleanup', 'complete'];
+const EGL_RENDERERS = ['nvidia_d3d12', 'other_d3d12', 'software', 'other', 'unavailable'];
 
 function projectRendererStep(value) {
   if (!RENDERER_STEPS.includes(value?.step)) return null;
@@ -32,7 +35,16 @@ function projectD3D12RendererCheck(value) {
   if (!RENDERER_STAGES.includes(value?.stage) || !['passed', 'rejected', 'error'].includes(value.outcome)) return null;
   const before = projectRendererStep(value.before);
   const after = projectRendererStep(value.after);
-  return Object.freeze({ stage: value.stage, outcome: value.outcome, ...(before ? { before } : {}), ...(after ? { after } : {}) });
+  const egl = projectMesaEglCheck(value.egl);
+  return Object.freeze({ stage: value.stage, outcome: value.outcome,
+    ...(egl ? { egl } : {}), ...(before ? { before } : {}), ...(after ? { after } : {}) });
+}
+
+function projectMesaEglCheck(value) {
+  if (!EGL_STAGES.includes(value?.stage) || !['passed', 'rejected', 'error', 'timeout'].includes(value.outcome)) return null;
+  const { stage, outcome, renderer, readback } = value;
+  return Object.freeze({ stage, outcome, ...(EGL_RENDERERS.includes(renderer) ? { renderer } : {}),
+    ...(RENDERER_CHECK_FIELDS.readback.includes(readback) ? { readback } : {}) });
 }
 
 function operatorRemotionProbeMode(value) {

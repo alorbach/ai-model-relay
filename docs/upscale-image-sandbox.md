@@ -115,6 +115,12 @@ serializes Relay GPU jobs in the same process. Other applications or
 containers can begin GPU work after the checks.
 The fixture crops a generated RGB PNG across horizontal and vertical tile
 boundaries.
+
+The local [combined media startup probe](asr-legacy-sandbox.md#local-cuda-startup-probe)
+can run these image fixtures after the six fixed ASR probes in one Relay
+startup. The local receipt records model outcomes and marks the remainder
+`not_run` when preflight or cleanup stops the probe. Operator containers
+use a two-CPU cap and Docker CPU shares 128.
 Per-model results record CUDA success, output integrity, checkpoint SHA-256 and
 confirmed termination. APISR requires its saved restrictions acknowledgement.
 DRCT ×2 still requires a reviewed checkpoint and an updated build. The upstream

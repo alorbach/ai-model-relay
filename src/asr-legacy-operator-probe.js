@@ -18,6 +18,7 @@ const PROBE_IMAGES = Object.freeze({
 	'qwen3-asr-1.7b': 'sha256:43f1a99b518d12f142a29d8bfd1c0a50ec01d2e512614d36e85440eff6e9822d',
 	'qwen3-forced-aligner-0.6b': 'sha256:0bd3cf33440c0f6685ebc276976be6271e78555aa880ff52c6e595b2f151267e',
 });
+const ASR_OPERATOR_MODELS = Object.freeze(Object.keys(PROBE_IMAGES));
 
 // Fixed operator admission floors in MiB, using the existing host ASR model
 // profiles plus 1 GiB of headroom. They are snapshots, never GPU quotas.
@@ -95,7 +96,8 @@ function createStartupAsrProbe({ jobManager, modelId, dockerExecutable, report,
 		if (relayGpuSlotBusy(jobManager)) return (attempt = Promise.resolve(record('busy', true)));
 		let bytes;
 		try { bytes = readFixture(); } catch { return (attempt = Promise.resolve(record('fixture_unavailable', true))); }
-		const options = { enabled: true, dockerExecutable, imageId, legacyContract: true, verifyRemoval: true, timeoutMs: 120000 };
+		const options = { enabled: true, dockerExecutable, imageId, legacyContract: true, verifyRemoval: true,
+			operatorProbe: true, timeoutMs: 120000 };
 		const settings = { language: 'en', reference_text: modelId === 'qwen3-forced-aligner-0.6b' ? REFERENCE : '' };
 		const minimumFreeMiB = MINIMUM_FREE_MIB[modelId];
 		try {
@@ -151,4 +153,4 @@ function createStartupAsrProbe({ jobManager, modelId, dockerExecutable, report,
 	return { start, close, status: () => status };
 }
 
-module.exports = { createStartupAsrProbe };
+module.exports = { ASR_OPERATOR_MODELS, createStartupAsrProbe };

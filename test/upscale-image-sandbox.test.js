@@ -41,6 +41,7 @@ async function testOperatorProbe() {
         finish(startupInventory && foreignContainer ? 'relay-existing' : '', !startupInventory && uncertain ? 1 : 0);
       } else if (operation === 'create') {
         assert.ok(args.includes(CANDIDATE_IMAGE_ID));
+        assert.deepStrictEqual(args.slice(args.indexOf('--cpu-shares'), args.indexOf('--cpu-shares') + 2), ['--cpu-shares', '128']);
         assert.strictEqual(args.at(-1), require('../src/upscale-image-worker'));
         const reservation = [...jobManager.running.values()].find(job => job.resource === 'gpu');
         assert.strictEqual(reservation.type, 'operator-gpu-acceptance');

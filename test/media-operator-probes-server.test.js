@@ -6,8 +6,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { PassThrough } = require('node:stream');
+const { setTimeout: delay } = require('node:timers/promises');
 const { after, test } = require('node:test');
-const { OPERATOR_ASR_GPU_PROBE_ENV, OPERATOR_IMAGE_UPSCALE_GPU_PROBE_ENV } = require('../src/media-operator-probe-config');
+const { OPERATOR_ASR_GPU_PROBE_ENV, OPERATOR_IMAGE_UPSCALE_GPU_PROBE_ENV, OPERATOR_MEDIA_GPU_PROBES_ENV } = require('../src/media-operator-probe-config');
 
 const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-media-probes-test-'));
 process.env.AI_MODEL_RELAY_STATE_DIR = stateDir;
@@ -39,11 +40,13 @@ function imagePreflightDocker(_executable, args) {
 test('only explicit local media startup requests are recorded and public status stays closed', async t => {
 	delete process.env[OPERATOR_ASR_GPU_PROBE_ENV];
 	delete process.env[OPERATOR_IMAGE_UPSCALE_GPU_PROBE_ENV];
+	delete process.env[OPERATOR_MEDIA_GPU_PROBES_ENV];
 	const { startServer } = require(serverPath);
 	const cold = await startServer(startupOptions);
 	t.after(() => cold.server.prepareShutdown());
 	assert.equal(cold.server.operatorAsrProbeStatus().outcome, 'disabled');
 	assert.equal(cold.server.operatorImageUpscaleProbeStatus().outcome, 'disabled');
+	assert.equal(cold.server.operatorMediaProbeBatchStatus().outcome, 'disabled');
 	await cold.server.prepareShutdown();
 
 	process.env[OPERATOR_ASR_GPU_PROBE_ENV] = 'whisper-small';
@@ -123,5 +126,121 @@ for (const fixture of [
 		assert.equal(server.listening, false);
 		assert.equal(server[fixture.status]().outcome, 'quarantined');
 		assert.equal(manager.running.get(reservation.id).status, 'quarantined');
+	});
+}
+
+const asrProbeModule = require('../src/asr-legacy-operator-probe');
+const imageProbeModule = require('../src/upscale-image-operator-probe');
+const fixedAsrPlan = ['whisper-small', 'whisper-medium', 'whisper-large-v3', 'qwen3-asr-0.6b',
+	'qwen3-asr-1.7b', 'qwen3-forced-aligner-0.6b'];
+const noIndividualRequests = { operatorAsrGpuProbe: false, operatorImageUpscaleGpuProbe: false };
+
+function loadBatchServer() {
+	delete require.cache[serverPath];
+	delete require.cache[require.resolve('../src/media-operator-probe-batch')];
+	return require(serverPath);
+}
+
+async function finishedBatch(server) {
+	for (let attempt = 0; attempt < 100; attempt++) {
+		const evidence = server.operatorMediaProbeBatchStatus();
+		if (!['running', 'waiting_for_startup'].includes(evidence.outcome)) return evidence;
+		await delay(10);
+	}
+	throw new Error('Media probe batch did not produce an outcome');
+}
+
+test('one local batch runs the fixed ASR list and image preflight serially on one server queue', async t => {
+	delete process.env[OPERATOR_MEDIA_GPU_PROBES_ENV];
+	t.after(() => { delete process.env[OPERATOR_MEDIA_GPU_PROBES_ENV]; });
+	const seen = [];
+	const asrFactory = asrProbeModule.createStartupAsrProbe, imageFactory = imageProbeModule.createStartupImageUpscaleProbe;
+	const capacityRefusal = { success: false, code: 'operator_gpu_vram_insufficient', termination_confirmed: true };
+	t.mock.method(asrProbeModule, 'createStartupAsrProbe', options => asrFactory({ ...options,
+		createWorker: () => assert.fail('Refused fixture cannot start a worker'),
+		gpuPreflight: () => {
+			seen.push({ manager: options.jobManager, model: options.modelId, running: options.jobManager.running.size });
+			return capacityRefusal;
+		} }));
+	t.mock.method(imageProbeModule, 'createStartupImageUpscaleProbe', options => imageFactory({ ...options,
+		spawn: imagePreflightDocker, gpuPreflight: () => {
+			seen.push({ manager: options.jobManager, model: 'image', running: options.jobManager.running.size });
+			return capacityRefusal;
+		} }));
+	const { startServer } = loadBatchServer();
+	process.env[OPERATOR_MEDIA_GPU_PROBES_ENV] = 'true';
+	const loose = await startServer({ ...startupOptions, ...noIndividualRequests });
+	t.after(() => loose.server.prepareShutdown());
+	assert.equal(loose.server.operatorMediaProbeBatchStatus().outcome, 'disabled');
+	await loose.server.prepareShutdown();
+	process.env[OPERATOR_MEDIA_GPU_PROBES_ENV] = '1';
+	const { server, port } = await startServer({ ...startupOptions, ...noIndividualRequests,
+		asrSandbox: { dockerExecutable: process.execPath }, imageUpscaleSandbox: { dockerExecutable: process.execPath } });
+	t.after(() => server.prepareShutdown());
+	const evidence = await finishedBatch(server);
+	assert.equal(evidence.outcome, 'incomplete');
+	assert.equal(evidence.termination_confirmed, true);
+	assert.equal(evidence.publication_approved, false);
+	assert.equal(evidence.host_exclusivity, 'unverified');
+	assert.deepEqual(seen.map(entry => entry.model), [...fixedAsrPlan, 'image']);
+	assert.ok(seen.every(entry => entry.manager === server.jobManager && entry.running === 1));
+	assert.deepEqual(evidence.asr.map(result => result.model_id), fixedAsrPlan);
+	assert.ok(evidence.asr.every(result => result.outcome === 'preflight_failed' && result.code === capacityRefusal.code));
+	assert.equal(evidence.image_upscale.models[0].outcome, 'preflight_failed');
+	assert.ok(evidence.image_upscale.models.slice(1).every(result => result.outcome === 'not_run'));
+	assert.equal(server.jobManager.running.size, 0);
+	server.emit('listening');
+	assert.equal(seen.length, 7);
+	const reply = await fetch(`http://127.0.0.1:${port}/v1/capabilities`, { signal: AbortSignal.timeout(5000) });
+	assert.doesNotMatch(await reply.text(), /media-gpu-acceptance-batch-v1|operator_gpu_vram_insufficient/);
+});
+
+test('a concurrent individual request prevents the media batch and the single startup probe', async t => {
+	const { startServer } = loadBatchServer();
+	const { server } = await startServer({ ...startupOptions, ...noIndividualRequests, operatorMediaGpuProbes: true,
+		operatorAsrGpuProbe: 'whisper-small' });
+	t.after(() => server.prepareShutdown());
+	const evidence = await finishedBatch(server);
+	assert.equal(evidence.outcome, 'configuration_conflict');
+	assert.equal(server.operatorAsrProbeStatus().outcome, 'waiting_for_startup');
+	assert.ok(evidence.asr.every(result => result.outcome === 'not_run'));
+	assert.equal(server.jobManager.nextId, 1);
+});
+
+for (const confirmed of [true, false]) {
+	test(`batch stops after the active reservation on shutdown (confirmed: ${confirmed})`, { timeout: 10000 }, async t => {
+		const factory = asrProbeModule.createStartupAsrProbe;
+		const probed = [];
+		let entered;
+		const awaitingPreflight = new Promise(resolve => { entered = resolve; });
+		t.mock.method(asrProbeModule, 'createStartupAsrProbe', options => factory({ ...options,
+			createWorker: () => assert.fail('Cancelled fixture cannot start a worker'),
+			gpuPreflight: ({ signal }) => new Promise(resolve => {
+				probed.push(options.modelId);
+				signal.addEventListener('abort', () => resolve({
+					success: false, category: 'cancelled', termination_confirmed: confirmed,
+				}), { once: true });
+				entered();
+			}) }));
+		t.mock.method(imageProbeModule, 'createStartupImageUpscaleProbe', options => {
+			assert.equal(options.enabled, false, 'A stopped batch may not attempt image upscale');
+			return { start() {}, close() {}, status: () => ({ outcome: 'disabled' }) };
+		});
+		const { startServer } = loadBatchServer();
+		const { server } = await startServer({ ...startupOptions, ...noIndividualRequests, operatorMediaGpuProbes: true,
+			asrSandbox: { dockerExecutable: process.execPath } });
+		const shutdown = () => confirmed ? server.prepareShutdown() : assert.rejects(server.prepareShutdown(), {
+			code: 'MEDIA_OPERATOR_GPU_SHUTDOWN_UNCONFIRMED', termination_confirmed: false,
+		});
+		t.after(shutdown);
+		await awaitingPreflight;
+		await shutdown();
+		const evidence = server.operatorMediaProbeBatchStatus();
+		assert.equal(evidence.outcome, confirmed ? 'cancelled' : 'quarantined');
+		assert.equal(evidence.termination_confirmed, confirmed);
+		assert.deepEqual(probed, [fixedAsrPlan[0]]);
+		assert.ok(evidence.asr.slice(1).every(result => result.outcome === 'not_run'));
+		assert.equal(evidence.image_upscale.outcome, 'not_run');
+		assert.equal(server.jobManager.running.size, confirmed ? 0 : 1);
 	});
 }

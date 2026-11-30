@@ -7,6 +7,7 @@ const { spawn } = require('child_process');
 const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const { setTimeout: delay } = require('timers/promises');
+const { OPERATOR_MEDIA_CPU_ARGS } = require('./media-operator-probe-config');
 const MAX_INPUT_BYTES = 20 * 1024 ** 2;
 const MAX_OUTPUT_BYTES = 8 * 1024 ** 2;
 const MAX_DURATION_SECONDS = 600;
@@ -154,8 +155,9 @@ function createAsrSandbox(options = {}) {
       try {
         attempted = true;
         const memory = options.legacyContract === true ? '16g' : '6g';
+        const cpuShares = options.operatorProbe === true ? OPERATOR_MEDIA_CPU_ARGS : [];
         const settingsEnv = options.legacyContract === true ? [] : ['--env', `RELAY_ASR_SETTINGS=${JSON.stringify(settings)}`];
-        const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', '--memory', memory, '--memory-swap', memory, '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${MAX_INPUT_BYTES}:${MAX_INPUT_BYTES}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777', '--env', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility', '--env', 'HF_HUB_OFFLINE=1', '--env', 'TRANSFORMERS_OFFLINE=1', '--env', 'OMP_NUM_THREADS=2', '--env', 'HOME=/tmp', ...settingsEnv, '--entrypoint', '/usr/bin/python3', image, options.legacyContract === true ? '/opt/relay/legacy_asr.py' : '/opt/relay/asr.py'], { signal: session.signal });
+        const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', ...cpuShares, '--memory', memory, '--memory-swap', memory, '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${MAX_INPUT_BYTES}:${MAX_INPUT_BYTES}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777', '--env', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility', '--env', 'HF_HUB_OFFLINE=1', '--env', 'TRANSFORMERS_OFFLINE=1', '--env', 'OMP_NUM_THREADS=2', '--env', 'HOME=/tmp', ...settingsEnv, '--entrypoint', '/usr/bin/python3', image, options.legacyContract === true ? '/opt/relay/legacy_asr.py' : '/opt/relay/asr.py'], { signal: session.signal });
         if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString())) throw new Error('create_failed');
         const execution = await start(name, { signal: session.signal, input, prefix, duration: timeoutMs, limit: MAX_OUTPUT_BYTES });
         if (!execution.ok) result = failed(`asr_${execution.reason || 'failed'}`);

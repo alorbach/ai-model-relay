@@ -10,6 +10,7 @@ const CANDIDATE_WORKER = require('./upscale-image-worker');
 const { validateImagePng } = require('./upscale-image-integrity');
 const { PROFILES } = require('./upscale-image-models');
 const { hasRestrictedUseAcknowledgement, savedRestrictedUseAcknowledgement } = require('./upscale-image-consent');
+const { OPERATOR_MEDIA_CPU_ARGS } = require('./media-operator-probe-config');
 const IMAGE_ID = 'sha256:a38632ca301d717677eecff746d5b07a026a50857e580831b91552d95d37456d';
 const WORKER_SHA256 = '88ab0eef3fb1dfd938ff49d96f26089411a3541ad39dcc0460195ca0f97afa9b';
 const CANDIDATE_IMAGE_ID = 'sha256:6fce9fe891af75b93a5db4eef8cb92f23901b0fd7814ed5abdb5b7b8d489b073';
@@ -150,7 +151,8 @@ function createSandbox(options, runtime) {
       const input = Readable.from([prefix, header, payload.source_bytes], { objectMode: false });
       try {
         attempted = true;
-        const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', '--memory', '3g', '--memory-swap', '3g', '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${LIMITS.output_bytes}:${LIMITS.output_bytes}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777', '--env', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility', '--env', 'RELAY_UPSCALE_PROTOTYPE=offline-container-experiment', '--env', 'OMP_NUM_THREADS=2', '--env', 'OPENBLAS_NUM_THREADS=1', '--entrypoint', '/usr/local/bin/python', image, '-c', runtime.worker], { signal: lifetime.signal });
+        const cpuShares = isCandidate ? OPERATOR_MEDIA_CPU_ARGS : [];
+        const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', ...cpuShares, '--memory', '3g', '--memory-swap', '3g', '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${LIMITS.output_bytes}:${LIMITS.output_bytes}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777', '--env', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility', '--env', 'RELAY_UPSCALE_PROTOTYPE=offline-container-experiment', '--env', 'OMP_NUM_THREADS=2', '--env', 'OPENBLAS_NUM_THREADS=1', '--entrypoint', '/usr/local/bin/python', image, '-c', runtime.worker], { signal: lifetime.signal });
         if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString()) || lifetime.signal.aborted) throw new Error('create_failed');
         const execution = await cli(['container', 'start', '--attach', '--interactive', name], { input, signal: lifetime.signal, duration: timeoutMs, maxBytes: LIMITS.output_bytes + 8196 });
         if (!execution.ok) result = failure(`local_upscale_${execution.reason || 'sandbox_failed'}`);

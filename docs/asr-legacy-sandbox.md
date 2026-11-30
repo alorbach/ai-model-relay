@@ -118,6 +118,27 @@ serializes this probe with other Relay GPU jobs in the same process. The
 host checks are snapshots, and other applications or containers can begin
 GPU work afterward.
 
+For one combined startup attempt, set `AI_MODEL_RELAY_OPERATOR_MEDIA_GPU_PROBES_ONCE=1`
+and configure the absolute paths in `AI_MODEL_RELAY_ASR_DOCKER` and
+`AI_MODEL_RELAY_IMAGE_UPSCALE_DOCKER`. Leave the individual ASR, image upscale
+and Remotion probe flags unset. If a batch flag and an individual flag are
+enabled together, the batch reports `configuration_conflict` and starts no
+operator probe. The tray consumes the batch request after starting its Bridge
+child.
+
+The batch tries the six fixed ASR models in the order above, followed by the
+image-upscale fixture set. Each probe reserves the same Relay GPU lane and
+performs its own read-only host and Docker checks. Existing or queued Relay
+GPU work takes precedence at each admission. A confirmed model failure leaves
+a receipt and permits the next ASR model to be checked. Busy admission,
+shutdown, or unconfirmed cleanup ends the batch. The local server log records
+each attempted probe and an aggregate receipt with unattempted models marked
+`not_run`. The receipt's `publication_approved` stays false.
+
+Operator containers use the existing two-CPU cap and Docker CPU shares 128.
+CPU shares adjust relative CPU scheduling under load. GPU priority remains
+unverified.
+
 The first run checks the exact digest-pinned 5.815-second English WAV,
 the expected transcript and positive, bounded word timings. The alignment test
 supplies the same fixed sentence as reference. The second run repeats the audio

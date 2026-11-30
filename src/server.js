@@ -19,7 +19,8 @@ const { createRemotionRoutes, remotionConfigFromEnv } = require('./render-remoti
 const { createRemotionSandbox } = require('./render-remotion-sandbox');
 const { createStartupRemotionProbe, APPROVED_REMOTION_PROBE_IMAGE_ID } = require('./operator-gpu-coordinator');
 const { OPERATOR_REMOTION_GPU_PROBE_ENV, operatorRemotionProbeMode } = require('./remotion-probe-config');
-const { OPERATOR_ASR_GPU_PROBE_ENV, OPERATOR_IMAGE_UPSCALE_GPU_PROBE_ENV } = require('./media-operator-probe-config');
+const { OPERATOR_ASR_GPU_PROBE_ENV, OPERATOR_IMAGE_UPSCALE_GPU_PROBE_ENV, OPERATOR_MEDIA_GPU_PROBES_ENV } = require('./media-operator-probe-config');
+const { createStartupMediaProbeBatch } = require('./media-operator-probe-batch');
 const { runQueuedD3D12Probe, DRIVER_IMAGE } = require('./remotion-d3d12-experiment');
 const { createEncodeRoutes, encodeConfigFromEnv } = require('./encode-coordinator-routes');
 const { createAsrRoutes, asrConfigFromEnv } = require('./asr-coordinator-routes');
@@ -1863,17 +1864,31 @@ function createServer(options = {}) {
 	context.imageUpscaleRoutes = createUpscaleImageRoutes({ config: options.imageUpscaleSandbox, jobManager: context.jobManager, security: context.security, requirePairing, getDefaultModel: () => context.relaySettings.settings().defaults.upscale });
 	// Local synthetic probes share the Relay GPU lane and run a read-only
 	// Docker and NVIDIA preflight before each worker launch.
+	const reportAsr = evidence => appendLog('server', 'Operator ASR hardware probe.', evidence);
+	const reportImage = evidence => appendLog('server', 'Operator image upscale hardware probe.', evidence);
 	const operatorAsrProbe = createStartupAsrProbe({
 		jobManager: context.jobManager,
 		modelId: options.operatorAsrGpuProbe,
 		dockerExecutable: options.asrSandbox?.dockerExecutable,
-		report: evidence => appendLog('server', 'Operator ASR hardware probe.', evidence),
+		report: reportAsr,
 	});
 	const operatorImageUpscaleProbe = createStartupImageUpscaleProbe({
 		jobManager: context.jobManager,
 		enabled: options.operatorImageUpscaleGpuProbe === true,
 		dockerExecutable: options.imageUpscaleSandbox?.dockerExecutable,
-		report: evidence => appendLog('server', 'Operator image upscale hardware probe.', evidence),
+		report: reportImage,
+	});
+	const mediaBatchRequested = options.operatorMediaGpuProbes === true;
+	const operatorMediaProbeBatch = createStartupMediaProbeBatch({
+		jobManager: context.jobManager,
+		enabled: mediaBatchRequested,
+		conflictingRequest: operatorRemotionD3D12 || operatorRemotionNvidia ||
+			!!options.operatorAsrGpuProbe || options.operatorImageUpscaleGpuProbe === true,
+		isListening: () => !stopping && server.listening,
+		asrDocker: options.asrSandbox?.dockerExecutable,
+		imageDocker: options.imageUpscaleSandbox?.dockerExecutable,
+		reportAsr, reportImage,
+		report: evidence => appendLog('server', 'Operator media hardware probe batch.', evidence),
 	});
 	renderStorageBudget.initializeWith(() => Promise.all([context.renderUploads.initializeStorage(), context.blenderRoutes.initializeStorage(), context.encodeRoutes.initializeStorage(), context.asrRoutes.initializeStorage(), context.upscaleRoutes.initializeStorage()]));
 	let initialRefreshTimer;
@@ -1909,13 +1924,14 @@ function createServer(options = {}) {
 	server.operatorRemotionProbeStatus = operatorRemotionProbe.status;
 	server.operatorAsrProbeStatus = operatorAsrProbe.status;
 	server.operatorImageUpscaleProbeStatus = operatorImageUpscaleProbe.status;
+	server.operatorMediaProbeBatchStatus = operatorMediaProbeBatch.status;
 	let cleanupPromise;
 	function closeRenderServices() {
 		if (!cleanupPromise) {
 			// Invoke every closer, including when another throws synchronously, and
 			// retain one result across explicit and HTTP-event shutdown paths. Keep
 			// storage locked if any worker cannot establish its termination.
-			const closers = [context.blenderRoutes, context.remotionRoutes, operatorRemotionProbe, context.encodeRoutes, context.asrRoutes, operatorAsrProbe, context.upscaleRoutes, context.imageUpscaleRoutes, operatorImageUpscaleProbe, context.renderUrlImports];
+			const closers = [context.blenderRoutes, context.remotionRoutes, operatorRemotionProbe, context.encodeRoutes, context.asrRoutes, operatorAsrProbe, context.upscaleRoutes, context.imageUpscaleRoutes, operatorImageUpscaleProbe, operatorMediaProbeBatch, context.renderUrlImports];
 			cleanupPromise = Promise.allSettled(closers.map(service => Promise.resolve().then(() => service.close()))).then(results => {
 				const failure = results.find(result => result.status === 'rejected');
 				if (failure) throw failure.reason;
@@ -1948,9 +1964,13 @@ function createServer(options = {}) {
 		const address = server.address();
 		if (address && address.port) context.listenPort = address.port;
 	});
-	server.once('listening', operatorRemotionProbe.start);
-	server.once('listening', operatorAsrProbe.start);
-	server.once('listening', operatorImageUpscaleProbe.start);
+	if (mediaBatchRequested) {
+		server.once('listening', operatorMediaProbeBatch.start);
+	} else {
+		server.once('listening', operatorRemotionProbe.start);
+		server.once('listening', operatorAsrProbe.start);
+		server.once('listening', operatorImageUpscaleProbe.start);
+	}
 	return server;
 }
 
@@ -1968,6 +1988,8 @@ function startServer(options = {}) {
 			? process.env[OPERATOR_ASR_GPU_PROBE_ENV] : options.operatorAsrGpuProbe,
 		operatorImageUpscaleGpuProbe: options.operatorImageUpscaleGpuProbe === undefined
 			? process.env[OPERATOR_IMAGE_UPSCALE_GPU_PROBE_ENV] === '1' : options.operatorImageUpscaleGpuProbe,
+		operatorMediaGpuProbes: options.operatorMediaGpuProbes === undefined
+			? process.env[OPERATOR_MEDIA_GPU_PROBES_ENV] === '1' : options.operatorMediaGpuProbes,
 		encodeSandbox: options.encodeSandbox !== undefined ? options.encodeSandbox : encodeConfigFromEnv(),
 		asrSandbox: options.asrSandbox !== undefined ? options.asrSandbox : asrConfigFromEnv(),
 		upscaleSandbox: options.upscaleSandbox !== undefined ? options.upscaleSandbox : upscaleConfigFromEnv(),

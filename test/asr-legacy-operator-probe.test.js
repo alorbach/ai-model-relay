@@ -103,6 +103,7 @@ test('accepts only fixed receipt-pinned images and checks running cancellation w
 		for (const args of docker.calls.filter(call => call[3] === 'create')) {
 			assert.deepEqual(args.slice(-2), [imageId, '/opt/relay/legacy_asr.py']);
 			assert.ok(args.includes('--gpus'));
+			assert.deepEqual(args.slice(args.indexOf('--cpu-shares'), args.indexOf('--cpu-shares') + 2), ['--cpu-shares', '128']);
 			assert.ok(args.includes('--pull'));
 			assert.ok(args.includes('never'));
 			assert.ok(!JSON.stringify(args).includes(REFERENCE));

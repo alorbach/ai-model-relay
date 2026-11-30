@@ -16,7 +16,7 @@ const { JobManager } = require('../src/job-manager');
 const { createServer } = require('../src/server');
 const { runBounded, cleanupNamed } = require('../src/remotion-d3d12-runtime');
 const { acquireMaintenanceLock } = require('../src/remotion-d3d12-lock');
-const { accepted, verifyBrowser, verifyPixels, IMAGE, DRIVER_PINS } = require('../sandbox/remotion-d3d12/probe.cjs');
+const { accepted, probeMesaEgl, verifyBrowser, verifyPixels, IMAGE, DRIVER_PINS } = require('../sandbox/remotion-d3d12/probe.cjs');
 
 test('hardware acceptance requires NVIDIA D3D12 in both WebGL contexts and browser CDP', () => {
   const hardware = 'ANGLE (Microsoft Corporation, D3D12 (NVIDIA GeForce RTX 3060), OpenGL 4.5)';
@@ -77,6 +77,27 @@ test('browser diagnostics capture CDP before WebGL and identify an interrupted o
   browser.newPage = () => assert.fail('WebGL must not be reported when its prerequisite failed');
   await assert.rejects(verifyBrowser(browser, interrupted), /test-only/);
   assert.deepEqual(interrupted, { step: 'cdp_command_line', cdp: 'llvmpipe', webgl_feature: 'enabled', webgl2_feature: 'software' });
+});
+
+test('Mesa EGL helper is fixed, bounded and returns only categorized observations', () => {
+  const expected = { stage: 'complete', outcome: 'passed', renderer: 'nvidia_d3d12', readback: 'passed' };
+  const result = probeMesaEgl((executable, args, options) => {
+    assert.equal(executable, '/usr/bin/python3');
+    assert.deepEqual(args.slice(0, 2), ['-I', '-c']);
+    assert.match(args[2], /eglGetPlatformDisplay/);
+    assert.match(args[2], /EGL_PLATFORM_SURFACELESS_MESA/);
+    assert.match(args[2], /eglGetProcAddress/);
+    assert.equal(options.timeout, 5000);
+    assert.equal(options.killSignal, 'SIGKILL');
+    assert.equal(options.maxBuffer, 16 * 1024);
+    return { status: 0, stdout: JSON.stringify({ ...expected, raw: 'private URL and renderer name' }), stderr: 'private log' };
+  });
+  assert.deepEqual(result, expected);
+  assert.deepEqual(probeMesaEgl(() => ({ status: 0, stdout: JSON.stringify({
+    stage: 'renderer', outcome: 'rejected', renderer: 'unexpected path', readback: 'private value',
+  }) })), { stage: 'renderer', outcome: 'rejected' });
+  assert.deepEqual(probeMesaEgl(() => ({ error: { code: 'ETIMEDOUT' } })), { stage: 'process', outcome: 'timeout' });
+  assert.deepEqual(probeMesaEgl(() => ({ status: 1, stdout: JSON.stringify(expected) })), { stage: 'process', outcome: 'error' });
 });
 
 test('GPU command adds only the fixed read-write device and no host mounts', () => {
@@ -429,6 +450,7 @@ test('queued fixture projects only categorized renderer evidence on hardware ref
   const engine = fakeEngine({ gpuChecks: {
     accepted: false, failure: privateValue,
     renderer_check: { stage: 'pre_render', outcome: 'rejected', raw_output: privateValue,
+      egl: { stage: 'complete', outcome: 'passed', renderer: 'nvidia_d3d12', readback: 'passed', raw_gl: privateValue },
       before: { step: 'complete', cdp: 'llvmpipe', webgl: privateValue, webgl2: 'context_unavailable',
         flags: 'expected', readback: 'unavailable', hardware_address: privateValue },
       after: { step: privateValue, cdp: 'nvidia_d3d12' } },
@@ -437,7 +459,8 @@ test('queued fixture projects only categorized renderer evidence on hardware ref
   assert.equal(status.outcome, 'hardware_unavailable');
   assert.equal(status.termination_confirmed, true);
   assert.equal(status.publication_approved, false);
-  assert.deepEqual(status.renderer_check, { stage: 'pre_render', outcome: 'rejected', before: { step: 'complete',
+  assert.deepEqual(status.renderer_check, { stage: 'pre_render', outcome: 'rejected',
+    egl: { stage: 'complete', outcome: 'passed', renderer: 'nvidia_d3d12', readback: 'passed' }, before: { step: 'complete',
     cdp: 'llvmpipe', webgl2: 'context_unavailable', flags: 'expected', readback: 'unavailable' } });
   assert.ok(!JSON.stringify(status).includes(privateValue));
   assert.deepEqual(engine.started, ['cpu', 'driver-cpu', 'gpu']);

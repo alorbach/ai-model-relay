@@ -54,7 +54,8 @@ After a D3D12 capacity check it also includes the allowlisted reason, sample
 count and duration capped at 6000 milliseconds under `capacity_check`.
 After a D3D12 GPU worker launch attempt, `renderer_check` describes the worker
 stage and the browser steps reached, with fixed categories for CDP and WebGL
-findings.
+findings. Its `egl` detail records the independent, diagnostic-only Mesa EGL
+context attempt that runs before Chromium in the same worker.
 
 The [candidate build script](../scripts/prepare-remotion-operator-probe-image.js)
 uses a pinned official Node base and an enumerated build context. The recorded

@@ -16,7 +16,7 @@ Driver archive SHA256: fd985b04b35e6b07ca84b6e69b6730e5ca189892f50b4cb3ee3b45564
 Driver image ID: sha256:a466b32897ab54bdd3af50b0d962fdbbdfe5f0728ab8da096ed7dcf9b5ecfeb4
 Local driver tag: relay-remotion-d3d12-234f028d-10e2-40ee-a91a-a1349683768c:drivers
 Worker SHA256 at driver preparation (LF): f753355b016d455a9aced6950a9b076b382bb3401ca9e121f6ea707b348c3ea5
-Current diagnostic worker SHA256 (LF): 010d18008fdf4e929be9bbdbcd3f8f93ff17490406ce1df3ee434c96e9c6bc68
+Current diagnostic worker SHA256 (LF): f874d6f2cd601f822d82e9cb5535f1af75ac301621c105e848d80f978e7317cd
 ```
 
 Each container that executes a worker uses `runc`, network `none`, UID/GID 10001, a read-only root filesystem, Docker's default seccomp, no capabilities, no new privileges, private IPC and cgroups, and resource limits. The experiment does not attach an X11, Wayland, PulseAudio or Docker socket. It uses an empty Docker client configuration and does not mount a workspace, credentials, the full WSL directory or the Windows driver store. Create, inspect and start are separate operations. The script verifies actual container configuration before starting each worker, records bounded results, removes its exact test container names and confirms absence. The pinned base image remains available to the earlier operator diagnostic.
@@ -40,6 +40,8 @@ Immediately before GPU start, the runner uses read-only NVIDIA-SMI measurements 
 After a capacity check, the local operator status includes `capacity_check` with the number of attempted samples, the check duration capped at 6000 ms and a reason. The reason is one of `sufficient`, `insufficient`, `timeout`, `stale`, `nonzero`, `adapter`, `parse`, `unavailable` or `cancelled`. The detail contains no command output, memory readings, renderer strings or local identifiers.
 
 After the GPU worker launch is attempted, `renderer_check` identifies the recorded worker, browser, render or verification stage. Each pre- or post-render browser observation records the last step reached and only categorical findings from steps that completed. Chromium's CDP GPU response precedes its command line check, opening a page and testing WebGL. A failure at an earlier step can leave WebGL and readback unobserved. The categories distinguish renderer families, unavailable contexts, feature status, the required flag check and pixel readback. The projection omits browser errors, command lines, addresses, renderer strings and pixel values. The probe still requires its original exact hardware checks and independent decode for success.
+
+Before Chromium, the worker runs one fixed Mesa EGL diagnostic with a five-second timeout and bounded output. It uses the image's Python and EGL loader to attempt a surfaceless EGL 1×1 GLES3 pbuffer. It checks the renderer and reads back one pixel only for the expected NVIDIA D3D12 adapter. `renderer_check.egl` records the categorical stage, outcome, renderer family and readback status. The diagnostic uses the same device, pinned libraries, sandbox and queue reservation as Chromium. Chromium's separate acceptance checks remain authoritative for rendering.
 
 The local status records `execution_scope: relay_queue_shared_gpu` and `host_exclusivity: unverified`. Other Docker workloads can stay active. The diagnostic only mutates its owned containers on the fixed local Docker Desktop daemon. Queued test containers request and verify a reduced Docker CPU weight of 128 and retain their 2-CPU limit. GPU scheduling remains under the platform scheduler's control. The diagnostic has no verified low GPU priority or GPU preemption. [Docker resource controls](https://docs.docker.com/engine/containers/resource_constraints)
 
@@ -72,3 +74,9 @@ A later read-only Docker inventory on 2026-11-30 found the pinned driver image a
 ## Queue-bound attempt on Build39
 
 The Build39 Bridge recorded sufficient capacity after two checks, started the GPU worker and confirmed cleanup. Docker recorded worker exit code 0. The worker did not report acceptance, and the independent decoder did not run. The local status recorded `hardware_unavailable`. This build retained no worker failure stage, renderer strings or browser observations. The desired ANGLE/EGL and WSL D3D12 settings come from the pinned worker configuration. The actual renderer in that attempt remains unknown.
+
+## Queue-bound attempt on Build40
+
+The Build40 Bridge recorded sufficient capacity and confirmed cleanup. Chromium reached the end of the pre-render check. Its expected flags were present, but CDP reported no usable renderer. Neither WebGL context could be created and the pixel readback was unavailable. The probe returned `hardware_unavailable` before bundling or rendering.
+
+Remotion accepts the native `egl` flag. Chromium's upstream Ozone headless factory allows EGLANGLE, so a flag change alone gives no basis to expect native EGL support in the packaged Chromium build. The separate Mesa EGL observation isolates the EGL/driver boundary without changing the existing Chromium configuration. [Remotion 4.0.547 browser source](https://raw.githubusercontent.com/remotion-dev/remotion/v4.0.547/packages/renderer/src/open-browser.ts), [Chromium headless factory](https://raw.githubusercontent.com/chromium/chromium/main/ui/ozone/platform/headless/headless_surface_factory.cc)

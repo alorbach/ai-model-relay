@@ -87,10 +87,18 @@ function createStartupImageUpscaleProbe({ jobManager, enabled = false, dockerExe
       }
       const payload = fixturePayload(profile, bytes);
       const gpu = await gpuPreflight({ signal: session.signal, dockerExecutable, minimumFreeMiB: MINIMUM_FREE_MIB });
-      if (gpu) return gpu;
+      if (gpu) {
+        results.push(Object.freeze({ model: profile.id,
+          outcome: gpu.termination_confirmed !== true ? 'quarantined' : gpu.category === 'cancelled' ? 'cancelled' : 'preflight_failed',
+          termination_confirmed: gpu.termination_confirmed === true, ...(gpu.code ? { code: gpu.code } : {}) }));
+        return gpu;
+      }
       if (session.signal.aborted) return { success: false, termination_confirmed: true, category: 'cancelled' };
       const result = await sandbox.run(payload, session);
-      if (result?.termination_confirmed !== true) return { success: false, termination_confirmed: false };
+      if (result?.termination_confirmed !== true) {
+        results.push(Object.freeze({ model: profile.id, outcome: 'quarantined', termination_confirmed: false }));
+        return { success: false, termination_confirmed: false };
+      }
       if (session.signal.aborted) return { success: false, termination_confirmed: true, category: 'cancelled' };
       const passed = verifiedArtifact(result, payload, profile);
       results.push(Object.freeze({
