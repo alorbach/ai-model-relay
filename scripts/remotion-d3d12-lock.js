@@ -1,0 +1,153 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+// Windows PowerShell supplies the .NET Framework overload that atomically sets
+// the private ACL at creation. Release marks the held handle for deletion.
+const helper = String.raw`
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+public static class RelayMaintenanceLock {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Info {
+        public uint Attributes, CreateLow, CreateHigh, AccessLow, AccessHigh, WriteLow, WriteHigh;
+        public uint Volume, SizeHigh, SizeLow, Links, IdHigh, IdLow;
+    }
+
+    [DllImport("kernel32.dll", SetLastError=true)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out Info info);
+
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder name, uint capacity, uint flags);
+
+    [DllImport("kernel32.dll", SetLastError=true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref byte disposition, uint size);
+
+    private static void CheckParent(string path) {
+        for (DirectoryInfo item = new FileInfo(path).Directory; item != null; item = item.Parent) {
+            if (!item.Exists || (item.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("maintenance lock directory is missing or redirected");
+        }
+    }
+
+    private static Info Check(FileStream stream, string path, SecurityIdentifier sid) {
+        CheckParent(path);
+        SafeFileHandle handle = stream.SafeFileHandle;
+        StringBuilder name = new StringBuilder(1024);
+        uint count = GetFinalPathNameByHandle(handle, name, (uint)name.Capacity, 0);
+        if (count == 0 || count >= name.Capacity || !String.Equals(name.ToString(), @"\\?\" + path, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("maintenance lock path is not canonical");
+        Info info;
+        if (!GetFileInformationByHandle(handle, out info)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        if (info.Links != 1 || (info.Attributes & (uint)(FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+            throw new IOException("maintenance lock is not a single-link regular file");
+        FileSecurity security = stream.GetAccessControl();
+        AuthorizationRuleCollection rules = security.GetAccessRules(true, true, typeof(SecurityIdentifier));
+        if (!security.AreAccessRulesProtected || !sid.Equals(security.GetOwner(typeof(SecurityIdentifier))) || rules.Count != 1)
+            throw new IOException("maintenance lock ACL is not private");
+        FileSystemAccessRule rule = (FileSystemAccessRule)rules[0];
+        if (rule.IsInherited || !sid.Equals(rule.IdentityReference) || rule.AccessControlType != AccessControlType.Allow ||
+            rule.FileSystemRights != FileSystemRights.FullControl)
+            throw new IOException("maintenance lock ACL does not match its owner");
+        return info;
+    }
+
+    public static void Run(string file, string owner) {
+        string path = Path.GetFullPath(file);
+        CheckParent(path);
+        SecurityIdentifier sid = WindowsIdentity.GetCurrent().User;
+        FileSecurity security = new FileSecurity();
+        security.SetOwner(sid);
+        security.SetAccessRuleProtection(true, false);
+        security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, AccessControlType.Allow));
+        using (FileStream stream = new FileStream(path, FileMode.CreateNew, FileSystemRights.FullControl,
+                 FileShare.Read, 4096, FileOptions.WriteThrough, security)) {
+            Info created = Check(stream, path, sid);
+            byte[] record = Encoding.ASCII.GetBytes(owner + "\n");
+            stream.Write(record, 0, record.Length);
+            stream.Flush(true);
+            Console.WriteLine("LOCKED");
+            if (Console.ReadLine() != "release") return;
+            Info current = Check(stream, path, sid);
+            stream.Position = 0;
+            byte[] proof = new byte[record.Length];
+            if (created.Volume != current.Volume || created.IdHigh != current.IdHigh || created.IdLow != current.IdLow ||
+                stream.Length != record.Length || stream.Read(proof, 0, proof.Length) != proof.Length ||
+                Encoding.ASCII.GetString(proof) != owner + "\n")
+                throw new IOException("maintenance lock identity or owner record changed");
+            byte delete = 1;
+            // FileDispositionInfo = 4. No fallback opens or deletes by pathname.
+            if (!SetFileInformationByHandle(stream.SafeFileHandle, 4, ref delete, 1))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+        Console.WriteLine("RELEASED");
+    }
+}
+'@
+[RelayMaintenanceLock]::Run($env:RELAY_D3D12_LOCK_FILE, $env:RELAY_D3D12_LOCK_OWNER)
+`;
+
+function acquireMaintenanceLock(file, owner) {
+  assert.equal(process.platform, 'win32');
+  assert.match(owner, /^relay-remotion-d3d12-[0-9a-f-]{36}$/);
+  assert.ok(path.isAbsolute(file));
+  const powershell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(helper, 'utf16le').toString('base64')], {
+    windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+    env: { SystemRoot: process.env.SystemRoot, TEMP: os.tmpdir(), TMP: os.tmpdir(), RELAY_D3D12_LOCK_FILE: file, RELAY_D3D12_LOCK_OWNER: owner },
+  });
+  let output = '', ended = false, finishing = false;
+  const closed = new Promise(resolve => {
+    child.once('close', status => { ended = true; resolve(status); });
+  });
+  child.stdin.on('error', () => {});
+  child.stderr.resume();
+
+  function stop() {
+    try { child.kill('SIGKILL'); } catch {}
+    for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe.destroy();
+    child.unref();
+  }
+  return new Promise((resolve, reject) => {
+    const deadline = setTimeout(() => { stop(); reject(new Error('maintenance lock acquisition could not be confirmed')); }, 12000);
+    const fail = () => { clearTimeout(deadline); reject(new Error('maintenance lock unavailable or already held')); };
+    child.once('error', fail);
+    closed.then(fail);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+      output += chunk;
+      if (output.length > 64) { stop(); fail(); return; }
+      if (output.trim() !== 'LOCKED') return;
+      clearTimeout(deadline);
+      resolve({
+        get held() { return !ended && !finishing; },
+        async finish(release) {
+          if (finishing) return false;
+          finishing = true;
+          child.stdin.end(release ? 'release\n' : undefined);
+          let timer;
+          const status = await Promise.race([closed, new Promise(done => { timer = setTimeout(() => { stop(); done(null); }, 5000); })]);
+          clearTimeout(timer);
+          if (status !== 0 || output.trim().split(/\r?\n/).at(-1) !== 'RELEASED') return false;
+          try { fs.lstatSync(file); } catch (error) { return error.code === 'ENOENT'; }
+          return false;
+        },
+      });
+    });
+  });
+}
+
+module.exports = { acquireMaintenanceLock };
