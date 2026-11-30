@@ -17,7 +17,8 @@ async function evaluate(results, controller = new AbortController()) {
 		assert.ok(commands.length < results.length, 'Unexpected preflight command');
 		assert.equal(options.signal, controller.signal);
 		assert.deepEqual(options.env, { PATH: '/usr/bin:/bin', HOME: '/nonexistent', DOCKER_CONFIG: '/nonexistent',
-			...(windows ? { SystemRoot: process.env.SystemRoot } : {}) });
+			...(windows ? { SystemRoot: process.env.SystemRoot } : {}),
+			...(windows && executable === nvidiaSmi ? { ProgramFiles: 'C:\\Program Files' } : {}) });
 		assert.equal(options.timeout, 2500);
 		assert.equal(options.closeGrace, 1000);
 		assert.equal(options.stdoutLimit, 8192);
@@ -36,6 +37,19 @@ test('allows bounded desktop activity and exactly the required VRAM using fixed 
 		{ executable: nvidiaSmi, args: ['--query-compute-apps=pid', '--format=csv,noheader,nounits'] },
 		{ executable: nvidiaSmi, args: ['--query-gpu=index,memory.free,memory.total,utilization.gpu', '--format=csv,noheader,nounits'] },
 	]);
+});
+
+test('Windows NVIDIA queries use the fixed installation root without forwarding it to Docker', { skip: !windows }, async () => {
+	const original = process.env.ProgramFiles;
+	try {
+		process.env.ProgramFiles = 'C:\\Untrusted Program Files';
+		const { outcome, commands } = await evaluate([result(), result(), result('0, 9000, 12288, 6')]);
+		assert.equal(outcome, null);
+		assert.equal(commands.length, 3);
+	} finally {
+		if (original === undefined) delete process.env.ProgramFiles;
+		else process.env.ProgramFiles = original;
+	}
 });
 
 for (const [label, expected, values] of [

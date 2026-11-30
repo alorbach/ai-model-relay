@@ -183,6 +183,8 @@ function fakeEngine({ foreignMount = false, foreignCollision = false, unverified
       return { held: true, async finish(release) { released.push(release); return release; } };
     },
     async executeCommand(executable, args, options) {
+      assert.equal(options.env.ProgramFiles, executable.endsWith('nvidia-smi.exe') ? 'C:\\Program Files' : undefined,
+        'Only the NVIDIA-SMI child receives the fixed Windows Program Files path.');
       if (executable.endsWith('powershell.exe')) {
         events.push('windows-inventory');
         return reply({ relay_candidates: 0, default_port_listeners: 0 });

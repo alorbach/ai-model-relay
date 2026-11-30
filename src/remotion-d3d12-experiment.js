@@ -20,7 +20,8 @@ const DRIVER_PINS = Object.freeze({
   '/usr/lib/wsl/drivers/nv_dispi.inf_amd64_da865124972e1f80/libnvwgf2umx.so': '5b9bc430cd506c2c0e75e3168617dd5703825b0540db5b0b2f5b713683628b74',
 });
 
-const DOCKER = 'C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe';
+const PROGRAM_FILES = 'C:\\Program Files';
+const DOCKER = path.win32.join(PROGRAM_FILES, 'Docker', 'Docker', 'resources', 'bin', 'docker.exe');
 const HOST = 'npipe:////./pipe/dockerDesktopLinuxEngine';
 const DXG = '/dev/dxg';
 const SOURCE = path.resolve(__dirname, '../sandbox/remotion-d3d12/probe.cjs');
@@ -239,7 +240,11 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
     probe_source_sha256: hash(source), commands: [], boundaries: {}, hardware_acceptance: false };
 
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: os.tmpdir(), TMP: os.tmpdir() };
-  const execute = (executable, args, options) => executeCommand(executable, args, { env, signal, ...options });
+  // NVIDIA-SMI needs ProgramFiles to initialize NVML with this Windows driver.
+  const nvidiaEnv = { ...env, ProgramFiles: PROGRAM_FILES };
+  const execute = (executable, args, options) => executeCommand(executable, args, {
+    env: executable === NVIDIA ? nvidiaEnv : env, signal, ...options,
+  });
   async function docker(args, { required = true, clean = false, ...options } = {}) {
     const { ok, reason, closed, status, stdout, stderr } = await execute(DOCKER, ['--config', config, '--host', HOST, ...args],
       { ...options, ...(clean ? { signal: undefined } : {}) });
