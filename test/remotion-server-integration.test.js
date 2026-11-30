@@ -6,6 +6,8 @@ const { EventEmitter } = require('events');
 const { PassThrough } = require('stream');
 const { createServer, startServer } = require('../src/server');
 const { JobManager } = require('../src/job-manager');
+const { createRemotionSandbox } = require('../src/render-remotion-sandbox');
+const { createStartupRemotionProbe, APPROVED_REMOTION_PROBE_IMAGE_ID } = require('../src/operator-gpu-coordinator');
 const ORIGIN = 'http://127.0.0.1:8787';
 const PREFIX = '/v1/relay/jobs/render/remotion';
 const IMAGE = 'sha256:' + 'a'.repeat(64);
@@ -42,25 +44,47 @@ function call(server, route, { method = 'GET', headers = {}, partial = false } =
   });
 }
 async function listen(server) { await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); return server; }
-function mockedGpuDocker(mode, state) {
+function mockedGpuDocker(mode, state, image = IMAGE) {
   return (executable, values) => {
     assert.strictEqual(executable, process.execPath, 'This test never invokes Docker or a GPU');
     const args = values.slice(2);
+    (state.commands ||= []).push(args);
     const child = new EventEmitter();
     child.stdin = new PassThrough(); child.stdin.resume(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
     child.kill = () => { child.stdin.destroy(); child.stdout.destroy(); setImmediate(() => child.emit('close', -1)); return true; };
     setImmediate(() => {
       const finish = (value = '', code = 0) => { child.stdout.end(value); child.emit('close', code); };
-      if (args[1] === 'create') finish('b'.repeat(64));
+      if (args[0] === 'image' && args[1] === 'inspect') {
+        assert.strictEqual(args.at(-1), image);
+        finish(mode === 'image-mismatch' ? 'sha256:' + 'c'.repeat(64) : image);
+      } else if (args[1] === 'create') finish('b'.repeat(64));
       else if (args[1] === 'start') {
         state.starts++;
+        if (mode === 'strict-interrupted') { child.stdout.end(); child.emit('close', null, 'SIGKILL'); return; }
         finish(JSON.stringify({ webgl: true, webgl2: true, readback: true,
-          renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060, OpenGL)', feature_status: 'enabled' }));
-      } else if (args[1] === 'inspect') finish(JSON.stringify({ Running: false, Status: 'exited', ExitCode: 0, OOMKilled: false }));
+          renderer: 'ANGLE (NVIDIA, private hardware fixture, OpenGL)', feature_status: 'enabled' }));
+      } else if (args[1] === 'inspect' && args.includes('--format')) {
+        finish(JSON.stringify({ Running: false, Status: 'exited', ExitCode: 0, OOMKilled: false }));
+      } else if (args[1] === 'inspect') {
+        finish(JSON.stringify([{
+          Image: image, Path: '/usr/bin/python3', Args: ['/opt/relay/bootstrap.py'],
+          Config: { User: '10001:10001', Healthcheck: { Test: ['NONE'] }, Env: [
+            'RELAY_REMOTION_MODE=probe', 'RELAY_REMOTION_SETTINGS={}', 'NVIDIA_DRIVER_CAPABILITIES=graphics,utility,compute',
+            'HOME=/tmp/home', 'XDG_CACHE_HOME=/tmp/cache', 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+            ...(mode === 'strict-env' ? ['TOKEN=private'] : []),
+          ] },
+          HostConfig: { Runtime: 'runc', NetworkMode: 'none', PidMode: mode === 'strict-pid' ? 'host' : '', IpcMode: 'private',
+            CgroupnsMode: 'private', Init: false, Privileged: false, ReadonlyRootfs: true, CapDrop: ['ALL'],
+            SecurityOpt: ['no-new-privileges=true'], DeviceRequests: [{ Driver: '', DeviceIDs: ['0'], Count: 0, Capabilities: [['gpu']], Options: {} }],
+            Memory: 5 * 1024 ** 3, MemorySwap: 5 * 1024 ** 3, PidsLimit: 256, NanoCpus: 2000000000,
+            Tmpfs: { '/tmp': 'rw,nosuid,nodev,size=4g,mode=1777' }, LogConfig: { Type: 'none' } },
+          Mounts: [], NetworkSettings: { Networks: { none: {} } },
+        }]));
+      }
       else if (args[1] === 'rm') {
         state.cleanupStarted = true;
         state.cleanup = () => finish(mode === 'quarantine' ? '' : args.at(-1), mode === 'quarantine' ? 1 : 0);
-      } else if (args[1] === 'ls') finish('', 1);
+      } else if (args[1] === 'ls') finish(mode === 'strict-leftover' ? 'b'.repeat(64) : '', mode === 'quarantine' ? 1 : 0);
       else assert.fail('Unexpected mocked Docker operation: ' + args.join(' '));
     });
     return child;
@@ -78,6 +102,7 @@ function developmentConfig(mode, state) {
     assert.strictEqual(unavailable.status, 200);
     assert.strictEqual(unavailable.body.remotion.operational, false);
     assert.strictEqual(unavailable.body.remotion.renderer.configured, false);
+    assert.strictEqual(server.operatorRemotionProbeStatus().outcome, 'disabled');
     assert.strictEqual((await call(server, PREFIX + '/capabilities', { headers: { 'X-Alorbach-Bridge-Token': 'wrong' } })).status, 403);
     assert.strictEqual((await call(server, PREFIX + '?token=owner', { method: 'POST' })).status, 403);
     assert.strictEqual((await call(server, PREFIX, { method: 'POST', partial: true })).status, 503);
@@ -130,6 +155,73 @@ function developmentConfig(mode, state) {
     await assert.rejects(unsafe[closeMethod](), { code: 'REMOTION_SHUTDOWN_UNCONFIRMED' }, closeMethod);
     if (unsafe.listening) await new Promise(resolve => unsafe.close(resolve));
   }
+
+  for (const [mode, expected, starts] of [['strict-success', 'passed', 1], ['image-mismatch', 'image_unverified', 0],
+    ['strict-pid', 'failed', 0], ['strict-env', 'failed', 0], ['strict-leftover', 'quarantined', 1], ['strict-interrupted', 'quarantined', 1]]) {
+    const state = { starts: 0 };
+    const manager = new JobManager({ maxConcurrent: 2 });
+    const renderer = createRemotionSandbox({ enabled: true, dockerExecutable: process.execPath, imageId: IMAGE, spawn: mockedGpuDocker(mode, state) });
+    const evidence = [];
+    const operation = createStartupRemotionProbe({ jobManager: manager, enabled: true, imageId: IMAGE, approvedImageId: IMAGE,
+      runProbe: (imageId, session) => renderer.probeGpuForOperator(imageId, session), report: result => evidence.push(result) });
+    const result = operation.start();
+    assert.strictEqual(operation.start(), result, 'Startup reserves a single job once');
+    const [gpuJob] = manager.running.values();
+    assert.strictEqual(gpuJob.resource, 'gpu');
+    assert.strictEqual(gpuJob.requireTerminationConfirmation, true);
+    if (mode !== 'image-mismatch') {
+      await until(() => state.cleanupStarted);
+      const foreign = manager.enqueue({ provider: 'local-asr' }, () => ({ success: true, termination_confirmed: true }));
+      assert.strictEqual(manager.queue[0].id, foreign.id);
+      assert.strictEqual(manager.running.size, 1);
+      assert.strictEqual(operation.status().outcome, 'running');
+      state.cleanup();
+      if (expected === 'quarantined') manager.cancel(foreign.id);
+      await Promise.all([foreign.promise, result]);
+      const name = state.commands.find(args => args[1] === 'create').find(item => item.startsWith('relay-remotion-'));
+      assert.ok(state.commands.some(args => args.join(' ').includes(`name=^/${name}$`)), 'Exact container absence is required even after successful rm');
+    }
+    assert.strictEqual((await result).outcome, expected);
+    assert.strictEqual(state.starts, starts);
+    assert.strictEqual(evidence.length, 1);
+    assert.deepStrictEqual(Object.keys(evidence[0]).sort(), ['elapsed_ms', 'outcome', 'publication_approved', 'termination_confirmed', 'test']);
+    assert.ok(!JSON.stringify(evidence).includes('private hardware fixture'));
+    assert.strictEqual(renderer.availability().gpu_probe, null, 'Operator evidence remains local');
+    if (expected === 'quarantined') {
+      assert.strictEqual(manager.running.get(gpuJob.id).status, 'quarantined');
+      await assert.rejects(operation.close(), { code: 'REMOTION_OPERATOR_GPU_SHUTDOWN_UNCONFIRMED' });
+    } else {
+      assert.strictEqual(manager.running.size, 0);
+      await operation.close();
+    }
+  }
+  {
+    const receipt = require('../docs/remotion-operator-probe-image.json');
+    assert.strictEqual(receipt.image_id, APPROVED_REMOTION_PROBE_IMAGE_ID);
+    assert.strictEqual(receipt.gpu_requested, false);
+    const state = { starts: 0 };
+    const server = await listen(createServer({ ...options, operatorRemotionGpuProbe: true,
+      remotionSandbox: { dockerExecutable: process.execPath, imageId: APPROVED_REMOTION_PROBE_IMAGE_ID,
+        spawn: mockedGpuDocker('strict-success', state, APPROVED_REMOTION_PROBE_IMAGE_ID) } }));
+    try {
+      await until(() => state.cleanupStarted);
+      const [job] = server.jobManager.running.values();
+      assert.strictEqual(job.type, 'operator-gpu-acceptance');
+      assert.strictEqual(job.requireTerminationConfirmation, true);
+      const response = await call(server, PREFIX + '/capabilities');
+      assert.strictEqual(response.body.remotion.operational, false);
+      assert.strictEqual(response.body.remotion.renderer.gpu_probe, null);
+      assert.strictEqual((await call(server, PREFIX, { method: 'POST' })).status, 503);
+      assert.throws(() => server.remotionRoutes.enqueueGpuProbe({ origin: ORIGIN, token: 'owner' }), /remotion_development_unavailable/);
+      state.cleanup();
+      await until(() => server.operatorRemotionProbeStatus().outcome === 'passed');
+      assert.strictEqual(state.starts, 1);
+      assert.strictEqual(server.jobManager.running.size, 0);
+    } finally {
+      state.cleanup?.();
+      await server.prepareShutdown();
+    }
+  }
   const plainClose = await listen(createServer(options));
   await new Promise(resolve => plainClose.close(resolve));
   assert.strictEqual(plainClose.remotionRoutes.availability().closing, true, 'The normal HTTP close event also closes Remotion admission');
@@ -159,10 +251,12 @@ function developmentConfig(mode, state) {
   // Verify real startServer option/environment plumbing without invoking any
   // backend probe. startServer does not support port zero, so reserve a free
   // loopback port and release only this own temporary listener before startup.
-  const keys = ['AI_MODEL_RELAY_REMOTION_DEVELOPMENT_ENABLED', 'AI_MODEL_RELAY_REMOTION_DOCKER', 'AI_MODEL_RELAY_REMOTION_IMAGE'];
+  const keys = ['AI_MODEL_RELAY_REMOTION_DEVELOPMENT_ENABLED', 'AI_MODEL_RELAY_REMOTION_DOCKER', 'AI_MODEL_RELAY_REMOTION_IMAGE',
+    'AI_MODEL_RELAY_OPERATOR_REMOTION_GPU_PROBE_ONCE'];
   const previous = keys.map(key => process.env[key]);
   try {
     process.env[keys[0]] = '1'; process.env[keys[1]] = process.execPath; process.env[keys[2]] = IMAGE;
+    process.env[keys[3]] = '1';
     for (const override of [undefined, {}]) {
       const portHolder = await listen(http.createServer());
       const port = portHolder.address().port;
@@ -172,6 +266,9 @@ function developmentConfig(mode, state) {
         const response = await call(server, PREFIX + '/capabilities');
         assert.strictEqual(response.body.remotion.renderer.configured, override === undefined, 'Explicit options override environment configuration');
         assert.strictEqual(response.body.remotion.operational, false);
+        assert.strictEqual(server.operatorRemotionProbeStatus().outcome, APPROVED_REMOTION_PROBE_IMAGE_ID
+          ? (override === undefined ? 'image_unverified' : 'configuration_required') : 'acceptance_required');
+        assert.strictEqual(server.jobManager.queue.length + server.jobManager.running.size, 0);
       } finally { await server.prepareShutdown(); }
     }
   } finally {

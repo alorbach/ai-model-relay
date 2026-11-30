@@ -16,6 +16,8 @@ const { createRenderUploadRoutes, renderUploadConfigFromEnv } = require('./rende
 const { createRenderUrlImportRoutes } = require('./render-url-import-routes');
 const { createBlenderRoutes, blenderConfigFromEnv } = require('./render-blender-routes');
 const { createRemotionRoutes, remotionConfigFromEnv } = require('./render-remotion-routes');
+const { createRemotionSandbox } = require('./render-remotion-sandbox');
+const { createStartupRemotionProbe, APPROVED_REMOTION_PROBE_IMAGE_ID } = require('./operator-gpu-coordinator');
 const { createEncodeRoutes, encodeConfigFromEnv } = require('./encode-coordinator-routes');
 const { createAsrRoutes, asrConfigFromEnv } = require('./asr-coordinator-routes');
 const { createUpscaleRoutes, upscaleConfigFromEnv } = require('./upscale-coordinator-routes');
@@ -1817,7 +1819,18 @@ function createServer(options = {}) {
 	context.renderUploads = createRenderUploadRoutes({ config: options.renderUploads, security: context.security, requirePairing, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
 	context.renderUrlImports = createRenderUrlImportRoutes({ config: options.renderUploads, security: context.security, requirePairing, uploads: context.renderUploads.fileImports, download: options.renderUrlDownload });
 	context.blenderRoutes = createBlenderRoutes({ config: options.blenderSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getBlenderSettings: () => context.relaySettings.settings().blender });
-	context.remotionRoutes = createRemotionRoutes({ config: options.remotionSandbox, jobManager: context.jobManager, security: context.security, requirePairing });
+	const remotionConfig = options.remotionSandbox || {};
+	const operatorRemotionEnabled = options.operatorRemotionGpuProbe === true;
+	const operatorImageApproved = APPROVED_REMOTION_PROBE_IMAGE_ID && remotionConfig.imageId === APPROVED_REMOTION_PROBE_IMAGE_ID;
+	const remotionRenderer = createRemotionSandbox({ ...remotionConfig, enabled: remotionConfig.developmentEnabled === true || (operatorRemotionEnabled && !!operatorImageApproved) });
+	context.remotionRoutes = createRemotionRoutes({ config: remotionConfig, sandbox: remotionRenderer, jobManager: context.jobManager, security: context.security, requirePairing });
+	const operatorRemotionProbe = createStartupRemotionProbe({
+		jobManager: context.jobManager,
+		enabled: operatorRemotionEnabled,
+		imageId: remotionConfig.imageId,
+		runProbe: (imageId, session) => remotionRenderer.probeGpuForOperator(imageId, session),
+		report: evidence => appendLog('server', 'Operator Remotion hardware probe.', evidence),
+	});
 	context.encodeRoutes = createEncodeRoutes({ config: options.encodeSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
 	context.asrRoutes = createAsrRoutes({ config: options.asrSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
 	context.upscaleRoutes = createUpscaleRoutes({ config: options.upscaleSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
@@ -1854,13 +1867,14 @@ function createServer(options = {}) {
 	// Local operator-only development coordinator. HTTP cannot enqueue its GPU
 	// probes or render harness; public Remotion availability stays fail-closed.
 	server.remotionRoutes = context.remotionRoutes;
+	server.operatorRemotionProbeStatus = operatorRemotionProbe.status;
 	let cleanupPromise;
 	function closeRenderServices() {
 		if (!cleanupPromise) {
 			// Invoke every closer, including when another throws synchronously, and
 			// retain one result across explicit and HTTP-event shutdown paths. Keep
 			// storage locked if any worker cannot establish its termination.
-			const closers = [context.blenderRoutes, context.remotionRoutes, context.encodeRoutes, context.asrRoutes, context.upscaleRoutes, context.imageUpscaleRoutes, context.renderUrlImports];
+			const closers = [context.blenderRoutes, context.remotionRoutes, operatorRemotionProbe, context.encodeRoutes, context.asrRoutes, context.upscaleRoutes, context.imageUpscaleRoutes, context.renderUrlImports];
 			cleanupPromise = Promise.allSettled(closers.map(service => Promise.resolve().then(() => service.close()))).then(results => {
 				const failure = results.find(result => result.status === 'rejected');
 				if (failure) throw failure.reason;
@@ -1893,6 +1907,7 @@ function createServer(options = {}) {
 		const address = server.address();
 		if (address && address.port) context.listenPort = address.port;
 	});
+	server.once('listening', operatorRemotionProbe.start);
 	return server;
 }
 
@@ -1904,6 +1919,8 @@ function startServer(options = {}) {
 		renderUploads: options.renderUploads !== undefined ? options.renderUploads : renderUploadConfigFromEnv(),
 		blenderSandbox: options.blenderSandbox !== undefined ? options.blenderSandbox : blenderConfigFromEnv(),
 		remotionSandbox: options.remotionSandbox !== undefined ? options.remotionSandbox : remotionConfigFromEnv(),
+		operatorRemotionGpuProbe: options.operatorRemotionGpuProbe === undefined
+			? process.env.AI_MODEL_RELAY_OPERATOR_REMOTION_GPU_PROBE_ONCE === '1' : options.operatorRemotionGpuProbe,
 		encodeSandbox: options.encodeSandbox !== undefined ? options.encodeSandbox : encodeConfigFromEnv(),
 		asrSandbox: options.asrSandbox !== undefined ? options.asrSandbox : asrConfigFromEnv(),
 		upscaleSandbox: options.upscaleSandbox !== undefined ? options.upscaleSandbox : upscaleConfigFromEnv(),

@@ -2,7 +2,7 @@
 
 const assert = require('assert');
 const { JobManager } = require('../src/job-manager');
-const { OperatorGpuCoordinator } = require('../src/operator-gpu-coordinator');
+const { OperatorGpuCoordinator, createStartupRemotionProbe } = require('../src/operator-gpu-coordinator');
 const TEST = 'remotion-webgl-128-v1';
 const IMAGE = 'sha256:' + 'a'.repeat(64);
 const done = { success: true, termination_confirmed: true };
@@ -142,6 +142,51 @@ const coordinator = (jobManager, runFixture = () => done) => new OperatorGpuCoor
 		assert.strictEqual((await job.promise).quarantined, true);
 		assert.strictEqual(manager.running.get(job.id).status, 'quarantined');
 		release(done);
+	}
+	{
+		const manager = new JobManager({ maxConcurrent: 1 });
+		let completeCpu;
+		const cpu = manager.enqueue({}, () => new Promise(resolve => { completeCpu = resolve; }));
+		const existingGpu = manager.enqueue({ resource: 'gpu' }, () => done);
+		const probe = createStartupRemotionProbe({ jobManager: manager, enabled: true, imageId: IMAGE, approvedImageId: IMAGE,
+			runProbe: () => assert.fail('A busy startup must not execute the fixture') });
+		assert.strictEqual((await probe.start()).outcome, 'busy');
+		assert.deepStrictEqual(manager.queue.map(job => job.id), [existingGpu.id]);
+		assert.strictEqual(manager.running.get(cpu.id).cancelled, false);
+		completeCpu(done);
+		await Promise.all([cpu.promise, existingGpu.promise]);
+		assert.strictEqual((await probe.start()).outcome, 'busy', 'A busy startup does not retry after the queue drains');
+	}
+	{
+		const manager = new JobManager({ maxConcurrent: 1 });
+		let completeCpu;
+		const cpu = manager.enqueue({}, () => new Promise(resolve => { completeCpu = resolve; }));
+		const probe = createStartupRemotionProbe({ jobManager: manager, enabled: true, imageId: IMAGE, approvedImageId: IMAGE,
+			runProbe: () => assert.fail('An expired queued probe must not start'), deadlineMs: 20 });
+		assert.strictEqual((await probe.start()).outcome, 'timed_out');
+		assert.strictEqual(manager.running.get(cpu.id).cancelled, false);
+		assert.strictEqual(manager.queue.length, 0);
+		completeCpu(done);
+		await cpu.promise;
+	}
+	{
+		const manager = new JobManager();
+		let signal, completeProbe;
+		const probe = createStartupRemotionProbe({ jobManager: manager, enabled: true, imageId: IMAGE, approvedImageId: IMAGE, deadlineMs: 20,
+			runProbe: (image, context) => new Promise(resolve => { signal = context.signal; completeProbe = resolve; }) });
+		assert.strictEqual((await probe.start()).outcome, 'quarantined');
+		assert.strictEqual(signal.aborted, true);
+		completeProbe(done);
+		await tick();
+		assert.strictEqual([...manager.running.values()][0].status, 'quarantined', 'Late results cannot release an unconfirmed reservation');
+		await assert.rejects(probe.close(), { code: 'REMOTION_OPERATOR_GPU_SHUTDOWN_UNCONFIRMED' });
+	}
+	{
+		const manager = new JobManager();
+		const operation = createStartupRemotionProbe({ jobManager: manager, enabled: true, imageId: IMAGE, approvedImageId: null,
+			runProbe: () => assert.fail('A missing approval may not start Docker') });
+		assert.strictEqual((await operation.start()).outcome, 'acceptance_required');
+		assert.strictEqual(manager.nextId, 1);
 	}
 	console.log('operator GPU coordinator tests passed');
 	} finally { console.warn = originalWarn; }

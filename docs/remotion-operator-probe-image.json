@@ -1,0 +1,22 @@
+{
+  "base_image": "docker.io/library/node@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1",
+  "image_id": "sha256:90103e6dcd76f1540bc29df037e66cf28bdff97e2bd6556446a405b5dcbd60c3",
+  "retained_tag": "relay-remotion-operator-probe-575e5456-dc7e-4012-8d70-8e96becdf42e:local",
+  "engine": "29.8.2",
+  "build_context_sha256": {
+    "package.json": "983bdf476512d4af369795ac50c02fde66e1c31a53d3b70ab6fd4819faa7d58f",
+    "package-lock.json": "8df7fed0d7794d42877b12c2a43992529602b4b522c1059bf9b999ae3a6f610e",
+    "bootstrap.py": "3bbe2bbd2137e753c2cf58cfe7869795ea3f186ab5d2b04fef0fd7ad3cd52586",
+    "project_zip.py": "2d0e80f626e691959c2de9b77d624fe22bb552aa318c896f340fb794a96eb0c0",
+    "installed_project.py": "be210958e956749b9f3ed418f4bd15c7130b55f2ac9e7a8001c100fabdfdb602",
+    "render.cjs": "bf8b01afdbaaa22ccd262333318f8c1a06434b407d37ecb50c9f051cbf8db811",
+    "gpu.cjs": "407b8217711867320a1cf23b41711bb8d9e183ff21e5bec30fb9f13e59c566b5",
+    "Dockerfile": "dad6db320eb430c3ce81b76bdb91dac52fea494fc00b50ff87919c8da134c283"
+  },
+  "node": "v24.22.3",
+  "chromium": "Chromium 156.0.8078.114 built on Debian GNU/Linux 12 (bookworm)",
+  "cpu_boundary_checked": true,
+  "cpu_container_absent": true,
+  "gpu_requested": false,
+  "public_gate": "closed"
+}

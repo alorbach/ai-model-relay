@@ -38,6 +38,32 @@ function validateRemotionSettings(value, maxConcurrency = 2) {
 function validateGpu(value) {
   return !!value && Object.keys(value).sort().join(',') === 'feature_status,readback,renderer,webgl,webgl2' && value.webgl === true && value.webgl2 === true && value.readback === true && value.feature_status === 'enabled' && typeof value.renderer === 'string' && value.renderer.length <= 512 && /ANGLE/i.test(value.renderer) && /NVIDIA/i.test(value.renderer) && !/swiftshader|llvmpipe|softpipe|software|lavapipe|microsoft basic/i.test(value.renderer);
 }
+function operatorContainerMatches(value, image) {
+  const host = value?.HostConfig;
+  const gpu = host?.DeviceRequests;
+  const env = value?.Config?.Env;
+  const expectedEnv = [
+    'RELAY_REMOTION_MODE=probe', 'RELAY_REMOTION_SETTINGS={}', 'NVIDIA_DRIVER_CAPABILITIES=graphics,utility,compute',
+    'HOME=/tmp/home', 'XDG_CACHE_HOME=/tmp/cache', 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+  ];
+  if (!Array.isArray(env) || !expectedEnv.every(item => env.includes(item)) ||
+      env.some(item => !expectedEnv.includes(item) && !/^(NODE_VERSION|YARN_VERSION)=\d+\.\d+\.\d+$/.test(item)) ||
+      new Set(env.map(item => item.split('=', 1)[0])).size !== env.length) return false;
+  return value?.Image === image && value.Config?.User === '10001:10001' &&
+    value.Path === '/usr/bin/python3' && JSON.stringify(value.Args) === '["/opt/relay/bootstrap.py"]' &&
+    JSON.stringify(value.Config.Healthcheck?.Test) === '["NONE"]' &&
+    host?.Runtime === 'runc' && host.NetworkMode === 'none' && host.PidMode === '' && host.IpcMode === 'private' &&
+    host.CgroupnsMode === 'private' && !host.Init && host.Privileged === false && host.ReadonlyRootfs === true &&
+    JSON.stringify(host.CapDrop) === '["ALL"]' && !host.CapAdd?.length &&
+    JSON.stringify(host.SecurityOpt) === '["no-new-privileges=true"]' &&
+    !value.Mounts?.length && !host.Binds?.length && !host.Mounts?.length && !host.VolumesFrom?.length &&
+    !host.Devices?.length && !host.DeviceCgroupRules?.length && !Object.keys(host.PortBindings || {}).length &&
+    host.Memory === 5 * 1024 ** 3 && host.MemorySwap === host.Memory && host.PidsLimit === 256 && host.NanoCpus === 2000000000 &&
+    host.Tmpfs?.['/tmp'] === 'rw,nosuid,nodev,size=4g,mode=1777' && Object.keys(host.Tmpfs).length === 1 &&
+    host.LogConfig?.Type === 'none' && Object.keys(value.NetworkSettings?.Networks || {}).join(',') === 'none' &&
+    gpu?.length === 1 && gpu[0].Driver === '' && JSON.stringify(gpu[0].DeviceIDs) === '["0"]' && gpu[0].Count === 0 &&
+    JSON.stringify(gpu[0].Capabilities) === '[["gpu"]]' && !Object.keys(gpu[0].Options || {}).length;
+}
 function createRemotionSandbox(options = {}) {
   const executable = options.dockerExecutable || '';
   const image = options.imageId || '';
@@ -50,7 +76,7 @@ function createRemotionSandbox(options = {}) {
   const configured = options.enabled === true && path.isAbsolute(executable) && IMAGE.test(image) && ['linux', 'win32'].includes(platform) && Number.isSafeInteger(timeout) && timeout > 0 && timeout <= 86400000 && Number.isInteger(maxConcurrency) && maxConcurrency >= 1 && maxConcurrency <= 4 && [stopGraceMs, streamDrainMs].every(value => Number.isSafeInteger(value) && value > 0 && value <= 5000);
   let occupied = false, quarantined = false, probe = null;
 
-  function cli(args, { signal, input, inputLimit = MAX_INPUT, output, limit = 65536, duration = 10000 } = {}) {
+  function cli(args, { signal, input, inputLimit = MAX_INPUT, output, limit = 65536, duration = 10000, strictMutation = false } = {}) {
     return new Promise(resolve => {
       let child, timer, stopTimer, drainTimer, sink, inputBound, outputBound;
       let closed = false, exitCode = -1, done = false, stopping = false, watching = false, transfersSettled = false, reason = '', bytes = 0, stderrBytes = 0;
@@ -73,6 +99,8 @@ function createRemotionSandbox(options = {}) {
       const stop = why => {
         if (done) return; reason ||= why;
         if (stopping) return; stopping = true;
+        // A killed Docker client may have left a request running in the daemon.
+        if (strictMutation) quarantined = true;
         // kill() is a request, not exit evidence. Keep a bounded close/stream
         // barrier; the caller separately confirms complete container removal.
         stopTimer = setTimeout(() => settle(-1, (!child || closed) && transfersSettled), stopGraceMs);
@@ -82,8 +110,9 @@ function createRemotionSandbox(options = {}) {
         watchTransfers();
         if ((!child || closed) && transfersSettled) settle(-1, true);
       };
-      const finish = code => {
+      const finish = (code, signal) => {
         closed = true; exitCode = code;
+        if (strictMutation && (signal || code === null)) quarantined = true;
         if (done) return;
         watchTransfers();
         if (transfersSettled) return settle(code, true);
@@ -122,30 +151,39 @@ function createRemotionSandbox(options = {}) {
       } catch { stop('cli_error'); }
     });
   }
-  async function remove(name) {
-    const removed = await cli(['container', 'rm', '--force', name]);
-    if (removed.ok && removed.stdout.toString().trim() === name) return true;
+  async function remove(name, strict = false) {
+    const removed = await cli(['container', 'rm', '--force', name], { strictMutation: strict });
+    if (!strict && removed.ok && removed.stdout.toString().trim() === name) return true;
     const inventory = await cli(['container', 'ls', '--all', '--filter', `name=^/${name}$`, '--format', '{{.ID}}']);
     return inventory.ok && inventory.stdout.toString().trim() === '';
   }
   async function execute(mode, settings, session, input, output) {
+    const strict = mode === 'operator-probe';
+    const probing = strict || mode === 'probe';
+    const workerMode = probing ? 'probe' : mode;
     const name = `relay-remotion-${crypto.randomUUID()}`;
     let result = failed('remotion_sandbox_failed');
     try {
-      const args = ['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', '--cpu-shares', '128', '--memory', '5g', '--memory-swap', '5g', '--pids-limit', '256', '--shm-size', '128m', '--ulimit', 'core=0', '--ulimit', 'fsize=1073741824:1073741824', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,size=4g,mode=1777', '--env', `RELAY_REMOTION_MODE=${mode}`, '--env', `RELAY_REMOTION_SETTINGS=${JSON.stringify(settings || {})}`, '--entrypoint', '/usr/bin/python3', image, '/opt/relay/bootstrap.py'];
-      const created = await cli(args);
+      const strictOptions = strict ? ['--no-healthcheck', '--runtime', 'runc', '--ipc', 'private', '--cgroupns', 'private', '--init=false'] : [];
+      const args = ['container', 'create', '--interactive', '--name', name, '--pull', 'never', ...strictOptions, '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', '--cpu-shares', '128', '--memory', '5g', '--memory-swap', '5g', '--pids-limit', '256', '--shm-size', '128m', '--ulimit', 'core=0', '--ulimit', 'fsize=1073741824:1073741824', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,size=4g,mode=1777', '--env', `RELAY_REMOTION_MODE=${workerMode}`, '--env', `RELAY_REMOTION_SETTINGS=${JSON.stringify(settings || {})}`, '--entrypoint', '/usr/bin/python3', image, '/opt/relay/bootstrap.py'];
+      const created = await cli(args, { strictMutation: strict, signal: strict ? session.signal : undefined });
       if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString())) throw new Error('create-failed');
-      const started = await cli(['container', 'start', '--attach', '--interactive', name], { signal: session.signal, input, inputLimit: mode === 'installed' ? MAX_TRANSFER : MAX_INPUT, output, limit: mode === 'probe' ? 2048 : MAX_OUTPUT, duration: mode === 'probe' ? Math.min(timeout, 60000) : timeout });
+      if (strict && !session.signal?.aborted) {
+        const topology = await cli(['container', 'inspect', name], { signal: session.signal });
+        if (!topology.ok || !operatorContainerMatches(JSON.parse(topology.stdout.toString())[0], image)) throw new Error('operator-container-unverified');
+      }
+      if (strict && session.signal?.aborted) { result = failed('remotion_cancelled'); throw new Error('cancelled-before-start'); }
+      const started = await cli(['container', 'start', '--attach', '--interactive', name], { signal: session.signal, input, inputLimit: mode === 'installed' ? MAX_TRANSFER : MAX_INPUT, output, limit: probing ? 2048 : MAX_OUTPUT, duration: probing ? Math.min(timeout, 60000) : timeout, strictMutation: strict });
       if (!started.ok) { result = failed(`remotion_${['cancelled', 'timeout', 'output_limit', 'input_error'].includes(started.reason) ? started.reason : 'sandbox_failed'}`); throw new Error('start-failed'); }
       const inspected = await cli(['container', 'inspect', '--format', '{{json .State}}', name]);
       let state; try { state = JSON.parse(inspected.stdout.toString()); } catch {}
       if (!inspected.ok || state?.Running !== false || state.Status !== 'exited' || state.ExitCode !== 0 || state.OOMKilled !== false) throw new Error('exit-failed');
-      if (mode === 'probe') {
+      if (probing) {
         let gpu; try { gpu = JSON.parse(started.stdout.toString()); } catch {}
         result = validateGpu(gpu) ? { success: true, termination_confirmed: true, gpu } : failed('remotion_gpu_unavailable');
       } else result = started.bytes >= 32 ? { success: true, termination_confirmed: true, mime_type: 'video/mp4', size_bytes: started.bytes } : failed('remotion_output_invalid');
     } catch { /* No Docker or untrusted project logs enter responses. */ }
-    finally { input?.destroy?.(); const removed = await remove(name); if (!removed || quarantined) { quarantined = true; result = failed('remotion_termination_unconfirmed', false); } }
+    finally { input?.destroy?.(); const removed = await remove(name, strict); if (!removed || quarantined) { quarantined = true; result = failed('remotion_termination_unconfirmed', false); } }
     return result;
   }
   const api = {
@@ -162,6 +200,21 @@ function createRemotionSandbox(options = {}) {
         const result = await execute('probe', null, session);
         if (result.success) probe = { checked_at: Date.now(), gpu: result.gpu };
         return result;
+      } finally { occupied = false; }
+    },
+    async probeGpuForOperator(expectedImage, session = {}) {
+      if (!configured || expectedImage !== image || quarantined) return failed('remotion_operator_configuration_required', !quarantined);
+      if (occupied) return failed('remotion_busy');
+      if (session.signal?.aborted) return failed('remotion_cancelled');
+      occupied = true;
+      try {
+        const inspected = await cli(['image', 'inspect', '--format', '{{.Id}}', image], { signal: session.signal, limit: 256 });
+        if (!inspected.ok || inspected.stdout.toString().trim() !== image) {
+          return failed(session.signal?.aborted ? 'remotion_cancelled' : 'remotion_operator_image_unverified', !quarantined);
+        }
+        if (session.signal?.aborted) return failed('remotion_cancelled');
+        const result = await execute('operator-probe', null, session);
+        return { success: result.success, code: result.code, termination_confirmed: result.termination_confirmed };
       } finally { occupied = false; }
     },
     async runStream(payload, session, input) {
