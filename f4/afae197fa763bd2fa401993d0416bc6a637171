@@ -1,0 +1,245 @@
+sandbox/remotion/installed_project.py
+  s_a693de8e77e04c::t_65961e221b5af7 17,102-108,115,121,136,138-144
+sandbox/asr/provision-whisper-small/variants/whisper-medium/cpu-verification.receipt.json
+  s_a693de8e77e04c::t_2a0c29a43aea04 5,13-14
+  s_a693de8e77e04c::t_e66a155df222d9 1-4,6-12,15-35
+sandbox/asr/provision-whisper-small/variants/.gitignore
+  s_a693de8e77e04c::t_9da7e4be3f48ad 1-3
+sandbox/asr/provision-qwen-06b/wheel.lock.json
+  s_a693de8e77e04c::t_c55addb96808ef 1-695
+sandbox/asr/provision-whisper-small/build.js
+  s_a693de8e77e04c::t_5125734584f8b6 24
+  s_a693de8e77e04c::t_34ed29f7a5176c 7-8,10,22-23,29,32-35,39-40,43-44,47,51-52
+sandbox/asr/provision-whisper-small/verify-cpu.py
+  s_a693de8e77e04c::t_2bebf231d2d51b 10,22-24,26,30-33,36,66,69
+  s_a693de8e77e04c::t_0d524429f3396d 19-20,65
+  s_a693de8e77e04c::t_70bbec4677f8da 21,25,28-29
+  s_a693de8e77e04c::t_d432cd0583fb17 67-68
+test/remotion-pipeline.test.js
+  s_a693de8e77e04c::t_3febe3d8f5672e 3,89-121,123-127,130-146
+  s_a693de8e77e04c::t_3c68be5d146c89 11-13,18,21-24,41-46,51-52,57-62,70-73,75,122,128-129
+sandbox/asr/provision-qwen-06b/verify-cpu.js
+  s_a693de8e77e04c::t_a3a5704c394d62 34-37,50,65
+  s_a693de8e77e04c::t_018f3ff245ffb5 43-45,64
+  s_a693de8e77e04c::t_aee94b3d6bc5cf 53,61
+  s_a693de8e77e04c::t_7126a41da67eda 51,54-58
+  s_a693de8e77e04c::t_9d9fce17dfef6b 6-31,39-41,49,63,66,68
+  s_a693de8e77e04c::t_ea614add57383e 1-5,32-33,38,42,46-48,52,59-60,62,67,69
+test/remotion-lifecycle-sandbox.test.js
+  s_a693de8e77e04c::t_445f5a915e70c4 73
+  s_a693de8e77e04c::t_c3e3dab39150f7 1-72,74-101
+sandbox/asr/provision-qwen-06b/Dockerfile.17b
+  s_a693de8e77e04c::t_af8c7ece078abd 1-13
+sandbox/asr/provision-whisper-small/variants/whisper-large-v3/image.receipt.json
+  s_a693de8e77e04c::t_19ca84a5728540 1,3-10,12-14,16-31
+  s_a693de8e77e04c::t_22f088b85123d9 2,11,15
+src/remotion-development-pipeline.js
+  s_a693de8e77e04c::t_6ca1afdf0d5e13 9,87-98
+  s_a693de8e77e04c::t_b4d7e983757d10 123,132,154
+  s_a693de8e77e04c::t_243195fe501d26 12,22-23,29,36-54,56,58-60,68-86,99,101,112,125-127,133,139,146-149,153,159-160
+  s_a693de8e77e04c::t_19674cc89bbcbd 5-8,10,24-28,30-35,55,57,61-67,100,102-105,111,113,138,140
+  s_a693de8e77e04c::t_e8e2cecc0e879b 137,155
+test/asr-provision-cpu-cleanup.test.js
+  s_a693de8e77e04c::t_50e2d0ad2a6525 11,22-24,42,46-49,53-54
+  s_a693de8e77e04c::t_2bebf231d2d51b 43,50-52
+  s_a693de8e77e04c::t_d432cd0583fb17 44-45
+docs/remotion-lifecycle-sandbox.md
+  s_a693de8e77e04c::t_6e3d5400b3d28d 1-28,35-68
+  s_a693de8e77e04c::t_5e435e48bb5ff1 69-76
+  s_a693de8e77e04c::t_6ca1afdf0d5e13 29-34
+src/render-remotion-sandbox.js
+  s_a693de8e77e04c::t_243195fe501d26 200
+test/asr-legacy-sandbox.test.js
+  s_a693de8e77e04c::t_b28c39f4be1e04 46-58
+sandbox/asr/provision-whisper-small/.gitattributes
+  s_a693de8e77e04c::t_5125734584f8b6 1-4
+sandbox/asr/provision-qwen-06b/test_inventory.py
+  s_a693de8e77e04c::t_018f3ff245ffb5 1-79
+sandbox/asr/provision-qwen-06b/build.js
+  s_a693de8e77e04c::t_af8c7ece078abd 76
+  s_a693de8e77e04c::t_6fb55418637538 1-75,77
+sandbox/asr/provision-qwen-06b/cpu-verification.receipt.json
+  s_a693de8e77e04c::t_d05aa59b608749 1-88
+sandbox/asr/provision-whisper-small/verify-cpu.js
+  s_a693de8e77e04c::t_1a68fae6c5a995 6-7,10,13,55,63,80-81,103-106,113-115,126,129
+  s_a693de8e77e04c::t_0d524429f3396d 76
+  s_a693de8e77e04c::t_2bebf231d2d51b 77
+  s_a693de8e77e04c::t_d432cd0583fb17 78-79
+  s_a693de8e77e04c::t_5125734584f8b6 107-112,117-121
+sandbox/asr/provision-whisper-small/variants/whisper-large-v3/cpu-verification.receipt.json
+  s_a693de8e77e04c::t_d21466e4d87d08 6-34
+  s_a693de8e77e04c::t_08348f3a37ddb2 1-5,35
+sandbox/asr/provision-whisper-small/variants/whisper-medium/download.receipt.json
+  s_a693de8e77e04c::t_39830e617c4654 1-8
+package.json
+  s_a693de8e77e04c::t_79bd6bf4f851b7 13-14
+sandbox/remotion-lifecycle/lifecycle.cjs
+  s_a693de8e77e04c::t_65961e221b5af7 8-9,14,39
+  s_a693de8e77e04c::t_472d7301333957 1-7,10-11,15-38
+  s_a693de8e77e04c::t_147e46b32aa086 12-13
+sandbox/asr/provision-whisper-small/cpu-verification.receipt.json
+  s_a693de8e77e04c::t_22f088b85123d9 5,13-14
+  s_a693de8e77e04c::t_41f2002940b6a4 12,15
+  s_a693de8e77e04c::t_1ba05d2afb38ee 2-4,6,10-11,20,34
+sandbox/asr/provision-qwen-06b/model-17b.lock.json
+  s_a693de8e77e04c::t_77053bb8215c78 1-84
+sandbox/asr/provision-whisper-small/build-context.js
+  s_a693de8e77e04c::t_e149e3a0b4d28b 25-31,33-37,39-43,45-49,51-52,55,57,70-71,77
+scripts/remotion-lifecycle-acceptance.js
+  s_a693de8e77e04c::t_757b31531a4353 134-135,144-145
+  s_a693de8e77e04c::t_e18685367b05f3 1-133,136-143,146-163
+sandbox/asr/provision-qwen-06b/build-context.js
+  s_a693de8e77e04c::t_6fb55418637538 56
+  s_a693de8e77e04c::t_9d9fce17dfef6b 32-35,124
+  s_a693de8e77e04c::t_2e8c976a1da7b7 84
+  s_a693de8e77e04c::t_37863beb10c723 1-13,18,24,27-28,30,36-55,57-75,77-79,81-82,85-98,100-109,111-123
+  s_a693de8e77e04c::t_f9c5274596813f 14-17,19-23,25-26,29,31,76,80,83,99,110
+test/sandbox-python.test.js
+  s_a693de8e77e04c::t_a312dce4255874 17
+sandbox/asr/provision-qwen-06b/README.md
+  s_a693de8e77e04c::t_5e2829fab4ae78 46,48-49,52-53,57
+  s_a693de8e77e04c::t_9057f70dc54340 50-51
+  s_a693de8e77e04c::t_cf223105fa35db 2,4-10,13,15-17,19-21,23-29,31,33,44-45,47,54-55,58
+  s_a693de8e77e04c::t_b28c39f4be1e04 3
+  s_a693de8e77e04c::t_affd2a9762e6de 1,11-12,14,18,22,30,32,34-43,56
+sandbox/asr/provision-whisper-small/build-source-snapshot.js
+  s_a693de8e77e04c::t_e149e3a0b4d28b 6,13
+sandbox/asr/provision-whisper-small/variants/whisper-large-v3/download.receipt.json
+  s_a693de8e77e04c::t_70fcbf1e297723 1-8
+sandbox/asr/provision-qwen-06b/build-17b.js
+  s_a693de8e77e04c::t_da8812e665a810 5,8,17,30-31,33,73
+  s_a693de8e77e04c::t_af8c7ece078abd 1-4,6,9-16,18-29,34-48,50-72,74-83
+  s_a693de8e77e04c::t_9d9fce17dfef6b 7,32,49
+test/remotion-transfer.test.py
+  s_a693de8e77e04c::t_fece5aa8383a27 57,69-71
+sandbox/asr/provision-qwen-06b/model.lock.json
+  s_a693de8e77e04c::t_c55addb96808ef 1-150
+test/asr-provision-qwen-budget.test.js
+  s_a693de8e77e04c::t_a3a5704c394d62 1-26
+sandbox/asr/provision-qwen-06b/Dockerfile
+  s_a693de8e77e04c::t_6fb55418637538 6
+  s_a693de8e77e04c::t_37863beb10c723 15-18
+  s_a693de8e77e04c::t_ca4ea0cc0132d8 19-20
+  s_a693de8e77e04c::t_ab290807ce488d 1-5,7-14,21-30
+sandbox/remotion-lifecycle/Dockerfile
+  s_a693de8e77e04c::t_65961e221b5af7 6
+  s_a693de8e77e04c::t_472d7301333957 1-5,7-12
+src/remotion-lifecycle-sandbox.js
+  s_a693de8e77e04c::t_472d7301333957 1-8,10,19-23,52-59,61-117,119-120,122-142,145,149,151-178
+  s_a693de8e77e04c::t_51105c19754c80 9,11-18,24-51,60,118,121,143-144,146-148,150,179
+docs/render-remotion-sandbox.md
+  s_a693de8e77e04c::t_eee6424ca3453e 108-111
+sandbox/asr/provision-qwen-06b/assets-17b/.gitignore
+  s_a693de8e77e04c::t_41f2002940b6a4 1-2
+sandbox/asr/provision-qwen-06b/resolve-locks.js
+  s_a693de8e77e04c::t_c846929edfeccc 23,25-35,65,76,88-100,102-103,105-109
+  s_a693de8e77e04c::t_920ee2d7e3d701 15,36-63,68-75,101,104
+  s_a693de8e77e04c::t_381de85d6752d4 1-14,16-22,24,64,66-67,77-87,110-112
+sandbox/asr/provision-whisper-small/README.md
+  s_a693de8e77e04c::t_b895f1aeef7e0c 5-7,17,19-20,104-107,136-137,179-190
+  s_a693de8e77e04c::t_3b947d339d5c9b 135
+  s_a693de8e77e04c::t_d69f2858212fe5 8-12,139
+  s_a693de8e77e04c::t_e2eadb6e7f8fdd 3-4,13
+sandbox/asr/provision-whisper-small/Dockerfile
+  s_a693de8e77e04c::t_2bebf231d2d51b 12,15-16
+  s_a693de8e77e04c::t_70bbec4677f8da 10-11
+sandbox/asr/provision-qwen-06b/verify-cpu.py
+  s_a693de8e77e04c::t_da8812e665a810 27,40,67,70,77-78
+  s_a693de8e77e04c::t_a91627b3980f72 10,30-36,80
+  s_a693de8e77e04c::t_aee94b3d6bc5cf 64-66,69,73-75,83-84
+  s_a693de8e77e04c::t_7126a41da67eda 28,37-39,79
+  s_a693de8e77e04c::t_8e1721dbf6c5e1 1-9,11-26,29,41-63,68,71-72,76,81-82,85-89
+sandbox/asr/provision-whisper-small/variants/whisper-medium/image.receipt.json
+  s_a693de8e77e04c::t_9f03d5401ca350 2-15
+  s_a693de8e77e04c::t_93a7300efb00ae 1,16-31
+test/asr-provision-qwen-cpu-lock.test.js
+  s_a693de8e77e04c::t_9d9fce17dfef6b 1-34
+sandbox/remotion-lifecycle/bootstrap.py
+  s_a693de8e77e04c::t_65961e221b5af7 8,47-48,52,103-110,116-117
+  s_a693de8e77e04c::t_241d44c9b20f37 6,11,118-121
+  s_a693de8e77e04c::t_472d7301333957 1-5,7,9-10,12-46,49-51,53-102,111-115,122-129
+sandbox/asr/provision-qwen-06b/.gitignore
+  s_a693de8e77e04c::t_af8c7ece078abd 3
+  s_a693de8e77e04c::t_e89430e2aab2c0 1-2
+sandbox/asr/provision-whisper-small/variants/README.md
+  s_a693de8e77e04c::t_e2eadb6e7f8fdd 1-29,32
+  s_a693de8e77e04c::t_82687092f870da 44-45
+  s_a693de8e77e04c::t_b5e11f92012401 33,36-41
+  s_a693de8e77e04c::t_1bbdbc418e030a 30-31
+  s_a693de8e77e04c::t_d6948fdc5e0ac4 34-35,42-43
+sandbox/asr/provision-whisper-small/variants/.gitattributes
+  s_a693de8e77e04c::t_352684a084c87b 1
+sandbox/asr/provision-qwen-06b/host-sources-at-06b-image-build.json
+  s_a693de8e77e04c::t_627f81a45cd91d 1-10
+test/asr-provision-inventory.test.js
+  s_a693de8e77e04c::t_50e2d0ad2a6525 42-49,55-65
+  s_a693de8e77e04c::t_c9f2eb5b444640 50-54
+sandbox/asr/provision-whisper-small/prepare.js
+  s_a693de8e77e04c::t_9da7e4be3f48ad 12,53-67,73-74,77,88-93
+sandbox/asr/provision-qwen-06b/prepare.js
+  s_a693de8e77e04c::t_10b350ddb83dc0 1-12,14-34,37-77,79-87,89-100,102,104-121,143-146
+  s_a693de8e77e04c::t_41f2002940b6a4 88,101,103,122-142
+  s_a693de8e77e04c::t_e4513c1219daf6 78
+  s_a693de8e77e04c::t_6fb55418637538 35-36
+  s_a693de8e77e04c::t_a96f440c26d345 13
+sandbox/asr/provision-whisper-small/model-variant.js
+  s_a693de8e77e04c::t_9da7e4be3f48ad 1-47
+sandbox/asr/provision-qwen-06b/.dockerignore
+  s_a693de8e77e04c::t_809b02429d7393 1-9
+sandbox/asr/provision-qwen-06b/assets/.gitignore
+  s_98f76dc8a51c29::t_cc8d4f8d28f664 1-2
+sandbox/asr/provision-qwen-06b/cpu-verification-17b.receipt.json
+  s_a693de8e77e04c::t_3c769d07fafccd 1-49
+sandbox/asr/provision-qwen-06b/download-17b.receipt.json
+  s_a693de8e77e04c::t_617dbcb2ef6407 1-5
+sandbox/asr/provision-qwen-06b/download.receipt.json
+  s_a693de8e77e04c::t_44060b324bba69 1-6
+sandbox/asr/provision-qwen-06b/image-17b.receipt.json
+  s_a693de8e77e04c::t_acc2bc4fc1b327 1-30
+sandbox/asr/provision-qwen-06b/image.receipt.json
+  s_a693de8e77e04c::t_f34adb6ffc64e0 1-41
+sandbox/asr/provision-qwen-06b/verify-assets.py
+  s_a693de8e77e04c::t_22556ee9cacda8 1-67
+sandbox/asr/provision-qwen-06b/worker.lock.json
+  s_a693de8e77e04c::t_e63100e7dcc194 1-16
+sandbox/asr/provision-whisper-small/build.at-variant-image-build.source.txt
+  s_a693de8e77e04c::t_2f2b851d1711af 1-55
+sandbox/asr/provision-whisper-small/historical/58bdcae7/cpu-verification.receipt.json
+  s_a693de8e77e04c::t_d93acec035ad39 1-33
+sandbox/asr/provision-whisper-small/historical/58bdcae7/image.receipt.json
+  s_a693de8e77e04c::t_e298f0b2a235e8 1-26
+sandbox/asr/provision-whisper-small/historical/58bdcae7/verify-cpu.at-verification.source.txt
+  s_a693de8e77e04c::t_bb389ca65c4add 1-129
+sandbox/asr/provision-whisper-small/image.receipt.json
+  s_a693de8e77e04c::t_60647e1b78ff51 2-3,8,12,19-21
+sandbox/asr/provision-whisper-small/variants/whisper-large-v3/model.lock.json
+  s_a693de8e77e04c::t_774f8e37622be4 1-55
+sandbox/asr/provision-whisper-small/variants/whisper-medium/model.lock.json
+  s_a693de8e77e04c::t_4d8f55e449ce54 1-43
+src/asr-legacy-sandbox.js
+  s_a693de8e77e04c::t_7585953a45b79f 53-56,66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f4afae197fa763bd2fa401993d0416bc6a637171",
+  "prompts": {},
+  "sessions": {
+    "s_98f76dc8a51c29": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ce1-b4d9-76b2-91d6-1275ab9e4e94",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    },
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
