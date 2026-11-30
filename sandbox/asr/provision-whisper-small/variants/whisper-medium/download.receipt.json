@@ -1,0 +1,8 @@
+{
+  "model_id": "whisper-medium",
+  "repository": "Systran/faster-whisper-medium",
+  "revision": "08e178d48790749d25932bbc082711ddcfdfbc4f",
+  "files": 5,
+  "bytes": 1530573740,
+  "model_lock_sha256": "bc9dfc6b168f6f3682928675ff79c0ee9cd3193d6599651ce89d1913503a416e"
+}

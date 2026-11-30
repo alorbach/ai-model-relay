@@ -39,6 +39,30 @@ fs.writeFileSync(path.join(directory, 'Dockerfile'), 'later root edit');
 assert.deepStrictEqual(fs.readFileSync(path.join(fresh, 'Dockerfile')), frozenDockerfile);
 removeBuildContext(fresh);
 fresh = undefined;
+
+const variant = path.join(directory, 'variant');
+const variantModel = path.join(variant, 'assets', 'model');
+fs.mkdirSync(variantModel, { recursive: true });
+fs.writeFileSync(path.join(variantModel, 'model.bin'), 'other model');
+const variantLock = { files: [{ file: 'model.bin', size: 11,
+  sha256: crypto.createHash('sha256').update('other model').digest('hex') }] };
+fs.writeFileSync(path.join(variant, 'model.lock.json'), JSON.stringify(variantLock));
+const sharedModel = path.join(directory, 'assets', 'model');
+const unusedSmallModel = path.join(directory, 'unused-small');
+fs.renameSync(sharedModel, unusedSmallModel);
+assert(verifyAssets(directory, variant).length > 0);
+fs.renameSync(unusedSmallModel, sharedModel);
+fresh = createLockedBuildContext(directory, variant);
+assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(fresh, 'model.lock.json'), 'utf8')), variantLock);
+assert.strictEqual(fs.readFileSync(path.join(fresh, 'assets', 'model', 'model.bin'), 'utf8'), 'other model');
+assert(verifyAssets(fresh).length > 0);
+removeBuildContext(fresh);
+fresh = undefined;
+fs.writeFileSync(path.join(variantModel, 'extra.bin'), 'must never execute');
+assert.throws(() => createLockedBuildContext(directory, variant), /inventory/);
+fs.unlinkSync(path.join(variantModel, 'extra.bin'));
+fs.writeFileSync(path.join(variantModel, 'model.bin'), 'wrong model');
+assert.throws(() => createLockedBuildContext(directory, variant), /hash\/size/);
 for (const [folder, file] of [['debs', 'injected.deb'], ['model', 'injected.bin'], ['code', 'injected.py']]) {
   const extra = path.join(directory, 'assets', folder, file);
   fs.writeFileSync(extra, 'must never execute');

@@ -1,0 +1,30 @@
+{
+  "provider": "qwen-asr",
+  "repository": "Qwen/Qwen3-ASR-1.7B",
+  "revision": "7278e1e70fe206f11671096ffdd38061171dd6e5",
+  "image_id": "sha256:43f1a99b518d12f142a29d8bfd1c0a50ec01d2e512614d36e85440eff6e9822d",
+  "tag": "relay-asr-legacy:qwen-asr-17b-locked-20261130",
+  "size_bytes": 15977421896,
+  "added_size_bytes": 4703128387,
+  "os": "linux",
+  "architecture": "amd64",
+  "shared_image_id": "sha256:0bd3cf33440c0f6685ebc276976be6271e78555aa880ff52c6e595b2f151267e",
+  "shared_layers_verified": true,
+  "shared_image_receipt_sha256": "8793283a9764ddd6c3ffc2c0ab2749c6403e5294c24a0bf41400b4a31244bac3",
+  "asset_bytes": 4703112789,
+  "variant_lock_sha256": "8ea88b67518b5f1de27c1274e3cfb7d18613803132a7b224b860dbd9aa32be75",
+  "context_sha256": {
+    "Dockerfile": "4b0046f8435a2dbe0aeb1ba1926a55456903ee6a47eeb91bffa8947a9377a366",
+    ".dockerignore": "511f2e36914d3ac845e1c93bdf286311609dc370c56be4814bf58f4820c26197",
+    "model.lock.json": "7fa180e4fec490647a26f092694c1479e938437181f99e81ab1f738e54ac148c"
+  },
+  "host_sha256": {
+    "sandbox/asr/provision-qwen-06b/build-17b.js": "7c3b5300c71cdff767c4565241111b5e94e0e31adf42332a6c547cf4daa1c666",
+    "sandbox/asr/provision-qwen-06b/build.js": "1c191240da24c94d287731cf0fde2148f1d2e00733ff21a4fa5945f82d8d9535",
+    "sandbox/asr/provision-qwen-06b/build-context.js": "4205651fcd83863744d7b2e0cbdc1e4583b46ae43800234a4975883265e37954",
+    "sandbox/asr/provision-qwen-06b/prepare.js": "e68bc4c8cff9049288658ec4d68598113105250dd23b76b1c099e72304c73b31",
+    "sandbox/asr/provision-whisper-small/asset-paths.js": "578e1ddd5b0f47d00b01aca2318c1d6faea05870052b8bad298358068f8930a2"
+  },
+  "gpu_tested": false,
+  "runtime_evidence_granted": false
+}

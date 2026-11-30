@@ -197,4 +197,4 @@ function createRemotionSandbox(options = {}) {
   };
   return api;
 }
-module.exports = { createRemotionSandbox, validateRemotionSettings, validateGpu };
+module.exports = { createRemotionSandbox, validateRemotionSettings, validateGpu, MAX_OUTPUT };

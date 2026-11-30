@@ -1,0 +1,49 @@
+{
+  "build_receipt_sha256": "6c077c2a145182094886e212b2d9d0860f9840307b00874a9c63fe927d7e2b09",
+  "verification_script_sha256": "de0af918b29410ca8db83cfbbf413e2fd8c00cf78dbf577df14d819da80a58b7",
+  "verification_wrapper_sha256": "48f331c7c5db7b146bc198547f1b7a1183480c76c22d8b5211fe144518470eea",
+  "shared_harness_sha256": "a73937f3a467be50cdd69b68f3b6d1586fd7161ac0a4b34b9a87b9ad0934cfcb",
+  "images": [
+    {
+      "image_id": "sha256:43f1a99b518d12f142a29d8bfd1c0a50ec01d2e512614d36e85440eff6e9822d",
+      "memory_limit_gib": 8,
+      "success": true,
+      "provider": "qwen-asr",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "cpu_model_loaded": true,
+      "repository": "Qwen/Qwen3-ASR-1.7B",
+      "revision": "7278e1e70fe206f11671096ffdd38061171dd6e5",
+      "model_lock_sha256": "7fa180e4fec490647a26f092694c1479e938437181f99e81ab1f738e54ac148c",
+      "model_file_modes": [
+        "0555"
+      ],
+      "model_owner_uid": 0,
+      "model_directory_mode": "0555",
+      "model_directory_owner_uid": 0,
+      "runtime_uid": 10001,
+      "model_sha256_verified": true,
+      "worker_sha256_verified": true,
+      "gpu_devices_present": false,
+      "ffmpeg_decode_verified": true,
+      "stream_settings_verified": true,
+      "gpu_tested": false,
+      "inference_tested": false,
+      "runtime_evidence_granted": false,
+      "runtime_versions": {
+        "torch": "2.5.1",
+        "numpy": "1.26.4",
+        "qwen-asr": "0.0.6",
+        "transformers": "4.57.6"
+      },
+      "models_loaded": 2,
+      "termination_confirmed": true,
+      "container_removed": true,
+      "cli_close_confirmed": true,
+      "removal_command_succeeded": true,
+      "container_name": "relay-asr-cpu-ec735936-a2b5-4ed7-90ef-8fcc46d84820"
+    }
+  ],
+  "gpu_tested": false,
+  "runtime_evidence_granted": false
+}

@@ -1,0 +1,33 @@
+{
+  "image_id": "sha256:58bdcae742d443b0d1af1ef23a0897db5b60714635ed60a69e38cde53563dd9b",
+  "verification_script_sha256": "5fe309a65a4a7a1f1ed3db4e414492ee82d30691e687c2da6bdb7046a3f7d0ad",
+  "verification_harness_sha256": "9d0d9190879523b995741be31750cce111e88c004d3fa7a3501c69c964efb0a4",
+  "success": true,
+  "repository": "Systran/faster-whisper-small",
+  "revision": "536b0662742c02347bc0e980a01041f333bce120",
+  "model_lock_sha256": "4e5f8f8a7bbd5f04cc9c41cff67a2c6aa4a6f81eb49f77fd5276fcf53d678f64",
+  "model_file_mode": "0555",
+  "model_owner_uid": 0,
+  "model_directory_mode": "0555",
+  "model_directory_owner_uid": 0,
+  "runtime_uid": 10001,
+  "model_sha256_verified": true,
+  "cpu_model_loaded": true,
+  "device": "cpu",
+  "compute_type": "int8_float32",
+  "load_seconds": 3.544,
+  "framing_verified": true,
+  "decoder_formats": {
+    "wav": 1,
+    "mp3": 1
+  },
+  "gpu_devices_present": false,
+  "gpu_tested": false,
+  "legacy_worker_inference_tested": false,
+  "runtime_evidence_granted": false,
+  "termination_confirmed": true,
+  "container_removed": true,
+  "cli_close_confirmed": true,
+  "removal_command_succeeded": true,
+  "container_name": "relay-asr-cpu-beb8ff88-18d2-4558-a815-119679f5c2fb"
+}

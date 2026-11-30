@@ -1,0 +1,13 @@
+ARG QWEN_SHARED_IMAGE
+FROM ${QWEN_SHARED_IMAGE}
+USER 0:0
+COPY model.lock.json /opt/provision/qwen/model.lock.json
+RUN --mount=type=bind,source=assets/asr,target=/run/qwen-asr,readonly \
+    python -c 'import pathlib,runpy; root = pathlib.Path("/opt/provision/qwen"); verifier = runpy.run_path(str(root / "verify-assets.py")); verifier["verify_inventory"](pathlib.Path("/run/qwen-asr"), verifier["read_lock"](root, "model")["asr"]["files"])' && \
+    rm -rf /opt/models/asr && \
+    cp -r /run/qwen-asr /opt/models/asr && \
+    chmod -R a=rX /opt/models/asr && \
+    chmod a=r /opt/provision/qwen/model.lock.json && \
+    printf '%s\n' '{"provider":"qwen-asr"}' > /opt/relay/model.json && \
+    chmod a=r /opt/relay/model.json
+USER 10001:10001

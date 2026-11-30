@@ -1,0 +1,41 @@
+{
+  "images": [
+    {
+      "provider": "qwen-asr",
+      "image_id": "sha256:dc74aa05d145c8b91dae19eb99ff26456ba3b34e89eda32ff01239d28a1b66b5",
+      "tag": "relay-asr-legacy:qwen-asr-06b-locked-20261130",
+      "size_bytes": 11274293505,
+      "added_size_bytes": 5162450576
+    },
+    {
+      "provider": "qwen-aligner",
+      "image_id": "sha256:0bd3cf33440c0f6685ebc276976be6271e78555aa880ff52c6e595b2f151267e",
+      "tag": "relay-asr-legacy:qwen-aligner-06b-locked-20261130",
+      "size_bytes": 11274293509,
+      "added_size_bytes": 5162450580
+    }
+  ],
+  "base_image_id": "sha256:cbb9b88f23033f05a8160db466a79841983095bad98468ba4dbab9eabb06a330",
+  "base_size_bytes": 6111842929,
+  "os": "linux",
+  "architecture": "amd64",
+  "base_layers_verified": true,
+  "runtime_layers_shared": true,
+  "context_sha256": {
+    "Dockerfile": "629fe8370a716289d5958f9e6ae97f8431e08caff1b72d82008204992b28241d",
+    ".dockerignore": "511f2e36914d3ac845e1c93bdf286311609dc370c56be4814bf58f4820c26197",
+    "model.lock.json": "f8182c0bc05342a42d93c8a4bd29e748392a457bc91cf73c512e3e83b1a700ae",
+    "wheel.lock.json": "47b78c0111efb4369db7d77c46cf95f217f622a9a1d98665449c773717356b85",
+    "worker.lock.json": "2b92a78e23e7c6f3eaf1b61be02d9e371e2028082b478966a435c0c6af5a8a67",
+    "verify-assets.py": "e112f70b33e18d266dc697290c947f943a1bfba211c9632da5f7cfaa8bee773a",
+    "debian.lock.json": "9273dba83ee5d3787b5595bd225e6792988d9399f93c0ee601835fb3dcd4588d"
+  },
+  "host_sha256": {
+    "sandbox/asr/provision-qwen-06b/build.js": "c5015079f6baa118ed63e1bf9baed19de4c18030c7cae61f443aea4344c22f84",
+    "sandbox/asr/provision-qwen-06b/build-context.js": "7aef81f82e6473f14cced431c11ee927679cc7c3ca49f83109112daafdb0739e",
+    "sandbox/asr/provision-qwen-06b/prepare.js": "a8933b72d2ff241f2595228555f2335d7aef06db98f23c0470cfab7a2e64fd60",
+    "sandbox/asr/provision-whisper-small/asset-paths.js": "578e1ddd5b0f47d00b01aca2318c1d6faea05870052b8bad298358068f8930a2"
+  },
+  "gpu_tested": false,
+  "runtime_evidence_granted": false
+}

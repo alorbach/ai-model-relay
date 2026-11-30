@@ -54,7 +54,7 @@ class TransferTests(unittest.TestCase):
     def test_unsafe_paths_duplicates_prefixes_and_trailing_data(self):
         for names in [['/escape'], ['../escape'], ['a/../escape'], ['C:/escape'],
                       ['a\\escape'], ['a//escape'], ['a\x00escape'], ['a.'],
-                      ['a', 'A'], ['a', 'a/child'], ['a/child', 'a']]:
+                      ['a', 'A'], ['a', 'A/child'], ['a/child', 'A'], ['a/child', 'A/other']]:
             with self.subTest(names=names), tempfile.TemporaryDirectory() as temporary:
                 with self.assertRaises((ValueError, OSError)):
                     TRANSFER.extract_installed(self.payload([(name, b'x') for name in names]), Path(temporary) / 'out')
@@ -66,7 +66,9 @@ class TransferTests(unittest.TestCase):
     def test_limits_and_truncation(self):
         for raw in [TRANSFER.MAGIC + b'x' * 2049, TRANSFER.MAGIC + b'{}\n', b'bad',
                     TRANSFER.MAGIC + json.dumps({'p': 'a', 'n': 2 ** 40, 'x': False}).encode() + b'\n',
-                    TRANSFER.MAGIC + b'{"p":"a","n":5,"x":false}\n123']:
+                    TRANSFER.MAGIC + b'{"p":"a","n":5,"x":false}\n123',
+                    TRANSFER.MAGIC + b'{"p":"../bad","p":"a","n":0,"x":false}\n',
+                    TRANSFER.MAGIC + '{"p":"a","n":0,"x":false}\n'.encode('utf-16')]:
             with tempfile.TemporaryDirectory() as temporary, self.assertRaises(ValueError):
                 TRANSFER.extract_installed(io.BytesIO(raw), Path(temporary) / 'out')
         with tempfile.TemporaryDirectory() as temporary, patch.object(TRANSFER, 'MAX_FILES', 1), self.assertRaises(ValueError):

@@ -1,0 +1,43 @@
+{
+  "repository": "Systran/faster-whisper-medium",
+  "revision": "08e178d48790749d25932bbc082711ddcfdfbc4f",
+  "license": "mit",
+  "total_bytes": 1530573740,
+  "files": [
+    {
+      "file": "README.md",
+      "size": 2005,
+      "sha256": "a30144a6232423e5e4e9e17952b5a543a506dc0cb9de02fd9d875d7ec40fef83",
+      "git_blob": "68a6ff5e20f337a8b4e27e4ea4cca73afb9a40fb",
+      "url": "https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f/README.md"
+    },
+    {
+      "file": "config.json",
+      "size": 2257,
+      "sha256": "3622a2ddc41ec0e0fd4e68c13c6830f03b90c38d89aaad184de02c8c642cf807",
+      "git_blob": "242aa06a480a7b5509375c645097e87af5136774",
+      "url": "https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f/config.json"
+    },
+    {
+      "file": "model.bin",
+      "size": 1527906378,
+      "sha256": "9b45e1009dcc4ab601eff815b61d80e60ce3fd8c74c1a14f4a282258286b51ae",
+      "git_blob": "89243526876c43bec8c06b4acd15713e45a79691",
+      "url": "https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f/model.bin"
+    },
+    {
+      "file": "tokenizer.json",
+      "size": 2203239,
+      "sha256": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
+      "git_blob": "7818adb6de9fa3064d3ff81226fdd675be1f6344",
+      "url": "https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f/tokenizer.json"
+    },
+    {
+      "file": "vocabulary.txt",
+      "size": 459861,
+      "sha256": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
+      "git_blob": "c9074644d9d1205686f16d411564729461324b75",
+      "url": "https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f/vocabulary.txt"
+    }
+  ]
+}

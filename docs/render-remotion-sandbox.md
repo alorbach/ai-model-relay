@@ -105,6 +105,10 @@ EOF only after installer, gateway and socket-volume cleanup is confirmed. The
 fresh renderer has no socket volume and uses `--network none`. Failure cancels
 both stages, and any missing termination confirmation propagates as unsafe.
 
+Internal development callers can insert a separate CPU-only npm rebuild stage
+after confirmed installer cleanup. Its limited real-engine verification and
+compatibility boundaries are documented in [Offline Remotion npm rebuild](remotion-lifecycle-sandbox.md).
+
 ## Hardware verification
 
 `probeGpu()` starts a separate networkless container containing only trusted

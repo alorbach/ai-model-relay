@@ -43,6 +43,19 @@ const config = { models };
   }
   assert.strictEqual((await sandbox.transcribe({ ...payload, model: 'local-asr:unknown' }, config)).code, 'asr_model_unavailable');
   assert.strictEqual((await sandbox.transcribe({ ...payload, model: 'local-asr:aligner' }, config)).code, 'qwen_aligner_reference_text_missing');
+  const aligner = { ...payload, model: 'local-asr:aligner', reference_text: 'Hallo' };
+  const callsBeforeMissingLanguage = seen.length;
+  for (const language of [undefined, '   ']) {
+    const invalid = await sandbox.transcribe({ ...aligner, language }, config);
+    assert.strictEqual(invalid.code, 'qwen_aligner_language_missing');
+    assert.strictEqual(invalid.category, 'validation');
+    assert.match(invalid.message, /language or locale/);
+  }
+  assert.strictEqual(seen.length, callsBeforeMissingLanguage);
+  assert.strictEqual((await sandbox.transcribe({ ...aligner, language: undefined, locale: 'de-DE' }, config)).success, true);
+  assert.strictEqual(seen.at(-1).settings.language, 'de-DE');
+  assert.strictEqual((await sandbox.transcribe({ ...payload, model: 'local-asr:qwen3-asr-0.6b', language: undefined }, config)).success, true);
+  assert.strictEqual(seen.at(-1).settings.language, null);
   for (const audio_base64 of ['', '!!!!', 'YWJj=', 'a'.repeat(4 * 1024 * 1024) + '!']) {
     assert.strictEqual((await sandbox.transcribe({ ...payload, audio_base64 }, config)).code, 'asr_audio_invalid');
   }

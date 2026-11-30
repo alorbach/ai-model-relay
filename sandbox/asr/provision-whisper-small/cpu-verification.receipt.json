@@ -1,15 +1,23 @@
 {
-  "image_id": "sha256:58bdcae742d443b0d1af1ef23a0897db5b60714635ed60a69e38cde53563dd9b",
-  "verification_script_sha256": "b9dabc3b459485daf72141d94770627975faf491764409cda00d7bac427975b2",
-  "verification_harness_sha256": "789640a7ae5139037948849de79832616e48a7c3eae9837b77add146a63d60ad",
+  "image_id": "sha256:22e67454071d06a2e8b6002a66065f281fbc74157b05d875e4e9d2d30271d58c",
+  "model_id": "whisper-small",
+  "memory_limit_gib": 3,
+  "verification_script_sha256": "5fe309a65a4a7a1f1ed3db4e414492ee82d30691e687c2da6bdb7046a3f7d0ad",
+  "verification_harness_sha256": "a73937f3a467be50cdd69b68f3b6d1586fd7161ac0a4b34b9a87b9ad0934cfcb",
   "success": true,
   "repository": "Systran/faster-whisper-small",
   "revision": "536b0662742c02347bc0e980a01041f333bce120",
+  "model_lock_sha256": "4e5f8f8a7bbd5f04cc9c41cff67a2c6aa4a6f81eb49f77fd5276fcf53d678f64",
+  "model_file_mode": "0444",
+  "model_owner_uid": 0,
+  "model_directory_mode": "0555",
+  "model_directory_owner_uid": 0,
+  "runtime_uid": 10001,
   "model_sha256_verified": true,
   "cpu_model_loaded": true,
   "device": "cpu",
   "compute_type": "int8_float32",
-  "load_seconds": 3.3,
+  "load_seconds": 4.369,
   "framing_verified": true,
   "decoder_formats": {
     "wav": 1,
@@ -23,5 +31,5 @@
   "container_removed": true,
   "cli_close_confirmed": true,
   "removal_command_succeeded": true,
-  "container_name": "relay-asr-small-cpu-1f3b0ef7-f644-40e5-a344-e560f2e87314"
+  "container_name": "relay-asr-cpu-ed07f6ab-c030-4ea0-b05f-b313114dbc82"
 }

@@ -14,7 +14,7 @@ MAX_DIRECTORIES = 30000
 MAX_TOTAL = 1024 ** 3
 MAX_FILE = 64 * 1024 ** 2
 MAX_HEADER = 2048
-MAX_WIRE = MAX_TOTAL + MAX_FILES * MAX_HEADER + len(MAGIC)
+MAX_WIRE = MAX_TOTAL + (MAX_FILES + 1) * MAX_HEADER + len(MAGIC)
 
 
 def parts_for(name):
@@ -99,19 +99,26 @@ def read_exact(source, size):
     return b''.join(chunks)
 
 
+def unique_record(pairs):
+    record = dict(pairs)
+    if len(record) != len(pairs):
+        raise ValueError('handoff-duplicate-key')
+    return record
+
+
 def extract_installed(source, root):
     if read_exact(source, len(MAGIC)) != MAGIC:
         raise ValueError('handoff-magic')
     root = Path(root)
     root.mkdir(mode=0o700)  # Never merge with existing data.
     seen = set()
-    directories = set()
+    directories = {}
     count = total = 0
     while True:
         line = source.readline(MAX_HEADER + 1)
         if len(line) > MAX_HEADER or not line.endswith(b'\n'):
             raise ValueError('handoff-header-limit')
-        record = json.loads(line)
+        record = json.loads(line.decode('ascii'), object_pairs_hook=unique_record)
         if not isinstance(record, dict):
             raise ValueError('handoff-header-invalid')
         if 'end' in record:
@@ -125,14 +132,16 @@ def extract_installed(source, root):
         parts = parts_for(record['p'])
         # Charge all implicit directories before mkdir. Counting file records
         # alone permits millions of directories from deep disjoint paths.
-        parents = {'/'.join(parts[:depth]) for depth in range(1, len(parts))}
-        new_parents = parents - directories
-        if len(directories) + len(new_parents) > MAX_DIRECTORIES:
-            raise ValueError('handoff-directory-limit')
-        directories.update(new_parents)
         key = record['p'].casefold()
-        if key in seen:
+        if key in seen or key in directories:
             raise ValueError('handoff-duplicate')
+        for depth in range(1, len(parts)):
+            parent = '/'.join(parts[:depth])
+            folded = parent.casefold()
+            if folded in seen or directories.setdefault(folded, parent) != parent:
+                raise ValueError('handoff-duplicate')
+        if len(directories) > MAX_DIRECTORIES:
+            raise ValueError('handoff-directory-limit')
         seen.add(key)
         size = record['n']
         count += 1

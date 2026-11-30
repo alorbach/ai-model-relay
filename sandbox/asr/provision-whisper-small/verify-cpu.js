@@ -3,11 +3,14 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const { createSafeAssetPaths } = require('./asset-paths');
+const { selectVariant } = require('./model-variant');
 
 function createCpuVerifier({ docker, image, script, spawnProcess = spawn, platform = process.platform,
-  timeoutMs = 120000, cliTimeoutMs = 10000, stopGraceMs = 1000 }) {
+  expectedModel, memoryGiB = 3, timeoutMs = 120000, cliTimeoutMs = 10000, stopGraceMs = 1000 }) {
   if (!path.isAbsolute(docker || '') || !/^sha256:[a-f0-9]{64}$/.test(image || '') ||
       !Buffer.isBuffer(script) || !script.length || script.length > 1024 ** 2 ||
+      !Number.isInteger(memoryGiB) || memoryGiB < 3 || memoryGiB > 8 ||
       ![timeoutMs, cliTimeoutMs, stopGraceMs].every(value => Number.isSafeInteger(value) && value > 0)) throw Error('Invalid CPU verification configuration');
   const host = platform === 'win32' ? 'npipe:////./pipe/dockerDesktopLinuxEngine' : 'unix:///var/run/docker.sock';
   function cli(args, { input, timeout = cliTimeoutMs } = {}) {
@@ -49,7 +52,7 @@ function createCpuVerifier({ docker, image, script, spawnProcess = spawn, platfo
     });
   }
   return async function verify() {
-    const name = `relay-asr-small-cpu-${crypto.randomUUID()}`;
+    const name = `relay-asr-cpu-${crypto.randomUUID()}`;
     let allClosed = true, removed = false, result = { success: false, code: 'cpu_verification_failed' };
     const command = async (args, options) => {
       const value = await cli(args, options); allClosed &&= value.closed; return value;
@@ -57,7 +60,7 @@ function createCpuVerifier({ docker, image, script, spawnProcess = spawn, platfo
     try {
       const created = await command(['container', 'create', '--name', name, '--interactive', '--pull', 'never', '--runtime', 'runc',
         '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true',
-        '--cpus', '2', '--memory', '3g', '--memory-swap', '3g', '--pids-limit', '64', '--log-driver', 'none',
+        '--cpus', '2', '--memory', `${memoryGiB}g`, '--memory-swap', `${memoryGiB}g`, '--pids-limit', '64', '--log-driver', 'none',
         '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777', '--env', 'NVIDIA_VISIBLE_DEVICES=void',
         '--env', 'CUDA_VISIBLE_DEVICES=', '--env', 'HF_HUB_OFFLINE=1', '--env', 'TRANSFORMERS_OFFLINE=1',
         '--entrypoint', '/usr/bin/python3', image, '-']);
@@ -70,6 +73,12 @@ function createCpuVerifier({ docker, image, script, spawnProcess = spawn, platfo
       const verified = JSON.parse(run.stdout);
       if (verified.device !== 'cpu' || verified.cpu_model_loaded !== true || verified.model_sha256_verified !== true ||
           verified.gpu_devices_present !== false || verified.gpu_tested !== false || verified.runtime_evidence_granted !== false) throw Error('invalid_verification_output');
+      if (expectedModel && (verified.repository !== expectedModel.repository || verified.revision !== expectedModel.revision ||
+          verified.model_lock_sha256 !== expectedModel.sha256 || verified.model_file_mode !== '0444' ||
+          verified.model_owner_uid !== 0 || verified.model_directory_mode !== '0555' ||
+          verified.model_directory_owner_uid !== 0 || verified.runtime_uid !== 10001)) {
+        throw Error('unexpected_verified_model');
+      }
       result = { success: true, ...verified };
     } catch { /* Fail closed; no raw parser/dependency diagnostics become evidence. */ }
     finally {
@@ -91,19 +100,33 @@ function createCpuVerifier({ docker, image, script, spawnProcess = spawn, platfo
 
 async function main() {
   const root = __dirname;
-  const receipt = JSON.parse(fs.readFileSync(path.join(root, 'image.receipt.json'), 'utf8'));
-  const script = fs.readFileSync(path.join(root, 'verify-cpu.py'));
+  const variant = selectVariant(process.argv.slice(2));
+  const outputDirectory = variant?.directory || root;
+  const safe = createSafeAssetPaths(path.resolve(root, '..', '..', '..'));
+  const receipt = JSON.parse(fs.readFileSync(safe.assertPath(path.join(outputDirectory, 'image.receipt.json')), 'utf8'));
+  const lockBytes = fs.readFileSync(safe.assertPath(path.join(outputDirectory, 'model.lock.json')));
+  const { repository, revision } = JSON.parse(lockBytes);
+  const lockSha256 = crypto.createHash('sha256').update(lockBytes).digest('hex');
+  if (receipt.source_sha256?.['model.lock.json'] !== lockSha256 ||
+      (variant && (receipt.model_id !== variant.id || receipt.repository !== repository ||
+        receipt.revision !== revision || variant.sha256 !== lockSha256))) {
+    throw Error('Image receipt does not match the pinned model lock');
+  }
+  const script = fs.readFileSync(safe.assertPath(path.join(root, 'verify-cpu.py')));
   const docker = process.env.ASR_PROVISION_DOCKER || 'C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe';
-  const result = await createCpuVerifier({ docker, image: receipt.image_id, script })();
-  const output = { image_id: receipt.image_id,
+  const memoryGiB = variant?.memoryGiB ?? 3;
+  const result = await createCpuVerifier({ docker, image: receipt.image_id, script, memoryGiB,
+    expectedModel: { repository, revision, sha256: lockSha256 } })();
+  const output = { image_id: receipt.image_id, model_id: variant?.id ?? 'whisper-small',
+    memory_limit_gib: memoryGiB,
     verification_script_sha256: crypto.createHash('sha256').update(script).digest('hex'),
     verification_harness_sha256: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
     ...result };
   if (!result.success || !result.termination_confirmed) {
-    fs.writeFileSync(path.join(root, 'cpu-verification.failure.json'), JSON.stringify(output, null, 2) + '\n');
+    await safe.writeFile(path.join(outputDirectory, 'cpu-verification.failure.json'), JSON.stringify(output, null, 2) + '\n');
     console.error(JSON.stringify(output)); process.exitCode = 1; return;
   }
-  fs.writeFileSync(path.join(root, 'cpu-verification.receipt.json'), JSON.stringify(output, null, 2) + '\n');
+  await safe.writeFile(path.join(outputDirectory, 'cpu-verification.receipt.json'), JSON.stringify(output, null, 2) + '\n');
   console.log(JSON.stringify(output, null, 2));
 }
 module.exports = { createCpuVerifier };

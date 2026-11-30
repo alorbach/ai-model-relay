@@ -50,6 +50,10 @@ function createLegacyAsrSandbox({ env = process.env, createWorker = createAsrSan
     if (!['faster-whisper', 'qwen-asr', 'qwen-aligner'].includes(selected.provider)) return fail('asr_sandbox_provider_invalid');
     const reference = String(payload.reference_text || payload.referenceText || payload.transcript || payload.lyrics || '').trim();
     if (selected.provider === 'qwen-aligner' && !reference) return fail('qwen_aligner_reference_text_missing', 'validation');
+    const language = payload.language || payload.locale || null;
+    if (selected.provider === 'qwen-aligner' && (language === null || (typeof language === 'string' && !language.trim()))) {
+      return { ...fail('qwen_aligner_language_missing', 'validation'), message: 'Qwen ForcedAligner requires language or locale.' };
+    }
     const base64 = payload.audio_base64;
     if (typeof base64 !== 'string' || base64.length % 4 !== 0 || base64.length > Math.ceil(MAX_INPUT_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) return fail('asr_audio_invalid', 'validation');
     const bytes = Buffer.from(base64, 'base64');
@@ -59,7 +63,7 @@ function createLegacyAsrSandbox({ env = process.env, createWorker = createAsrSan
       dockerExecutable: env.AI_MODEL_RELAY_ASR_DOCKER || '', imageId: entry.image_id,
       timeoutMs: Number(env.AI_MODEL_RELAY_ASR_TIMEOUT_MS || 900000), legacyContract: true }));
     let result;
-    try { result = await workers.get(key).run({ language: payload.language || payload.locale || null,
+    try { result = await workers.get(key).run({ language,
       reference_text: selected.provider === 'qwen-aligner' ? reference : '' }, session, Readable.from(bytes)); }
     catch { quarantined = true; return fail('asr_termination_unconfirmed'); }
     if (result?.termination_confirmed !== true) { quarantined = true; return fail('asr_termination_unconfirmed'); }

@@ -1,0 +1,16 @@
+{
+  "files": [
+    {
+      "file": "legacy_asr.py",
+      "source": "sandbox/asr/legacy_asr.py",
+      "size": 5783,
+      "sha256": "67e85052081b995e3f225651a9972e54e91c4c72956908978bfaeeb2c2a8ffe7"
+    },
+    {
+      "file": "asr-qwen-runner.py",
+      "source": "src/asr-qwen-runner.py",
+      "size": 8974,
+      "sha256": "64b9a06133b4a13915d1b8d5d35180a7d1dd1983d5c90d4111e7546f9fe560d9"
+    }
+  ]
+}

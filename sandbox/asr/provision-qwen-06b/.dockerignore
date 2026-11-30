@@ -1,0 +1,9 @@
+*
+!Dockerfile
+!verify-assets.py
+!model.lock.json
+!wheel.lock.json
+!worker.lock.json
+!debian.lock.json
+!assets/
+!assets/**

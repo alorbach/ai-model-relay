@@ -1,0 +1,8 @@
+{
+  "model_id": "whisper-large-v3",
+  "repository": "ctranslate2-4you/whisper-large-v3-ct2-float16",
+  "revision": "412f4590f574d744e61ea4c54579f217f0c60a10",
+  "files": 6,
+  "bytes": 3091008830,
+  "model_lock_sha256": "937ec387d0fe7b63d39a84e1f51fbae1cc984693df5aa02e492c38d18044a314"
+}

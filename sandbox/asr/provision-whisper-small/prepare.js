@@ -9,6 +9,7 @@ const { pipeline } = require('stream/promises');
 const root = __dirname;
 const { createSafeAssetPaths } = require('./asset-paths');
 const safe = createSafeAssetPaths(path.resolve(root, '..', '..', '..'));
+const { selectVariant } = require('./model-variant');
 const digest = async filename => {
   const hash = crypto.createHash('sha256');
   for await (const chunk of fs.createReadStream(filename)) hash.update(chunk);
@@ -49,15 +50,31 @@ async function download(entry, directory) {
   }
 }
 async function main() {
+  const args = process.argv.slice(2);
+  const sharedOnly = args.length === 1 && args[0] === '--shared';
+  const variant = sharedOnly ? undefined : selectVariant(args);
+  if (variant) {
+    const directory = path.join(variant.directory, 'assets', 'model');
+    console.log(`Pinned download budget for ${variant.id}: ${variant.lock.files.length} files, ${variant.lock.total_bytes} bytes`);
+    for (const entry of variant.lock.files) {
+      await download(entry, directory);
+      console.log(`Verified ${entry.file}`);
+    }
+    const receipt = { model_id: variant.id, repository: variant.lock.repository, revision: variant.lock.revision,
+      files: variant.lock.files.length, bytes: variant.lock.total_bytes, model_lock_sha256: variant.sha256 };
+    await safe.writeFile(path.join(variant.directory, 'download.receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
+    return;
+  }
   safe.assertPath(root, 'directory');
   safe.assertPath(path.join(root, 'model.lock.json'));
   safe.assertPath(path.join(root, 'debian.lock.json'));
   const model = JSON.parse(await fsp.readFile(path.join(root, 'model.lock.json'), 'utf8'));
   const debian = JSON.parse((await fsp.readFile(path.join(root, 'debian.lock.json'), 'utf8')).replace(/^\uFEFF/, ''));
-  const entries = [...model.files.map(entry => [entry, 'model']), ...debian.packages.map(entry => [entry, 'debs'])];
+  const modelEntries = sharedOnly ? [] : model.files.map(entry => [entry, 'model']);
+  const entries = [...modelEntries, ...debian.packages.map(entry => [entry, 'debs'])];
   const total = entries.reduce((sum, [entry]) => sum + entry.size, 0);
   if (total > 700 * 1024 ** 2) throw Error('download_budget_exceeded');
-  for (const folder of ['model', 'debs', 'code']) safe.ensureDirectory(path.join(root, 'assets', folder));
+  for (const folder of sharedOnly ? ['debs', 'code'] : ['model', 'debs', 'code']) safe.ensureDirectory(path.join(root, 'assets', folder));
   console.log(`Pinned download budget: ${entries.length} files, ${total} bytes`);
   let next = 0, complete = 0;
   await Promise.all(Array.from({ length: 4 }, async () => {
@@ -68,10 +85,12 @@ async function main() {
       if (complete % 20 === 0 || complete === entries.length) console.log(`Verified ${complete}/${entries.length}`);
     }
   }));
-  const receipt = { files: entries.length, bytes: total,
-    model_lock_sha256: await digest(path.join(root, 'model.lock.json')),
-    debian_lock_sha256: await digest(path.join(root, 'debian.lock.json')) };
-  await safe.writeFile(path.join(root, 'download.receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
+  if (!sharedOnly) {
+    const receipt = { files: entries.length, bytes: total,
+      model_lock_sha256: await digest(path.join(root, 'model.lock.json')),
+      debian_lock_sha256: await digest(path.join(root, 'debian.lock.json')) };
+    await safe.writeFile(path.join(root, 'download.receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
+  }
   safe.ensureDirectory(path.join(root, 'assets', 'code'));
   const repository = path.resolve(root, '..', '..', '..');
   const code = [];

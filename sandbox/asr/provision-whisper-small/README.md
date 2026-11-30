@@ -1,15 +1,23 @@
 # Offline Whisper-small legacy-worker image
 
+Whisper Medium and Large v3 share this provisioner's offline build pipeline.
+See [the variant instructions](variants/README.md) for their locks, receipts and
+exact commands. The default Small build uses the separate local tag
+`relay-asr-legacy:whisper-small-optimized-locked-20261130` and records its own
+[image receipt](image.receipt.json) and [CPU receipt](cpu-verification.receipt.json).
+The verified local image is
+`sha256:22e67454071d06a2e8b6002a66065f281fbc74157b05d875e4e9d2d30271d58c`
+and occupies 4,457,985,565 bytes. Docker history reports one 486 MB model copy
+layer and a 91.6 kB permissions and worker metadata layer. The image is
+486,214,370 bytes smaller than the retained historical build.
+
 This provisions the existing `whisper-small` model, not the earlier tiny fixture.
 It does not enable the relay sandbox or grant GPU/cancellation/timestamp evidence.
 
-The verified local image from 2026-11-30 is
-`sha256:58bdcae742d443b0d1af1ef23a0897db5b60714635ed60a69e38cde53563dd9b`
-(`relay-asr-legacy:whisper-small-locked-20261130`), linux/amd64,
-4,944,199,935 bytes. Its immutable base is
+The immutable Linux/amd64 base is
 `sha256:9050d09204aaab04163b536993e3c185049bd7237c62add51959d1c5e4095904`
-(3,516,864,959 bytes, shared with the earlier experiment). The additional image
-size is 1,427,334,976 bytes; offline staged downloads occupy 617,347,718 bytes.
+(3,516,864,959 bytes, shared with the earlier experiment). Offline staged
+downloads occupy 617,347,718 bytes.
 Docker build cache adds implementation-dependent overhead. Nothing is pushed.
 
 ## Inputs and provenance
@@ -93,7 +101,10 @@ before `dpkg` or model/code copying. Unlisted .deb, model or Python files cannot
 be admitted by wildcard installation/copying. Debian
 archives are supplied through a read-only BuildKit bind and installed offline;
 there is no apt index, package/model download, or GPU operation during the build.
-The current root/model permissions are retained in the image's read-only runtime.
+The selected model replaces the inherited Tiny directory contents. The build
+copies verified model files once with root ownership and mode `0444`. A later
+layer only sets the model directory to root-owned mode `0555` and updates worker
+metadata. The runtime uses UID/GID 10001 and a read-only root filesystem.
 The integrity helper uses bounded 64 KiB SHA256 reads and a context-managed file
 handle, including on read errors. It works with the repository's Python 3.8+
 test contract; the chunking, late-byte corruption and handle-closure regressions
@@ -121,9 +132,11 @@ size and source hashes. `build.log` records the successful offline build.
   `CUDA_VISIBLE_DEVICES`, and an assertion that `/dev/nvidia*` is absent;
 - network disabled, read-only root, UID 10001, no capabilities, two CPUs,
   3 GiB RAM/swap, 64 PIDs, no persistent logs, and 64 MiB tmpfs;
-- SHA256 verification of every embedded model file;
+- exact verification of the embedded model inventory, file sizes and SHA256 values,
+  with a SHA256 of the model lock returned by the container, and checks of root
+  ownership, file mode `0444` and directory mode `0555`;
 - actual offline `WhisperModel(..., device='cpu', compute_type='int8')` load,
-  reporting `cpu`/`int8_float32` and a last measured 3.3-second load (timing varies);
+  reporting `cpu`/`int8_float32` and a measured 4.369-second load;
 - exact bounded stdin-framing roundtrip with Unicode reference text;
 - the actual legacy-worker decoder converting synthetic 44.1 kHz stereo WAV
   and MP3 into one-second mono 16 kHz PCM WAV.
@@ -161,12 +174,17 @@ junction; it was run with that permission. Fault tests cover injected extra
 .deb/model/code files, symlink/reparse input, create/output failure, timeout,
 missing CLI-close evidence and failed/unconfirmed container removal.
 
-Earlier review changed host-only tooling; exact archived `.source.txt` bytes
-retain historical builder/resolver evidence and are not executable workflow
-instructions or current image inputs. The old resolver's target label/docstring
-is not environment attestation. The final Python 3.8-compatible integrity-helper
-fix changed an embedded file, so the image was actually rebuilt offline as
-`58bdcae7…` and CPU-verified again. Current image/source/CPU receipts bind that
-new image, the corrected helper and the current pre-build source snapshot.
 All seven integrity regressions and the complete repository sandbox-Python test
 runner passed under Python 3.10, without the previous ResourceWarnings.
+
+## Historical image and receipts
+
+The original `relay-asr-legacy:whisper-small-locked-20261130` tag retains image
+`sha256:58bdcae742d443b0d1af1ef23a0897db5b60714635ed60a69e38cde53563dd9b`
+(4,944,199,935 bytes). The [historical build receipt](historical/58bdcae7/image.receipt.json)
+captures that image and its original build sources. The [historical CPU receipt](historical/58bdcae7/cpu-verification.receipt.json)
+captures the same image's root-owned `0555` model files and its 3.544-second CPU
+load. The exact builder, resolver and verifier snapshots for past receipts are
+archived as `.source.txt` files. The resolver's historical target declaration
+does not attest where it ran. Any operator assertion for that earlier digest
+stays tied to that digest.

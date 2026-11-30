@@ -1,0 +1,55 @@
+{
+  "repository": "ctranslate2-4you/whisper-large-v3-ct2-float16",
+  "revision": "412f4590f574d744e61ea4c54579f217f0c60a10",
+  "license": "apache-2.0",
+  "total_bytes": 3091008830,
+  "files": [
+    {
+      "file": "README.md",
+      "size": 6122,
+      "sha256": "7e5553138cf830c56f3c4bd36fe8133f3e342d51c479ee5f2aa41f56c8c672a7",
+      "git_blob": "62c98372fa91c173fe258cd66a4a97c6280862e4",
+      "url": "https://huggingface.co/ctranslate2-4you/whisper-large-v3-ct2-float16/resolve/412f4590f574d744e61ea4c54579f217f0c60a10/README.md"
+    },
+    {
+      "file": "config.json",
+      "size": 2634,
+      "sha256": "f277d9390e65adc1630b349151eca38aaf7420c41c814271928854edcfd6ffbe",
+      "git_blob": "cf6ee4c0f1cf9659952ea50a21f434dc2b203f98",
+      "url": "https://huggingface.co/ctranslate2-4you/whisper-large-v3-ct2-float16/resolve/412f4590f574d744e61ea4c54579f217f0c60a10/config.json"
+    },
+    {
+      "file": "model.bin",
+      "size": 3087284276,
+      "sha256": "f5ae51eeefcf644e575de884f1c8c0b291ba92d6c5353ea1fd19e10f884ae53f",
+      "git_blob": "a5c27ceb2ae96bf9b4215f5b8084124669745054",
+      "url": "https://huggingface.co/ctranslate2-4you/whisper-large-v3-ct2-float16/resolve/412f4590f574d744e61ea4c54579f217f0c60a10/model.bin"
+    },
+    {
+      "file": "preprocessor_config.json",
+      "size": 340,
+      "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+      "git_blob": "931c77a740890c46365c7ae0c9d350ba3cca908f",
+      "url": "https://huggingface.co/ctranslate2-4you/whisper-large-v3-ct2-float16/resolve/412f4590f574d744e61ea4c54579f217f0c60a10/preprocessor_config.json"
+    },
+    {
+      "file": "tokenizer.json",
+      "size": 2595477,
+      "sha256": "3ce04d52129189c253756d988f7c03f8769f8a195523ffa269f075b567e9d28e",
+      "git_blob": "a78453560dee7da7647eb408186a022d30a415db",
+      "url": "https://huggingface.co/ctranslate2-4you/whisper-large-v3-ct2-float16/resolve/412f4590f574d744e61ea4c54579f217f0c60a10/tokenizer.json"
+    },
+    {
+      "file": "vocabulary.json",
+      "size": 1119981,
+      "sha256": "697ee5a65726e46b4d294d1a243d98e1878f5d81caba17891b1c5ebab7a912a9",
+      "git_blob": "3cf6cc295d51a207eef72bbc43cbf24c1fa80630",
+      "url": "https://huggingface.co/ctranslate2-4you/whisper-large-v3-ct2-float16/resolve/412f4590f574d744e61ea4c54579f217f0c60a10/vocabulary.json"
+    }
+  ],
+  "base_model": {
+    "repository": "openai/whisper-large-v3",
+    "revision": "06f233fe06e710322aca913c1bc4249a0d71fce1",
+    "license": "apache-2.0"
+  }
+}
