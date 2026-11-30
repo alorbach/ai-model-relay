@@ -182,6 +182,7 @@ test('one local batch runs the fixed ASR list and image preflight serially on on
 	assert.equal(evidence.termination_confirmed, true);
 	assert.equal(evidence.publication_approved, false);
 	assert.equal(evidence.host_exclusivity, 'unverified');
+	assert.equal(evidence.deadline_ms, 40 * 60 * 1000);
 	assert.deepEqual(seen.map(entry => entry.model), [...fixedAsrPlan, 'image']);
 	assert.ok(seen.every(entry => entry.manager === server.jobManager && entry.running === 1));
 	assert.deepEqual(evidence.asr.map(result => result.model_id), fixedAsrPlan);
@@ -244,3 +245,69 @@ for (const confirmed of [true, false]) {
 		assert.equal(server.jobManager.running.size, confirmed ? 0 : 1);
 	});
 }
+
+function loadBatchFactory() {
+	const batchPath = require.resolve('../src/media-operator-probe-batch');
+	delete require.cache[batchPath];
+	return require(batchPath).createStartupMediaProbeBatch;
+}
+
+for (const confirmed of [true, false]) {
+	test(`batch deadline cancels only the active probe and waits for teardown (confirmed: ${confirmed})`, async t => {
+		const probed = [];
+		let resolveOutcome, finishClose;
+		const outcome = new Promise(resolve => { resolveOutcome = resolve; });
+		const teardown = new Promise((resolve, reject) => {
+			finishClose = () => confirmed ? resolve() : reject(new Error('Unconfirmed teardown'));
+		});
+		let closeCalls = 0;
+		t.mock.method(asrProbeModule, 'createStartupAsrProbe', ({ modelId }) => ({
+			start() { probed.push(modelId); return outcome; },
+			close() { closeCalls++; return teardown; },
+		}));
+		t.mock.method(imageProbeModule, 'createStartupImageUpscaleProbe', () => assert.fail('Deadline must stop later probes'));
+		const createBatch = loadBatchFactory();
+		const batch = createBatch({ enabled: true, isListening: () => true, deadlineMs: 15 });
+		const attempt = batch.start();
+		await delay(60);
+		assert.equal(closeCalls, 1);
+		assert.deepEqual(probed, [fixedAsrPlan[0]]);
+		const shutdown = confirmed ? batch.close() : assert.rejects(batch.close(), {
+			code: 'MEDIA_OPERATOR_GPU_SHUTDOWN_UNCONFIRMED', termination_confirmed: false,
+		});
+		resolveOutcome({ model_id: probed[0], outcome: 'cancelled', termination_confirmed: confirmed });
+		await delay(5);
+		assert.equal(batch.status().outcome, 'running');
+		finishClose();
+		const evidence = await attempt;
+		await shutdown;
+		assert.equal(evidence.outcome, confirmed ? 'timed_out' : 'quarantined');
+		assert.equal(evidence.stop_reason, 'timed_out');
+		assert.equal(evidence.termination_confirmed, confirmed);
+		assert.equal(closeCalls, 1);
+		assert.deepEqual(probed, [fixedAsrPlan[0]]);
+		assert.ok(evidence.asr.slice(1).every(result => result.outcome === 'not_run'));
+	});
+}
+
+test('a late successful result cannot start another worker before the deadline callback runs', async t => {
+	let time = 0;
+	const probed = [];
+	t.mock.method(asrProbeModule, 'createStartupAsrProbe', ({ modelId }) => ({
+		start() {
+			probed.push(modelId);
+			time = 40001;
+			return { model_id: modelId, outcome: 'passed', termination_confirmed: true };
+		},
+		close() { assert.fail('The completed worker is already stopped'); },
+	}));
+	t.mock.method(imageProbeModule, 'createStartupImageUpscaleProbe', () => assert.fail('Deadline must stop later probes'));
+	const createBatch = loadBatchFactory();
+	const batch = createBatch({ enabled: true, isListening: () => true, deadlineMs: 40000, now: () => time });
+	const evidence = await batch.start();
+	await batch.close();
+	assert.equal(evidence.outcome, 'timed_out');
+	assert.equal(evidence.termination_confirmed, true);
+	assert.equal(evidence.asr[0].outcome, 'passed');
+	assert.deepEqual(probed, [fixedAsrPlan[0]]);
+});

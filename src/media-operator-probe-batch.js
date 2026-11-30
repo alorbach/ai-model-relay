@@ -6,19 +6,23 @@ const { PROFILES } = require('./upscale-image-models');
 const { GPU_SCOPE } = require('./media-operator-gpu-preflight');
 
 const TEST = 'media-gpu-acceptance-batch-v1';
+const MEDIA_OPERATOR_PROBE_DEADLINE_MS = 40 * 60 * 1000;
 const IMAGE_NOT_RUN = Object.freeze({ outcome: 'not_run',
 	models: Object.freeze(Object.keys(PROFILES).map(model => Object.freeze({ model, outcome: 'not_run' }))) });
 
 function createStartupMediaProbeBatch({
 	jobManager, enabled, conflictingRequest, isListening, asrDocker, imageDocker, reportAsr, reportImage, report,
+	deadlineMs = MEDIA_OPERATOR_PROBE_DEADLINE_MS, now = () => performance.now(),
 }) {
 	const asr = ASR_OPERATOR_MODELS.map(model_id => Object.freeze({ model_id, outcome: 'not_run' }));
 	let image = IMAGE_NOT_RUN;
-	let active, attempt, closePromise, closing = false;
+	let active, attempt, activeClose, closePromise, stopReason;
+	let deadlineAt = Infinity;
 	let status = snapshot(enabled ? 'waiting_for_startup' : 'disabled', null);
 
 	function snapshot(outcome, termination_confirmed) {
 		return Object.freeze({ test: TEST, ...GPU_SCOPE, publication_approved: false, outcome, termination_confirmed,
+			deadline_ms: deadlineMs, ...(stopReason ? { stop_reason: stopReason } : {}),
 			asr: Object.freeze([...asr]), image_upscale: image });
 	}
 
@@ -32,20 +36,41 @@ function createStartupMediaProbeBatch({
 		active = probe;
 		const evidence = await probe.start();
 		if (!evidence) throw new Error('Missing media probe termination evidence.');
+		if (activeClose && (await activeClose) === false) {
+			return Object.freeze({ ...evidence, outcome: 'quarantined', termination_confirmed: false });
+		}
 		if (evidence.termination_confirmed === true) active = undefined;
 		return evidence;
 	}
 
+	function requestStop(reason) {
+		stopReason ||= reason;
+		if (active && !activeClose) {
+			const current = active;
+			activeClose = Promise.resolve().then(() => current.close()).then(() => true, () => false);
+		}
+		return activeClose;
+	}
+
+	function checkStop() {
+		// Check between reservations even if the timer callback has yet to run.
+		if (now() >= deadlineAt) requestStop('timed_out');
+		if (!isListening()) requestStop('cancelled');
+		return stopReason;
+	}
+
 	function stopAfter(evidence) {
 		if (evidence.termination_confirmed !== true) return record('quarantined', false);
-		if (closing || !isListening() || evidence.outcome === 'cancelled') return record('cancelled', true);
+		const stopped = checkStop();
+		if (stopped || evidence.outcome === 'cancelled') return record(stopped || 'cancelled', true);
 		if (evidence.outcome === 'busy') return record('busy', true);
 		status = snapshot('running', null);
 		return null;
 	}
 
 	async function run() {
-		if (closing || !isListening()) return record('cancelled', true);
+		const stopped = checkStop();
+		if (stopped) return record(stopped, true);
 		if (conflictingRequest) return record('configuration_conflict', true);
 		status = snapshot('running', null);
 		try {
@@ -66,27 +91,31 @@ function createStartupMediaProbeBatch({
 			if (stop) return stop;
 			return record(asr.every(result => result.outcome === 'passed') && image.outcome === 'passed' ? 'passed' : 'incomplete', true);
 		} catch {
+			await requestStop('cancelled');
 			return record('quarantined', false);
 		}
 	}
 
 	function start() {
-		if (enabled && !closing && !attempt) attempt = Promise.resolve().then(run);
+		if (enabled && !stopReason && !attempt) {
+			deadlineAt = now() + deadlineMs;
+			const timer = setTimeout(() => requestStop('timed_out'), deadlineMs);
+			timer.unref();
+			attempt = Promise.resolve().then(run).finally(() => clearTimeout(timer));
+		}
 		return attempt;
 	}
 
 	function close() {
-		closing = true;
+		const stopping = requestStop('cancelled');
 		if (!closePromise) {
-			closePromise = (async () => {
-				const current = active;
-				const [stop, result] = await Promise.allSettled([Promise.resolve().then(() => current?.close()), attempt]);
-				if (stop.status === 'rejected' || result.status === 'rejected' || result.value?.termination_confirmed === false) {
+			closePromise = Promise.all([stopping, attempt]).then(([confirmed, evidence]) => {
+				if (confirmed === false || evidence?.termination_confirmed === false) {
 					throw Object.assign(new Error('Media GPU probe shutdown is unconfirmed.'), {
 						code: 'MEDIA_OPERATOR_GPU_SHUTDOWN_UNCONFIRMED', termination_confirmed: false,
 					});
 				}
-			})();
+			});
 		}
 		return closePromise;
 	}
@@ -94,4 +123,4 @@ function createStartupMediaProbeBatch({
 	return { start, close, status: () => status };
 }
 
-module.exports = { createStartupMediaProbeBatch };
+module.exports = { MEDIA_OPERATOR_PROBE_DEADLINE_MS, createStartupMediaProbeBatch };

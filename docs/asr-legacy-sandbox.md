@@ -135,6 +135,13 @@ shutdown, or unconfirmed cleanup ends the batch. The local server log records
 each attempted probe and an aggregate receipt with unattempted models marked
 `not_run`. The receipt's `publication_approved` stays false.
 
+The batch has a fixed 40-minute deadline. When it expires, Relay requests
+cancellation only for the active probe it owns and waits for its cleanup
+result. Confirmed cleanup produces `timed_out` and skips the remaining models.
+Unconfirmed cleanup produces `quarantined` and retains the Relay GPU slot.
+Stopping the Bridge uses the same cancellation path. The deadline bounds the
+start of new work. Shutdown readiness still depends on confirmed teardown.
+
 Operator containers use the existing two-CPU cap and Docker CPU shares 128.
 CPU shares adjust relative CPU scheduling under load. GPU priority remains
 unverified.
