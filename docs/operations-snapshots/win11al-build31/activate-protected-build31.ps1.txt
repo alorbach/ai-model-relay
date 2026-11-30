@@ -1,0 +1,431 @@
+# HISTORICAL SOURCE SNAPSHOT: WIN11AL / build31. Not a generic deployment tool.
+# Archived as text for regression tests; review README.md before any reuse.
+# Fixed paths and digest pins are intentional. Never auto-run this snapshot.
+#requires -Version 7.0
+[CmdletBinding()]
+param([switch]$Activate)
+
+# Preparation only unless the operator explicitly invokes -Activate from a
+# protected reviewed script. No original state, installation, or ACL is changed.
+# This reviewed local build is admitted by exact manifest/package/code pins;
+# staging's activation_allowed=false describes the staging step, not independent
+# provenance. This script neither changes that marker nor claims independent origin.
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if (-not $IsWindows) { throw 'Windows is required.' }
+$private = 'C:\Users\AL\.ai-model-relay-runtime'
+$stage = Join-Path $private 'build31-staging-b2f96e4c4bd44bba9966e982ab20ef20'
+$sourceState = 'C:\Users\AL\.alorbach-codex-bridge'
+$legacyExe = 'C:\Users\AL\AppData\Local\Programs\AI Model Relay\AI Model Relay.exe'
+$docker = 'C:\Program Files\Docker\Docker\resources\bin\docker.exe'
+$expectedManifest = '89da5bc31049076a6f7732e3a710aa035227fd228d529280cb3269626fe3589d'
+$expectedPackage = 'eee188ab87ccb283c4f39ddcd23321b35e8a9232a0bcae91205fc6e090c59add'
+$expectedAsar = '0b2eae528e963b5f02fe711c58822b769e7ecb4afc688f7ed032daf307920668'
+$expectedExe = '452baf5b8745f1f00f53b289c395785308727a5408bdcc486fcc865b69abcbf3'
+$operatorSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$trustedSids = @($operatorSid, 'S-1-5-18', 'S-1-5-32-544')
+$images = @{
+    BLENDER = 'sha256:ac1e018f1531f7b6f0c0c78940377b0891fac21c465edf498ebe0fea0e0df93e'
+    ENCODE = 'sha256:b3b9a063784f3c61a1c101a124bffd4b63a65997a6187c1c507949b773d4c742'
+    ASR = 'sha256:9050d09204aaab04163b536993e3c185049bd7237c62add51959d1c5e4095904'
+}
+$requiredWorkers = @('asr-runner.py', 'asr-qwen-runner.py', 'music-analysis-runner.py', 'upscale-runner.py', 'image-qwen-runner.py')
+
+function Assert-Stopped {
+    $processes = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+        $_.Name -in @('AI Model Relay.exe', 'Codex Local Bridge.exe') -or
+        ($_.Name -match '^(node|electron)(\.exe)?$' -and $_.CommandLine -match '(?i)ai-model-relay[\\/].*src[\\/]server\.js')
+    })
+    if ($processes.Count) { throw 'A Relay process remains; cleanly quit the complete old tray application first.' }
+    if (@(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -eq 8765).Count) { throw 'Port 8765 is already occupied.' }
+}
+function Enter-ActivationMutex($Mutex, [ref]$Ownership) {
+    try { $Ownership.Value = $Mutex.WaitOne(0) }
+    catch [Threading.AbandonedMutexException] {
+        # WaitOne grants ownership even while reporting abandonment.
+        $Ownership.Value = $true
+        throw 'Previous activation was interrupted; inspect before retrying.'
+    }
+    if (-not $Ownership.Value) { throw 'Another protected activation is in progress.' }
+}
+function Get-UsablePairing([Collections.IDictionary]$State) {
+    if (-not $State.Contains('pairings') -or $State.pairings -isnot [Collections.IDictionary]) { return $null }
+    foreach ($key in $State.pairings.Keys) {
+        $value = $State.pairings[$key]
+        if ($value -isnot [Collections.IDictionary] -or -not $value.Contains('token') -or $value.token -isnot [string]) { continue }
+        # security.createToken() emits canonical base64url for exactly 32 bytes.
+        # Reject whitespace, CRLF, oversized values and noncanonical last bits.
+        if ($value.token -cnotmatch '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$') { continue }
+        $uri = $null
+        if ($key -is [string] -and $key.Length -le 2048 -and
+            [Uri]::TryCreate($key, [UriKind]::Absolute, [ref]$uri) -and
+            $uri.Scheme -in @('http','https') -and -not $uri.UserInfo -and
+            $uri.GetLeftPart([UriPartial]::Authority) -ceq $key) { return @{ origin=$key; token=$value.token } }
+    }
+    return $null
+}
+function Get-ActivationFailureMessage {
+    # Never concatenate raw exception messages: HTTP/header/JSON failures can
+    # carry credential values even though this script does not intentionally log them.
+    return 'Protected activation did not complete. Original state and installation were not modified. Inspect the new private activation directories/processes/locks before retrying; never remove recovery markers automatically.'
+}
+function Assert-StateQuiescent([string]$Directory) {
+    Assert-NoLinks $Directory
+    foreach ($item in Get-ChildItem -LiteralPath $Directory -Force) {
+        if ($item.Name -eq 'state.json.lock' -or $item.Name -match '^state\.json\..*\.tmp$') {
+            throw 'State lock or temporary write remains; operator recovery is required.'
+        }
+    }
+}
+function Assert-StoreQuiescent([string]$Directory) {
+    Assert-PrivateAcl $Directory -RequireInheritance
+    foreach ($item in Get-ChildItem -LiteralPath $Directory -Recurse -Force) {
+        Assert-NoLinks $item.FullName
+        if ($item.Name -eq '.owner-lock' -or $item.Name -eq 'worker.json' -or $item.Name.StartsWith('.pending-')) {
+            throw 'A storage ownership/worker/pending marker remains; never remove it automatically.'
+        }
+    }
+}
+function Get-StateSnapshot([string]$Path) {
+    Assert-NoLinks $Path
+    $handle = [IO.File]::Open($Path, 'Open', 'Read', 'Read')
+    try {
+        if ($handle.Length -lt 2 -or $handle.Length -gt 16MB) { throw 'State file has an unsupported size.' }
+        $bytes = [byte[]]::new($handle.Length)
+        Read-Exact $handle $bytes
+        try {
+            $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
+            $parsed = ConvertFrom-Json -InputObject $text -AsHashtable -ErrorAction Stop
+            if ($parsed -isnot [Collections.IDictionary]) { throw 'invalid' }
+        } catch { throw 'State JSON is invalid; no source content is logged.' }
+        $handle.Position = 0
+        $hash = Get-StreamHash $handle
+        $handle.Position = 0
+        return @{ handle = $handle; bytes = $bytes; parsed = $parsed; hash = $hash }
+    } catch { $handle.Dispose(); throw }
+}
+function Assert-SnapshotStable([hashtable]$Snapshot) {
+    $Snapshot.handle.Position = 0
+    if ((Get-StreamHash $Snapshot.handle) -cne $Snapshot.hash) { throw 'State changed during the frozen snapshot.' }
+    $Snapshot.handle.Position = 0
+}
+function Write-StateSnapshot([hashtable]$Snapshot, [string]$Destination) {
+    $output = [IO.File]::Open($Destination, 'CreateNew', 'Write', 'None')
+    try { $output.Write($Snapshot.bytes, 0, $Snapshot.bytes.Length); $output.Flush($true) }
+    finally { $output.Dispose() }
+    Assert-PrivateAcl $Destination
+    if ((Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash.ToLowerInvariant() -cne $Snapshot.hash) {
+        throw 'Private state copy verification failed.'
+    }
+}
+function Get-ChildSettings([string]$NewState, [hashtable]$ArtifactRoots, [string]$UploadRoot) {
+    $settings = @{
+        AI_MODEL_RELAY_STATE_DIR = $NewState
+        ALORBACH_MODEL_RELAY_STATE_DIR = $NewState
+        ALORBACH_CODEX_BRIDGE_PORT = '8765'
+        ALORBACH_RELAY_RENDER_UPLOADS_ENABLED = '1'
+        ALORBACH_RELAY_RENDER_UPLOADS_ROOT = $UploadRoot
+        ALORBACH_RELAY_RENDER_UPLOADS_PRIVATE_ROOT_CONFIRMED = '1'
+        AI_MODEL_RELAY_BLENDER_ALLOW_PYTHON = '1'
+        AI_MODEL_RELAY_ENCODE_NVENC_VERIFIED = '1'
+        AI_MODEL_RELAY_ENCODE_VERIFIER_VERIFIED = '1'
+        AI_MODEL_RELAY_ASR_CUDA_VERIFIED = '1'
+        AI_MODEL_RELAY_ASR_WORD_TIMESTAMPS_VERIFIED = '1'
+        AI_MODEL_RELAY_ASR_CANCELLATION_VERIFIED = '1'
+        AI_MODEL_RELAY_UPSCALE_SANDBOX_ENABLED = '0'
+        AI_MODEL_RELAY_UPSCALE_CUDA_VERIFIED = '0'
+        AI_MODEL_RELAY_UPSCALE_VERIFIER_VERIFIED = '0'
+        AI_MODEL_RELAY_UPSCALE_CANCELLATION_VERIFIED = '0'
+        AI_MODEL_RELAY_UPSCALE_HOSTILE_INPUT_VERIFIED = '0'
+        AI_MODEL_RELAY_IMAGE_UPSCALE_ENFORCE_SANDBOX = '0'
+        AI_MODEL_RELAY_IMAGE_UPSCALE_ENABLED = '0'
+    }
+    foreach ($backend in $images.Keys) {
+        $prefix = "AI_MODEL_RELAY_${backend}_"
+        $settings["${prefix}SANDBOX_ENABLED"] = '1'
+        $settings["${prefix}DOCKER"] = $docker
+        $settings["${prefix}IMAGE"] = $images[$backend]
+        $settings["${prefix}ARTIFACT_ROOT"] = $ArtifactRoots[$backend]
+        $settings["${prefix}ARTIFACT_PRIVATE_ROOT_CONFIRMED"] = '1'
+        if ($backend -ne 'BLENDER') { $settings["${prefix}VALIDATED_IMAGE"] = $images[$backend] }
+    }
+    return $settings
+}
+function Assert-Bundle([string]$Root) {
+    Assert-PrivateAcl $Root -RequireInheritance
+    $manifestPath = Join-Path $Root 'verified-bundle-manifest.json'
+    Assert-PrivateAcl $manifestPath
+    if ((Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expectedManifest) { throw 'Exact reviewed staging manifest mismatch.' }
+    try { $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable -ErrorAction Stop }
+    catch { throw 'Staging manifest is invalid.' }
+    if ($manifest.build -ne 31 -or $manifest.reference_sha256 -cne $expectedPackage -or
+        $manifest.reference_provenance -cne 'LocalBuildOnly' -or $manifest.independent_original_verified -ne $false -or
+        $manifest.activation_allowed -ne $false -or $manifest.files.Count -ne 80) { throw 'Reviewed local-build manifest contract mismatch.' }
+    $seen = @{}
+    foreach ($item in Get-ChildItem -LiteralPath $Root -Recurse -Force) {
+        Assert-PrivateAcl $item.FullName
+        if ($item.PSIsContainer) { continue }
+        $relative = [IO.Path]::GetRelativePath($Root, $item.FullName).Replace([IO.Path]::DirectorySeparatorChar, [char]47)
+        if ($relative -eq 'verified-bundle-manifest.json') { continue }
+        if (-not $manifest.files.ContainsKey($relative)) { throw 'Unexpected staged file.' }
+        $record = $manifest.files[$relative]
+        if ($item.Length -ne $record.bytes -or
+            (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $record.sha256) { throw 'Staged file hash or length mismatch.' }
+        $seen[$relative] = $true
+    }
+    if ($seen.Count -ne $manifest.files.Count) { throw 'Staged bundle file inventory is incomplete.' }
+    foreach ($pin in @(@{name='AI Model Relay.exe';hash=$expectedExe}, @{name='resources/app.asar';hash=$expectedAsar})) {
+        if ($manifest.files[$pin.name].sha256 -cne $pin.hash) { throw 'Reviewed executable/ASAR pin mismatch.' }
+    }
+    Test-UnpackedIntegrity $Root $manifest.files
+}
+function Assert-DockerReady {
+    $info = [Diagnostics.ProcessStartInfo]::new($docker)
+    $info.UseShellExecute = $false; $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true
+    $info.Environment.Clear()
+    $info.Environment['PATH'] = '/usr/bin:/bin'; $info.Environment['HOME'] = '/nonexistent'
+    $info.Environment['DOCKER_CONFIG'] = '/nonexistent'; $info.Environment['SystemRoot'] = [Environment]::GetEnvironmentVariable('SystemRoot')
+    foreach ($arg in @('--host', 'npipe:////./pipe/dockerDesktopLinuxEngine', 'image', 'inspect') + @($images.Values) + @('--format', '{{.Id}}')) { $info.ArgumentList.Add($arg) }
+    $probe = [Diagnostics.Process]::Start($info)
+    try {
+        $stdout = $probe.StandardOutput.ReadToEndAsync(); $stderr = $probe.StandardError.ReadToEndAsync()
+        if (-not $probe.WaitForExit(30000)) { $probe.Kill($true); $null = $probe.WaitForExit(2000); throw 'Docker inspection timed out.' }
+        $found = @($stdout.GetAwaiter().GetResult().Trim().Split("`n") | ForEach-Object { $_.Trim() })
+        $null = $stderr.GetAwaiter().GetResult()
+        if ($probe.ExitCode -ne 0 -or $found.Count -ne $images.Count) { throw 'Required local images are unavailable.' }
+        foreach ($image in $images.Values) { if ($image -cnotin $found) { throw 'Exact local image pin missing.' } }
+    } finally { $probe.Dispose() }
+}
+
+# Shared pure/ACL helpers are embedded below, never loaded from a writable repo.
+function Assert-NoLinks([string]$Path) {
+    $cursor = [IO.Path]::GetFullPath($Path)
+    while ($cursor) {
+        if (Test-Path -LiteralPath $cursor) {
+            if ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'Reparse points are not permitted.'
+            }
+        }
+        $parent = Split-Path -Parent $cursor
+        if ($parent -eq $cursor) { break }
+        $cursor = $parent
+    }
+}
+
+function Assert-PrivateAcl([string]$Path, [switch]$RequireInheritance) {
+    Assert-NoLinks $Path
+    $acl = Get-Acl -LiteralPath $Path
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trustedSids) {
+        throw 'Unapproved owner on a trusted path.'
+    }
+    $operatorFullControl = $false
+    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
+            $rule.IdentityReference.Value -notin $trustedSids) { throw 'ACL is not exclusively operator/SYSTEM/Administrators.' }
+        if ($rule.IdentityReference.Value -eq $operatorSid -and
+            ($rule.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -eq [Security.AccessControl.FileSystemRights]::FullControl -and
+            -not ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) {
+            if (-not $RequireInheritance -or
+                (($rule.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ContainerInherit) -and
+                 ($rule.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ObjectInherit))) { $operatorFullControl = $true }
+        }
+    }
+    if (-not $operatorFullControl) { throw 'Required operator control/inheritance is missing.' }
+}
+
+function Get-StreamHash([IO.Stream]$Stream) {
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try { return [Convert]::ToHexString($hasher.ComputeHash($Stream)).ToLowerInvariant() }
+    finally { $hasher.Dispose() }
+}
+
+function New-ProtectedDirectory([string]$Path) {
+    if (Test-Path -LiteralPath $Path) { throw 'Staging destination must not already exist.' }
+    Assert-PrivateAcl (Split-Path -Parent $Path) -RequireInheritance
+    $null = [IO.Directory]::CreateDirectory($Path)
+    # Parent inheritance is already restrictive at creation time.
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new($operatorSid))
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in $trustedSids) {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            [Security.Principal.SecurityIdentifier]::new($sid), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+    }
+    Set-Acl -LiteralPath $Path -AclObject $acl
+    Assert-PrivateAcl $Path -RequireInheritance
+}
+
+function Read-Exact([IO.Stream]$Stream, [byte[]]$Buffer) {
+    $offset = 0
+    while ($offset -lt $Buffer.Length) {
+        $count = $Stream.Read($Buffer, $offset, $Buffer.Length - $offset)
+        if ($count -eq 0) { throw 'Truncated archive.' }
+        $offset += $count
+    }
+}
+
+function Test-UnpackedIntegrity([string]$BundleRoot, [hashtable]$Manifest) {
+    $archivePath = Join-Path $BundleRoot 'resources\app.asar'
+    $stream = [IO.File]::Open($archivePath, 'Open', 'Read', 'Read')
+    try {
+        $prefix = [byte[]]::new(16)
+        Read-Exact $stream $prefix
+        $headerSize = [BitConverter]::ToUInt32($prefix, 4)
+        $jsonLength = [BitConverter]::ToUInt32($prefix, 12)
+        if ($jsonLength -gt 8388608 -or $jsonLength -lt 2 -or $headerSize -lt $jsonLength + 8 -or $headerSize -gt $jsonLength + 16) {
+            throw 'Unsupported ASAR header.'
+        }
+        $json = [byte[]]::new($jsonLength)
+        Read-Exact $stream $json
+        $metadata = [Text.Encoding]::UTF8.GetString($json) | ConvertFrom-Json -AsHashtable
+    } finally { $stream.Dispose() }
+    $unpacked = @{}
+    function Visit-Asar([hashtable]$Files, [string]$Prefix) {
+        foreach ($name in $Files.Keys) {
+            if ($name -match '[/\\:]' -or $name -in @('.', '..')) { throw 'Unsafe ASAR path.' }
+            $relative = if ($Prefix) { "$Prefix/$name" } else { $name }
+            $record = $Files[$name]
+            if ($record.ContainsKey('link')) { throw 'ASAR links are not supported.' }
+            if ($record.ContainsKey('files')) { Visit-Asar $record.files $relative }
+            elseif ($record.ContainsKey('unpacked') -and $record.unpacked) {
+                if (-not $record.ContainsKey('integrity') -or $record.integrity.algorithm -cne 'SHA256') { throw 'Unpacked file lacks authenticated SHA256 metadata.' }
+                $diskRelative = 'resources/app.asar.unpacked/' + $relative
+                if (-not $Manifest.ContainsKey($diskRelative)) { throw 'Missing unpacked file.' }
+                $diskFile = Join-Path $BundleRoot $diskRelative
+                if ((Get-Item -LiteralPath $diskFile).Length -ne $record.size -or
+                    (Get-FileHash -LiteralPath $diskFile -Algorithm SHA256).Hash.ToLowerInvariant() -cne $record.integrity.hash) {
+                    throw 'Unpacked file does not match the pinned ASAR metadata.'
+                }
+                $unpacked[$relative] = $true
+            }
+        }
+    }
+    Visit-Asar $metadata.files ''
+    foreach ($worker in $requiredWorkers) {
+        if (-not $unpacked.ContainsKey("src/$worker")) { throw 'A required Python worker was not authenticated.' }
+    }
+    $diskUnpacked = @($Manifest.Keys | Where-Object { $_.StartsWith('resources/app.asar.unpacked/', [StringComparison]::Ordinal) })
+    if ($diskUnpacked.Count -ne $unpacked.Count) { throw 'Unexpected unpacked files outside the ASAR inventory.' }
+}
+
+$mutex = [Threading.Mutex]::new($false, 'Global\AIModelRelay-ProtectedBuild31-Activation')
+$ownsMutex = $false
+$snapshots = @()
+$launched = $null
+$ready = $false
+try {
+    Enter-ActivationMutex $mutex ([ref]$ownsMutex)
+    Assert-PrivateAcl $private -RequireInheritance
+    if ($Activate) {
+        Assert-PrivateAcl $PSCommandPath
+        if ((Split-Path -Parent ([IO.Path]::GetFullPath($PSCommandPath))) -ine $private) { throw 'Activation script must be the reviewed copy directly inside the private runtime root.' }
+    }
+    Assert-Stopped
+    Assert-StateQuiescent $sourceState
+    Assert-Bundle $stage
+    Assert-NoLinks $legacyExe
+    Assert-NoLinks $docker
+    if (-not (Test-Path -LiteralPath $legacyExe -PathType Leaf) -or -not (Test-Path -LiteralPath $docker -PathType Leaf)) { throw 'Legacy rollback executable or Docker CLI is missing.' }
+    foreach ($store in @('uploads', 'artifacts', 'encode-artifacts', 'asr-artifacts', 'upscale-artifacts')) {
+        $storePath = Join-Path $private $store
+        if (Test-Path -LiteralPath $storePath) { Assert-StoreQuiescent $storePath }
+    }
+    Assert-DockerReady
+    $primary = Get-StateSnapshot (Join-Path $sourceState 'state.json')
+    $snapshots += $primary
+    $backupPath = Join-Path $sourceState 'state.json.bak'
+    if ((Test-Path -LiteralPath $backupPath) -and -not (Test-Path -LiteralPath $backupPath -PathType Leaf)) { throw 'State backup is not a regular file.' }
+    $hadBackup = Test-Path -LiteralPath $backupPath -PathType Leaf
+    if ($hadBackup) { $backup = Get-StateSnapshot $backupPath; $snapshots += $backup }
+    $pairing = Get-UsablePairing $primary.parsed
+    if (-not $pairing) { throw 'No usable pairing exists for private readiness verification.' }
+    Start-Sleep -Milliseconds 200
+    Assert-Stopped
+    Assert-StateQuiescent $sourceState
+    foreach ($snapshot in $snapshots) { Assert-SnapshotStable $snapshot }
+    if ((Test-Path -LiteralPath $backupPath -PathType Leaf) -ne $hadBackup) { throw 'State backup presence changed during snapshot.' }
+    # Snapshot consistency does not establish historical secrecy or trusted
+    # provenance: the original State ACL grants additional identities access.
+    # Preserve the original ACL and model settings; do not claim exposure is repaired.
+    Write-Output 'State source has historical broader ACL access; a stable private copy does not prove prior confidentiality or undo possible token exposure. Original ACL remains unchanged.'
+    if (-not $Activate) { Write-Output 'Read-only protected activation preflight passed; no state copied and no Relay started.'; return }
+
+    $activationId = [Guid]::NewGuid().ToString('N')
+    $newState = Join-Path $private "state-build31-$activationId"
+    New-ProtectedDirectory $newState
+    $uploads = Join-Path $private "uploads-build31-$activationId"
+    New-ProtectedDirectory $uploads
+    if (@(Get-ChildItem -LiteralPath $uploads -Force).Count) { throw 'New activation upload root is not empty.' }
+    Write-StateSnapshot $primary (Join-Path $newState 'state.json')
+    if ($hadBackup) { Write-StateSnapshot $backup (Join-Path $newState 'state.json.bak') }
+    # Preserve every saved model/venv setting byte-for-byte. No setup, downloads,
+    # migration of model directories or rewriting of absolute paths occurs.
+    $artifactRoots = @{}
+    foreach ($backend in $images.Keys) {
+        $artifactRoots[$backend] = Join-Path $private ($backend.ToLowerInvariant() + "-artifacts-build31-$activationId")
+        New-ProtectedDirectory $artifactRoots[$backend]
+    }
+    Assert-Bundle $stage
+    Assert-Stopped
+    Assert-StateQuiescent $sourceState
+    Assert-StoreQuiescent $uploads
+    foreach ($snapshot in $snapshots) { Assert-SnapshotStable $snapshot }
+    if ((Test-Path -LiteralPath $backupPath -PathType Leaf) -ne $hadBackup) { throw 'State backup presence changed before launch.' }
+    $settings = Get-ChildSettings $newState $artifactRoots $uploads
+    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $stage 'AI Model Relay.exe'))
+    $start.UseShellExecute = $false; $start.CreateNoWindow = $true; $start.WindowStyle = 'Hidden'; $start.WorkingDirectory = $stage
+    foreach ($name in @('ELECTRON_RUN_AS_NODE','ELECTRON_NO_ASAR','NODE_OPTIONS','NODE_PATH')) { $null = $start.Environment.Remove($name) }
+    # Only sandbox-specific optional values are normalized; legacy host-model
+    # environment and its shared upscale timeout remain intact.
+    foreach ($name in @('AI_MODEL_RELAY_BLENDER_TIMEOUT_MS','AI_MODEL_RELAY_BLENDER_STREAM_TIMEOUT_MS','AI_MODEL_RELAY_ENCODE_TIMEOUT_MS','AI_MODEL_RELAY_ASR_TIMEOUT_MS')) { $null = $start.Environment.Remove($name) }
+    foreach ($name in @($start.Environment.Keys)) { if ($name.StartsWith('ALORBACH_RELAY_RENDER_UPLOADS_')) { $null = $start.Environment.Remove($name) } }
+    foreach ($entry in $settings.GetEnumerator()) { $start.Environment[$entry.Key] = [string]$entry.Value }
+    $launched = [Diagnostics.Process]::Start($start)
+    if (-not $launched) { throw 'Protected Relay could not be started.' }
+
+    # Mutex serializes our launchers. The OS server bind is the atomic port
+    # reservation; polling rejects an unrelated listener that wins any race.
+    $handler = [Net.Http.HttpClientHandler]::new(); $handler.UseProxy = $false
+    $client = [Net.Http.HttpClient]::new($handler); $client.Timeout = [TimeSpan]::FromSeconds(2)
+    try {
+        $client.DefaultRequestHeaders.Add('Origin', $pairing.origin)
+        $client.DefaultRequestHeaders.Add('X-Alorbach-Bridge-Token', $pairing.token)
+        $deadline = [DateTime]::UtcNow.AddSeconds(40)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            if ($launched.HasExited) { throw 'The new tray exited before readiness.' }
+            $listener = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -eq 8765)
+            if ($listener.Count) {
+                if ($listener.Count -ne 1 -or $listener[0].LocalAddress -ne '127.0.0.1') { throw 'Unexpected Relay listener binding.' }
+                $serverProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $($listener[0].OwningProcess)" -ErrorAction Stop
+                if (-not $serverProcess -or $serverProcess.ParentProcessId -ne $launched.Id -or $serverProcess.ExecutablePath -ine $start.FileName) { throw 'Port belongs to an unrelated process; activation aborted.' }
+                try {
+                    $statusText = $client.GetStringAsync('http://127.0.0.1:8765/v1/status').GetAwaiter().GetResult()
+                    $capText = $client.GetStringAsync('http://127.0.0.1:8765/v1/relay/render/capabilities').GetAwaiter().GetResult()
+                    $status = ConvertFrom-Json $statusText -AsHashtable -ErrorAction Stop
+                    $cap = ConvertFrom-Json $capText -AsHashtable -ErrorAction Stop
+                    if ($status.success -eq $true -and $cap.blender_sandbox.operational -eq $true -and $cap.blender_sandbox.streaming.configured -eq $true -and
+                        $cap.encode_sandbox.operational -eq $true -and $cap.asr_sandbox.operational -eq $true -and
+                        $cap.upscale_sandbox.enabled -eq $false -and $cap.image_upscale_sandbox.enforce_sandbox -eq $false -and
+                        $cap.image_upscale_sandbox.enabled -eq $false) { $ready = $true; break }
+                } catch { # Warm-up response or missing readiness is retried without logging body/credentials.
+                }
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        if (-not $ready) { throw 'Protected Relay readiness deadline expired.' }
+    } finally { $client.Dispose(); $handler.Dispose() }
+    Write-Output 'Protected build31 status/capability checks passed: Blender/Encode/ASR report operational; Video/Image sandbox disabled. Fresh private uploads configured. A separate real upload smoke test is still required. Original installation/state unchanged.'
+    Write-Output 'Rollback: quit this complete tray cleanly, verify port/process/store shutdown, then run the unchanged legacy installation using its existing launcher and original state. Do not copy the new state over the original.'
+} catch {
+    if ($launched -and -not $ready -and -not $launched.HasExited) {
+        # Own newly created process only. Never stop a pre-existing Relay.
+        try { $launched.Kill($true); $null = $launched.WaitForExit(5000) } catch { }
+    }
+    throw (Get-ActivationFailureMessage)
+} finally {
+    foreach ($snapshot in $snapshots) { $snapshot.handle.Dispose() }
+    if ($launched) { $launched.Dispose() }
+    if ($ownsMutex) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
+}

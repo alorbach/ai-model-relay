@@ -1,0 +1,289 @@
+# HISTORICAL SOURCE SNAPSHOT: WIN11AL / build31. Not a generic deployment tool.
+# Archived as text for regression tests; review README.md before any reuse.
+# Fixed paths and digest pins are intentional. Never auto-run this snapshot.
+#requires -Version 7.0
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$ReferenceZip,
+    [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedReferenceSha256,
+    [switch]$ExecuteStaging
+)
+
+# DRAFT: copy/review this script into a protected operator location before use.
+# LocalBuildOnly can freeze the currently available ZIP into private staging,
+# but cannot establish independent release provenance. It never permits launch.
+# There is no switch that can assert independent verification or enable launch.
+# This script ONLY stages. It never starts Relay, migrates state, or changes ACLs
+# on existing paths. Without -ExecuteStaging it performs read-only preflight.
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if (-not $IsWindows) { throw 'Windows is required.' }
+$operatorSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$trustedSids = @($operatorSid, 'S-1-5-18', 'S-1-5-32-544')
+$workspace = 'D:\git\alorbach\ai-model-relay'
+$PrivateStagingParent = 'C:\Users\AL\.ai-model-relay-runtime'
+$expectedAsar = '0b2eae528e963b5f02fe711c58822b769e7ecb4afc688f7ed032daf307920668'
+$expectedExe = '452baf5b8745f1f00f53b289c395785308727a5408bdcc486fcc865b69abcbf3'
+$requiredWorkers = @('asr-runner.py', 'asr-qwen-runner.py', 'music-analysis-runner.py', 'upscale-runner.py', 'image-qwen-runner.py')
+$maximumZipBytes = 512MB
+$maximumZipEntries = 4096
+$maximumCentralDirectoryBytes = 4MB
+
+function Assert-NoLinks([string]$Path) {
+    $cursor = [IO.Path]::GetFullPath($Path)
+    while ($cursor) {
+        if (Test-Path -LiteralPath $cursor) {
+            if ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'Reparse points are not permitted.'
+            }
+        }
+        $parent = Split-Path -Parent $cursor
+        if ($parent -eq $cursor) { break }
+        $cursor = $parent
+    }
+}
+function Assert-OutsideWorkspace([string]$Path) {
+    $absolute = [IO.Path]::GetFullPath($Path)
+    if ($absolute.TrimEnd('\').Equals($workspace, [StringComparison]::OrdinalIgnoreCase) -or
+        $absolute.StartsWith($workspace + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'A writable workspace path cannot be the trusted reference or staging location.'
+    }
+    Assert-NoLinks $absolute
+}
+function Assert-PrivateAcl([string]$Path, [switch]$RequireInheritance) {
+    Assert-NoLinks $Path
+    $acl = Get-Acl -LiteralPath $Path
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trustedSids) {
+        throw 'Unapproved owner on a trusted path.'
+    }
+    $operatorFullControl = $false
+    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
+            $rule.IdentityReference.Value -notin $trustedSids) { throw 'ACL is not exclusively operator/SYSTEM/Administrators.' }
+        if ($rule.IdentityReference.Value -eq $operatorSid -and
+            ($rule.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -eq [Security.AccessControl.FileSystemRights]::FullControl -and
+            -not ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) {
+            if (-not $RequireInheritance -or
+                (($rule.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ContainerInherit) -and
+                 ($rule.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ObjectInherit))) { $operatorFullControl = $true }
+        }
+    }
+    if (-not $operatorFullControl) { throw 'Required operator control/inheritance is missing.' }
+}
+function Get-StreamHash([IO.Stream]$Stream) {
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try { return [Convert]::ToHexString($hasher.ComputeHash($Stream)).ToLowerInvariant() }
+    finally { $hasher.Dispose() }
+}
+function New-ProtectedDirectory([string]$Path) {
+    if (Test-Path -LiteralPath $Path) { throw 'Staging destination must not already exist.' }
+    Assert-PrivateAcl (Split-Path -Parent $Path) -RequireInheritance
+    $null = [IO.Directory]::CreateDirectory($Path)
+    # Parent inheritance is already restrictive at creation time.
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new($operatorSid))
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in $trustedSids) {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            [Security.Principal.SecurityIdentifier]::new($sid), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+    }
+    Set-Acl -LiteralPath $Path -AclObject $acl
+    Assert-PrivateAcl $Path -RequireInheritance
+}
+function Read-Exact([IO.Stream]$Stream, [byte[]]$Buffer) {
+    $offset = 0
+    while ($offset -lt $Buffer.Length) {
+        $count = $Stream.Read($Buffer, $offset, $Buffer.Length - $offset)
+        if ($count -eq 0) { throw 'Truncated archive.' }
+        $offset += $count
+    }
+}
+function Assert-ZipEnvelope([IO.Stream]$Stream) {
+    # Bound both file size and Central Directory metadata before ZipArchive is
+    # constructed or .Entries can materialize attacker-controlled entry objects.
+    if ($Stream.Length -lt 22 -or $Stream.Length -gt $maximumZipBytes) { throw 'ZIP file size exceeds the permitted envelope.' }
+    $tail = [byte[]]::new([Math]::Min($Stream.Length, 65557))
+    $Stream.Position = $Stream.Length - $tail.Length
+    Read-Exact $Stream $tail
+    $endIndex = -1
+    for ($index = $tail.Length - 22; $index -ge 0; $index--) {
+        if ([BitConverter]::ToUInt32($tail, $index) -eq 0x06054B50 -and
+            $index + 22 + [BitConverter]::ToUInt16($tail, $index + 20) -eq $tail.Length) { $endIndex = $index; break }
+    }
+    if ($endIndex -lt 0) { throw 'ZIP end record is missing or has a trailer.' }
+    $disk = [BitConverter]::ToUInt16($tail, $endIndex + 4)
+    $directoryDisk = [BitConverter]::ToUInt16($tail, $endIndex + 6)
+    $diskEntries = [BitConverter]::ToUInt16($tail, $endIndex + 8)
+    $entries = [BitConverter]::ToUInt16($tail, $endIndex + 10)
+    $directoryBytes = [BitConverter]::ToUInt32($tail, $endIndex + 12)
+    $directoryOffset = [BitConverter]::ToUInt32($tail, $endIndex + 16)
+    $endOffset = $Stream.Length - $tail.Length + $endIndex
+    if ($disk -ne 0 -or $directoryDisk -ne 0 -or $diskEntries -ne $entries -or
+        $entries -lt 1 -or $entries -gt $maximumZipEntries -or
+        $directoryBytes -gt $maximumCentralDirectoryBytes -or
+        [long]$directoryOffset + [long]$directoryBytes -ne $endOffset) {
+        throw 'Unsupported ZIP64/multidisk archive or excessive ZIP metadata/entry count.'
+    }
+    $Stream.Position = 0
+    return [int]$entries
+}
+function Test-UnpackedIntegrity([string]$BundleRoot, [hashtable]$Manifest) {
+    $archivePath = Join-Path $BundleRoot 'resources\app.asar'
+    $stream = [IO.File]::Open($archivePath, 'Open', 'Read', 'Read')
+    try {
+        $prefix = [byte[]]::new(16)
+        Read-Exact $stream $prefix
+        $headerSize = [BitConverter]::ToUInt32($prefix, 4)
+        $jsonLength = [BitConverter]::ToUInt32($prefix, 12)
+        if ($jsonLength -gt 8388608 -or $jsonLength -lt 2 -or $headerSize -lt $jsonLength + 8 -or $headerSize -gt $jsonLength + 16) {
+            throw 'Unsupported ASAR header.'
+        }
+        $json = [byte[]]::new($jsonLength)
+        Read-Exact $stream $json
+        $metadata = [Text.Encoding]::UTF8.GetString($json) | ConvertFrom-Json -AsHashtable
+    } finally { $stream.Dispose() }
+    $unpacked = @{}
+    function Visit-Asar([hashtable]$Files, [string]$Prefix) {
+        foreach ($name in $Files.Keys) {
+            if ($name -match '[/\\:]' -or $name -in @('.', '..')) { throw 'Unsafe ASAR path.' }
+            $relative = if ($Prefix) { "$Prefix/$name" } else { $name }
+            $record = $Files[$name]
+            if ($record.ContainsKey('link')) { throw 'ASAR links are not supported.' }
+            if ($record.ContainsKey('files')) { Visit-Asar $record.files $relative }
+            elseif ($record.ContainsKey('unpacked') -and $record.unpacked) {
+                if (-not $record.ContainsKey('integrity') -or $record.integrity.algorithm -cne 'SHA256') { throw 'Unpacked file lacks authenticated SHA256 metadata.' }
+                $diskRelative = 'resources/app.asar.unpacked/' + $relative
+                if (-not $Manifest.ContainsKey($diskRelative)) { throw 'Missing unpacked file.' }
+                $diskFile = Join-Path $BundleRoot $diskRelative
+                if ((Get-Item -LiteralPath $diskFile).Length -ne $record.size -or
+                    (Get-FileHash -LiteralPath $diskFile -Algorithm SHA256).Hash.ToLowerInvariant() -cne $record.integrity.hash) {
+                    throw 'Unpacked file does not match the pinned ASAR metadata.'
+                }
+                $unpacked[$relative] = $true
+            }
+        }
+    }
+    Visit-Asar $metadata.files ''
+    foreach ($worker in $requiredWorkers) {
+        if (-not $unpacked.ContainsKey("src/$worker")) { throw 'A required Python worker was not authenticated.' }
+    }
+    $diskUnpacked = @($Manifest.Keys | Where-Object { $_.StartsWith('resources/app.asar.unpacked/', [StringComparison]::Ordinal) })
+    if ($diskUnpacked.Count -ne $unpacked.Count) { throw 'Unexpected unpacked files outside the ASAR inventory.' }
+}
+
+Assert-NoLinks $ReferenceZip
+Assert-OutsideWorkspace $PrivateStagingParent
+if (-not (Test-Path -LiteralPath $ReferenceZip -PathType Leaf) -or
+    -not (Test-Path -LiteralPath $PrivateStagingParent -PathType Container)) { throw 'Reference package and pre-created private parent are required.' }
+if ((Get-Item -LiteralPath $ReferenceZip).Length -gt $maximumZipBytes) { throw 'Reference ZIP exceeds 512 MiB.' }
+Assert-PrivateAcl $PrivateStagingParent -RequireInheritance
+if ($ExecuteStaging) {
+    # A mutable workspace script is deliberately unable to grant itself trust.
+    Assert-OutsideWorkspace $PSCommandPath
+    Assert-PrivateAcl $PSCommandPath
+    Assert-PrivateAcl (Split-Path -Parent $PSCommandPath) -RequireInheritance
+}
+
+# Keep the same reference handle open without write/delete sharing through the
+# complete hash, inventory and extraction phases, preventing reference TOCTOU.
+$reference = [IO.File]::Open([IO.Path]::GetFullPath($ReferenceZip), 'Open', 'Read', 'Read')
+$zip = $null
+$stage = $null
+try {
+    $expectedEntryCount = Assert-ZipEnvelope $reference
+    if ((Get-StreamHash $reference) -cne $ExpectedReferenceSha256.ToLowerInvariant()) { throw 'Original reference package digest mismatch.' }
+    $reference.Position = 0
+    $zip = [IO.Compression.ZipArchive]::new($reference, [IO.Compression.ZipArchiveMode]::Read, $true)
+    $entries = @{}
+    $directories = @{}
+    $totalBytes = [long]0
+    $entryCount = 0
+    foreach ($entry in $zip.Entries) {
+        $entryCount++
+        if ($entryCount -gt $maximumZipEntries) { throw 'ZIP contains too many entries, including directories.' }
+        $name = $entry.FullName
+        if (-not $name -or $name.Contains('\') -or $name.StartsWith('/') -or $name.Contains(':') -or
+            $name -match '[\x00-\x1f\x7f]' -or $name.Length -gt 220) { throw 'Unsupported ZIP path.' }
+        $isDirectory = $name.EndsWith('/')
+        $clean = $name.TrimEnd('/')
+        if ($clean.Split('/') | Where-Object { -not $_ -or $_ -in @('.', '..') -or $_ -match '[. ]$|^(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)' }) { throw 'Ambiguous Windows ZIP path.' }
+        $unixType = (($entry.ExternalAttributes -shr 16) -band 0xF000)
+        if ($unixType -notin @(0, 0x8000, 0x4000) -or ($entry.ExternalAttributes -band 0x400)) { throw 'ZIP links or special files are forbidden.' }
+        if ($entries.ContainsKey($clean) -or $directories.ContainsKey($clean)) { throw 'Duplicate or case-colliding ZIP entry.' }
+        if ($isDirectory) { $directories[$clean] = $true; continue }
+        if ($entry.Length -gt 1073741824) { throw 'Reference file exceeds the staging limit.' }
+        $totalBytes += $entry.Length
+        if ($totalBytes -gt 2147483648) { throw 'Reference package exceeds the staging limit.' }
+        $entries[$clean] = $entry
+    }
+    if ($entryCount -ne $expectedEntryCount) { throw 'ZIP entry inventory does not match its bounded end record.' }
+    foreach ($name in $entries.Keys) {
+        $parent = $name
+        while ($parent.Contains('/')) {
+            $parent = $parent.Substring(0, $parent.LastIndexOf('/'))
+            if ($entries.ContainsKey($parent)) { throw 'ZIP file/directory collision.' }
+        }
+    }
+    foreach ($required in @('AI Model Relay.exe', 'resources/app.asar')) {
+        if (-not $entries.ContainsKey($required)) { throw 'Reference is not the expected flat build31 package.' }
+    }
+    foreach ($required in @(@{ Name = 'AI Model Relay.exe'; Hash = $expectedExe }, @{ Name = 'resources/app.asar'; Hash = $expectedAsar })) {
+        $inputStream = $entries[$required.Name].Open()
+        try { if ((Get-StreamHash $inputStream) -cne $required.Hash) { throw 'Reference does not contain the approved build31 executable/ASAR.' } }
+        finally { $inputStream.Dispose() }
+    }
+    if (-not $ExecuteStaging) {
+        Write-Output "Read-only reference preflight passed ($($entries.Count) files); nothing staged or started."
+        return
+    }
+
+    $stageName = 'build31-staging-' + [Guid]::NewGuid().ToString('N')
+    $stage = Join-Path ([IO.Path]::GetFullPath($PrivateStagingParent)) $stageName
+    New-ProtectedDirectory $stage
+    $manifest = @{}
+    foreach ($name in $entries.Keys) {
+        $destination = [IO.Path]::GetFullPath((Join-Path $stage $name))
+        if (-not $destination.StartsWith($stage + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'ZIP path escaped the stage.' }
+        $relativeParent = Split-Path -Parent $destination
+        $pending = [Collections.Generic.Stack[string]]::new()
+        while (-not (Test-Path -LiteralPath $relativeParent)) {
+            $pending.Push($relativeParent)
+            $relativeParent = Split-Path -Parent $relativeParent
+        }
+        while ($pending.Count) { New-ProtectedDirectory $pending.Pop() }
+        Assert-PrivateAcl (Split-Path -Parent $destination) -RequireInheritance
+        $inputStream = $entries[$name].Open()
+        $outputStream = [IO.File]::Open($destination, 'CreateNew', 'Write', 'None')
+        try {
+            $buffer = [byte[]]::new(65536)
+            $written = [long]0
+            while (($count = $inputStream.Read($buffer, 0, $buffer.Length)) -ne 0) {
+                $written += $count
+                if ($written -gt $entries[$name].Length) { throw 'Reference stream exceeds declared file length.' }
+                $outputStream.Write($buffer, 0, $count)
+            }
+            $outputStream.Flush($true)
+        } finally { $outputStream.Dispose(); $inputStream.Dispose() }
+        Assert-PrivateAcl $destination
+        if ((Get-Item -LiteralPath $destination).Length -ne $entries[$name].Length) { throw 'Extracted file length mismatch.' }
+        $inputStream = $entries[$name].Open()
+        try { $expected = Get-StreamHash $inputStream } finally { $inputStream.Dispose() }
+        $actual = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -cne $expected) { throw 'Extracted file does not match the authenticated package.' }
+        $manifest[$name] = @{ bytes = $entries[$name].Length; sha256 = $actual }
+    }
+    $actualFiles = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force)
+    if ($actualFiles.Count -ne $manifest.Count) { throw 'Unexpected staged file inventory.' }
+    foreach ($item in Get-ChildItem -LiteralPath $stage -Recurse -Force) { Assert-PrivateAcl $item.FullName }
+    Test-UnpackedIntegrity $stage $manifest
+    $record = @{ build = 31; reference_sha256 = $ExpectedReferenceSha256.ToLowerInvariant(); reference_provenance = 'LocalBuildOnly'; independent_original_verified = $false; files = $manifest; activation_allowed = $false; state_migrated = $false; video_enabled = $false }
+    $manifestPath = Join-Path $stage 'verified-bundle-manifest.json'
+    [IO.File]::WriteAllText($manifestPath, ($record | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+    Assert-PrivateAcl $manifestPath
+    Write-Output "Protected build31 staging verified ($($manifest.Count) package-matched files, five ASAR-authenticated Python workers; local build only, no independent-original verification). No Relay started; state and installation unchanged."
+} finally {
+    if ($zip) { $zip.Dispose() }
+    $reference.Dispose()
+    # Never recursively delete on failure. Preserve the private incomplete stage
+    # for operator inspection; it carries no activation permission.
+}
