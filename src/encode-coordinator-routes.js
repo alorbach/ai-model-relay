@@ -208,7 +208,12 @@ function createEncodeRoutes({ config = {}, jobManager, security, requirePairing,
       return true;
     }
     if (req.method !== 'POST') { fail(405, 'method_not_allowed'); return true; }
-    if ((!legacyCancel || config.enabled !== true) && !availability().operational) { fail(503, 'sandbox_backend_unavailable'); return true; }
+    // An accepted owner-bound record may need reconciliation after its 202 was
+    // lost. A storage fault must not hide that ID. Permit only bounded parsing
+    // for owners with existing records; the later admission gate still rejects
+    // every new request, and a fully disabled endpoint rejects before body I/O.
+    const faultReplayPossible = !legacyCancel && config.enabled === true && storageFault && [...jobs.values()].some(job => job.ownerKey === ownerKey);
+    if ((!legacyCancel || config.enabled !== true) && !availability().operational && !faultReplayPossible) { fail(503, 'sandbox_backend_unavailable'); return true; }
     const length = Number(req.headers['content-length']);
     if (req.headers['content-type'] !== 'application/json' || req.headers['transfer-encoding'] || !Number.isSafeInteger(length) || length < 2 || length > MAX_BODY) { fail(length > MAX_BODY ? 413 : 400, 'encode_request_invalid'); return true; }
     if (readers >= 2) { fail(429, 'encode_admission_full'); return true; }

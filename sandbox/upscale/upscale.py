@@ -111,6 +111,7 @@ def transcode(source, destination, scale, enhance, av):
     audio_packets = 0
     with av.open(str(source), format="matroska") as incoming:
         video, audio = inspect_streams(incoming)
+        video.codec_context.thread_count = 2
         expected_audio = audio_contract(audio) if audio else None
         with av.open(str(destination), mode="w", format="matroska") as outgoing:
             encoded = outgoing.add_stream("libx264", rate=30)
@@ -119,6 +120,7 @@ def transcode(source, destination, scale, enhance, av):
             encoded.time_base = MS
             encoded.codec_context.time_base = MS
             encoded.codec_context.max_b_frames = 0
+            encoded.codec_context.thread_count = 2
             encoded.options = {"crf": "18", "preset": "fast", "bf": "0"}
             copied = outgoing.add_stream_from_template(audio) if audio else None
 
@@ -140,7 +142,7 @@ def transcode(source, destination, scale, enhance, av):
                         timing = timeline_entry(frame, timings[-1] if timings else None)
                         timings.append(timing)
                         durations[timing[0]] = timing[1]
-                        image, _ = enhance(frame.to_ndarray(format="bgr24"), outscale=scale)
+                        image, _ = enhance(frame.to_ndarray(format="bgr24", threads=2), outscale=scale)
                         require(image.shape == (encoded.height, encoded.width, 3))
                         result = av.VideoFrame.from_ndarray(image, format="bgr24")
                         result.pts, result.time_base = timing[0], MS
@@ -162,6 +164,7 @@ def transcode(source, destination, scale, enhance, av):
     actual_audio_packets = 0
     with av.open(str(destination), format="matroska") as check:
         v, a = inspect_output(check, video.width * scale, video.height * scale, expected_audio)
+        v.codec_context.thread_count = 2
         for packet in check.demux():
             require(packet.size <= 4 * 1024 ** 2)
             if packet.stream == v:

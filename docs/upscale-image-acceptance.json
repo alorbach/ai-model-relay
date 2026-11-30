@@ -1,0 +1,386 @@
+{
+  "timestamp": "2026-11-29T23:55:40.115Z",
+  "image_id": "sha256:a38632ca301d717677eecff746d5b07a026a50857e580831b91552d95d37456d",
+  "worker_sha256": "88ab0eef3fb1dfd938ff49d96f26089411a3541ad39dcc0460195ca0f97afa9b",
+  "relay_started": false,
+  "saved_settings_changed": false,
+  "cases": [
+    {
+      "name": "png-x2-crop",
+      "state": "passed",
+      "duration_ms": 4807,
+      "success": true,
+      "code": null,
+      "termination_confirmed": true,
+      "commands": [
+        {
+          "operation": "create",
+          "exit_code": 0,
+          "signal": null,
+          "name": "relay-upscale-image-422c8d6c-db54-4e30-9e59-7065e0ac79a3"
+        },
+        {
+          "operation": "start",
+          "exit_code": 0,
+          "signal": null,
+          "failure_classes": []
+        },
+        {
+          "operation": "inspect",
+          "exit_code": 0,
+          "signal": null
+        },
+        {
+          "operation": "rm",
+          "exit_code": 0,
+          "signal": null
+        },
+        {
+          "operation": "ls",
+          "exit_code": 0,
+          "signal": null
+        }
+      ],
+      "output": {
+        "width": 34,
+        "height": 28,
+        "mime_type": "image/png",
+        "byte_size": 2337,
+        "checksum": "e1f584451170d4a56509f23465448bb79ab23e091893cd2f390858b2ac9bb57a"
+      },
+      "provenance": {
+        "model_id": "model-relay:local-upscale:realesrgan-x2plus",
+        "model_version": "pinned-offline-realesrgan",
+        "weight_checksum": "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb",
+        "native_scale": 2,
+        "model_class": "real_world",
+        "cuda_device": "NVIDIA GeForce RTX 3060",
+        "precision": "fp16",
+        "tile": 128,
+        "downsampler": "none",
+        "processing_started_at": "2026-11-29T23:55:42.347346+00:00",
+        "processing_finished_at": "2026-11-29T23:55:43.607970+00:00"
+      },
+      "artifact_sha256": "e1f584451170d4a56509f23465448bb79ab23e091893cd2f390858b2ac9bb57a"
+    },
+    {
+      "name": "png-x4-crop",
+      "state": "passed",
+      "duration_ms": 3081,
+      "success": true,
+      "code": null,
+      "termination_confirmed": true,
+      "commands": [
+        {
+          "operation": "create",
+          "exit_code": 0,
+          "signal": null,
+          "name": "relay-upscale-image-df59e9d6-c7db-4687-b56d-c2aa3fee496f"
+        },
+        {
+          "operation": "start",
+          "exit_code": 0,
+          "signal": null,
+          "failure_classes": []
+        },
+        {
+          "operation": "inspect",
+          "exit_code": 0,
+          "signal": null
+        },
+        {
+          "operation": "rm",
+          "exit_code": 0,
+          "signal": null
+        },
+        {
+          "operation": "ls",
+          "exit_code": 0,
+          "signal": null
+        }
+      ],
+      "output": {
+        "width": 68,
+        "height": 56,
+        "mime_type": "image/png",
+        "byte_size": 7431,
+        "checksum": "fdf6c43914ec9bdf4ca3d333a1c068b89f4a084387ad724285a6fd412f52fcc0"
+      },
+      "provenance": {
+        "model_id": "model-relay:local-upscale:realesrgan-x4plus",
+        "model_version": "pinned-offline-realesrgan",
+        "weight_checksum": "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1",
+        "native_scale": 4,
+        "model_class": "real_world",
+        "cuda_device": "NVIDIA GeForce RTX 3060",
+        "precision": "fp16",
+        "tile": 128,
+        "downsampler": "none",
+        "processing_started_at": "2026-11-29T23:55:46.366798+00:00",
+        "processing_finished_at": "2026-11-29T23:55:47.256614+00:00"
+      },
+      "artifact_sha256": "fdf6c43914ec9bdf4ca3d333a1c068b89f4a084387ad724285a6fd412f52fcc0"
+    },
+    {
+      "name": "rgba-x2-rgb",
+      "state": "passed",
+      "duration_ms": 2925,
+      "success": true,
+      "code": null,
+      "termination_confirmed": true,
+      "commands": [
+        {
+          "operation": "create",
+          "exit_code": 0,
+          "signal": null,
+          "name": "relay-upscale-image-987f90b0-adbf-4460-9e33-b3a06c884a4f"
+        },
+        {
+          "operation": "start",
+          "exit_code": 0,
+          "signal": null,
+          "failure_classes": []
+        },
+        {
+          "operation": "inspect",
+          "exit_code": 0,
+          "signal": null
+        },
+        {
+          "operation": "rm",
+          "exit_code": 0,
+          "signal": null
+        },
+        {
+          "operation": "ls",
+          "exit_code": 0,
+          "signal": null
+        }
+      ],
+      "output": {
+        "width": 34,
+        "height": 28,
+        "mime_type": "image/png",
+        "byte_size": 2337,
+        "checksum": "e1f584451170d4a56509f23465448bb79ab23e091893cd2f390858b2ac9bb57a"
+      },
+      "provenance": {
+        "model_id": "model-relay:local-upscale:realesrgan-x2plus",
+        "model_version": "pinned-offline-realesrgan",
+        "weight_checksum": "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb",
+        "native_scale": 2,
+        "model_class": "real_world",
+        "cuda_device": "NVIDIA GeForce RTX 3060",
+        "precision": "fp16",
+        "tile": 128,
+        "downsampler": "none",
+        "processing_started_at": "2026-11-29T23:55:49.401715+00:00",
+        "processing_finished_at": "2026-11-29T23:55:50.217633+00:00"
+      },
+      "artifact_sha256": "e1f584451170d4a56509f23465448bb79ab23e091893cd2f390858b2ac9bb57a"
+    },
+    {
+      "name": "corrupt-png",
+      "state": "passed",
+      "duration_ms": 761,
+      "success": false,
+      "code": "local_upscale_sandbox_failed",
+      "termination_confirmed": true,
+      "commands": [
+        {
+          "operation": "create",
+          "exit_code": 0,
+          "signal": null,
+          "name": "relay-upscale-image-5bd47572-5e14-4851-bd7d-162f7e2ea83b"
+        },
+        {
+          "operation": "start",
+          "exit_code": 1,
+          "signal": null,
+          "failure_classes": [
+            "OSError"
+          ]
+        },
+        {
+          "operation": "rm",
+          "exit_code": 0,
+          "signal": null
+        },
+        {
+          "operation": "ls",
+          "exit_code": 0,
+          "signal": null
+        }
+      ]
+    },
+    {
+      "name": "mime-mismatch",
+      "state": "passed",
+      "duration_ms": 730,
+      "success": false,
+      "code": "local_upscale_sandbox_failed",
+      "termination_confirmed": true,
+      "commands": [
+        {
+          "operation": "create",
+          "exit_code": 0,
+          "signal": null,
+          "name": "relay-upscale-image-bd0c4822-bc99-4a19-8a17-e1d2e383623b"
+        },
+        {
+          "operation": "start",
+          "exit_code": 1,
+          "signal": null,
+          "failure_classes": [
+            "ValueError"
+          ]
+        },
+        {
+          "operation": "rm",
+          "exit_code": 0,
+          "signal": null
+        },
+        {
+          "operation": "ls",
+          "exit_code": 0,
+          "signal": null
+        }
+      ]
+    },
+    {
+      "name": "crop-outside-source",
+      "state": "passed",
+      "duration_ms": 787,
+      "success": false,
+      "code": "local_upscale_sandbox_failed",
+      "termination_confirmed": true,
+      "commands": [
+        {
+          "operation": "create",
+          "exit_code": 0,
+          "signal": null,
+          "name": "relay-upscale-image-e624a3c9-ec1a-48aa-a21f-68071413ec30"
+        },
+        {
+          "operation": "start",
+          "exit_code": 1,
+          "signal": null,
+          "failure_classes": [
+            "ValueError"
+          ]
+        },
+        {
+          "operation": "rm",
+          "exit_code": 0,
+          "signal": null
+        },
+        {
+          "operation": "ls",
+          "exit_code": 0,
+          "signal": null
+        }
+      ]
+    },
+    {
+      "name": "source-dimension-limit",
+      "state": "passed",
+      "duration_ms": 715,
+      "success": false,
+      "code": "local_upscale_sandbox_failed",
+      "termination_confirmed": true,
+      "commands": [
+        {
+          "operation": "create",
+          "exit_code": 0,
+          "signal": null,
+          "name": "relay-upscale-image-94de3385-01e1-412a-85cf-cfc6488cacdd"
+        },
+        {
+          "operation": "start",
+          "exit_code": 1,
+          "signal": null,
+          "failure_classes": [
+            "ValueError"
+          ]
+        },
+        {
+          "operation": "rm",
+          "exit_code": 0,
+          "signal": null
+        },
+        {
+          "operation": "ls",
+          "exit_code": 0,
+          "signal": null
+        }
+      ]
+    },
+    {
+      "name": "no-gpu",
+      "state": "passed",
+      "duration_ms": 1700,
+      "success": false,
+      "code": "local_upscale_sandbox_failed",
+      "termination_confirmed": true,
+      "commands": [
+        {
+          "operation": "create",
+          "exit_code": 0,
+          "signal": null,
+          "name": "relay-upscale-image-1282ed18-7216-44d7-9bc7-c1962e106c26"
+        },
+        {
+          "operation": "start",
+          "exit_code": 1,
+          "signal": null,
+          "failure_classes": [
+            "CudaRequiredError"
+          ]
+        },
+        {
+          "operation": "rm",
+          "exit_code": 0,
+          "signal": null
+        },
+        {
+          "operation": "ls",
+          "exit_code": 0,
+          "signal": null
+        }
+      ]
+    },
+    {
+      "name": "cancel",
+      "state": "passed",
+      "duration_ms": 723,
+      "success": false,
+      "code": "local_upscale_cancelled",
+      "termination_confirmed": true,
+      "commands": [
+        {
+          "operation": "create",
+          "exit_code": 0,
+          "signal": null,
+          "name": "relay-upscale-image-162fce89-c28a-4dd2-9c66-c6d9f5127552"
+        },
+        {
+          "operation": "start",
+          "exit_code": null,
+          "signal": "SIGKILL",
+          "failure_classes": []
+        },
+        {
+          "operation": "rm",
+          "exit_code": 0,
+          "signal": null
+        },
+        {
+          "operation": "ls",
+          "exit_code": 0,
+          "signal": null
+        }
+      ]
+    }
+  ],
+  "state": "passed"
+}

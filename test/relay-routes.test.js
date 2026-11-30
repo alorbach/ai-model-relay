@@ -301,6 +301,9 @@ function createMockSecurity() {
 		assert.strictEqual(pairedModelsPreflight.headers['access-control-allow-origin'], 'http://127.0.0.1:8787');
 		assert.strictEqual(pairedModelsPreflight.headers['access-control-allow-private-network'], 'true');
 		assert.ok(pairedModelsPreflight.headers['access-control-allow-headers'].toLowerCase().includes('x-alorbach-bridge-token'));
+		const upscalePreflight = await requestJson(port, 'OPTIONS', '/v1/relay/jobs/upscale', null, { Origin: 'http://127.0.0.1:8787', 'Access-Control-Request-Headers': 'content-type,prefer,x-alorbach-bridge-token', 'X-Alorbach-Bridge-Token': null });
+		assert.strictEqual(upscalePreflight.statusCode, 204);
+		assert.ok(upscalePreflight.headers['access-control-allow-headers'].toLowerCase().split(',').map(value => value.trim()).includes('prefer'));
 		assert.strictEqual(pairedModelsPreflight.headers['access-control-allow-credentials'], 'true');
 
 		const queryTokenModels = await requestJson(port, 'GET', '/v1/relay/models?bridge_token=test-token', null, { 'X-Alorbach-Bridge-Token': null });
@@ -465,7 +468,7 @@ function createMockSecurity() {
 		assert.strictEqual(defaultImageOptions.body.code, 'relay_image_options_unsupported');
 
 		const upscalePayload = { model: 'model-relay:local-upscale:swinir-classical-x2', source_asset_uuid: 'source-uuid', source_checksum: 'c'.repeat(64), crop: { x: 0, y: 0, width: 1, height: 1 }, target_print: { width: 2550, height: 3300, dpi: 300 }, scale: 2, output_format: 'png' };
-		const binaryUpscale = await requestBinary(port, 'POST', '/v1/relay/jobs/upscale', Buffer.from('protected-source-png'), { 'X-Alorbach-Request-Id': 'upscale-request', 'X-Alorbach-Job-Token': 'job-token', 'X-Alorbach-Request-Hash': 'hash', 'X-Alorbach-Upscale-Payload': Buffer.from(JSON.stringify(upscalePayload)).toString('base64url') });
+		const binaryUpscale = await requestBinary(port, 'POST', '/v1/relay/jobs/upscale', Buffer.from('protected-source-png'), { Prefer: 'respond-async', 'X-Alorbach-Request-Id': 'upscale-request', 'X-Alorbach-Job-Token': 'job-token', 'X-Alorbach-Request-Hash': 'hash', 'X-Alorbach-Upscale-Payload': Buffer.from(JSON.stringify(upscalePayload)).toString('base64url') });
 		assert.strictEqual(binaryUpscale.statusCode, 200);
 		const binaryResult = JSON.parse(binaryUpscale.body.toString('utf8'));
 		assert.strictEqual(binaryResult.artifact_url, '/v1/relay/jobs/upscale-request/artifact');

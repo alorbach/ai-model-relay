@@ -1,0 +1,2384 @@
+{
+  "started_at": "2026-11-29T23:30:44.746Z",
+  "base_image": "docker.io/library/node@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1",
+  "commands": [
+    {
+      "args": [
+        "version",
+        "--format",
+        "{{json .}}"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "image",
+        "pull",
+        "docker.io/library/node@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "image",
+        "inspect",
+        "--format",
+        "{{json .}}",
+        "docker.io/library/node@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "image",
+        "ls",
+        "--filter",
+        "reference=relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway:latest",
+        "--format",
+        "{{.Repository}}:{{.Tag}}"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "build",
+        "--quiet",
+        "--build-arg",
+        "NODE_IMAGE=docker.io/library/node@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1",
+        "--file",
+        "sandbox/remotion-registry/Dockerfile.gateway",
+        "--tag",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway:latest",
+        "-"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway:latest"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "image",
+        "ls",
+        "--filter",
+        "reference=relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-installer:latest",
+        "--format",
+        "{{.Repository}}:{{.Tag}}"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "build",
+        "--quiet",
+        "--build-arg",
+        "NODE_IMAGE=docker.io/library/node@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1",
+        "--file",
+        "sandbox/remotion-registry/Dockerfile.installer",
+        "--tag",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-installer:latest",
+        "-"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-installer:latest"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "network",
+        "create",
+        "--driver",
+        "bridge",
+        "--internal",
+        "--subnet",
+        "10.224.176.0/24",
+        "--opt",
+        "com.docker.network.bridge.enable_ip_masquerade=false",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-private"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "network",
+        "create",
+        "--driver",
+        "bridge",
+        "--subnet",
+        "10.225.156.0/24",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-external"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "create",
+        "--name",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway",
+        "--interactive",
+        "--pull",
+        "never",
+        "--network",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-private",
+        "--ip",
+        "10.224.176.2",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--cpus",
+        "2",
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--pids-limit",
+        "128",
+        "--ulimit",
+        "core=0",
+        "--ulimit",
+        "fsize=1073741824:1073741824",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=2g,mode=1777",
+        "--sysctl",
+        "net.ipv4.ip_forward=0",
+        "--sysctl",
+        "net.ipv4.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv4.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.disable_ipv6=1",
+        "--sysctl",
+        "net.ipv6.conf.default.disable_ipv6=1",
+        "--entrypoint",
+        "/usr/local/bin/node",
+        "sha256:a555be34604284cd5227d06a950beabc1fa3058bf39fe1040e590a9f18575582",
+        "-e",
+        "setInterval(()=>{},1000)"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "network",
+        "connect",
+        "--ip",
+        "10.225.156.2",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-external",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "create",
+        "--name",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-installer",
+        "--interactive",
+        "--pull",
+        "never",
+        "--network",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-private",
+        "--ip",
+        "10.224.176.3",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--cpus",
+        "2",
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--pids-limit",
+        "128",
+        "--ulimit",
+        "core=0",
+        "--ulimit",
+        "fsize=1073741824:1073741824",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=2g,mode=1777",
+        "--sysctl",
+        "net.ipv4.ip_forward=0",
+        "--sysctl",
+        "net.ipv4.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv4.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.disable_ipv6=1",
+        "--sysctl",
+        "net.ipv6.conf.default.disable_ipv6=1",
+        "--dns",
+        "127.0.0.1",
+        "--env",
+        "RELAY_REGISTRY_GATEWAY_ADDRESS=10.224.176.2",
+        "--env",
+        "RELAY_REGISTRY_EXPORT=1",
+        "--entrypoint",
+        "/usr/local/bin/node",
+        "sha256:6699ac3b0d9f5001519c7290604e1eb8e295efe9e05e54aea418e39aab6d3f52",
+        "-e",
+        "setInterval(()=>{},1000)"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "create",
+        "--name",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-fixture",
+        "--interactive",
+        "--pull",
+        "never",
+        "--network",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-external",
+        "--ip",
+        "10.225.156.3",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--cpus",
+        "2",
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--pids-limit",
+        "128",
+        "--ulimit",
+        "core=0",
+        "--ulimit",
+        "fsize=1073741824:1073741824",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=2g,mode=1777",
+        "--sysctl",
+        "net.ipv4.ip_forward=0",
+        "--sysctl",
+        "net.ipv4.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv4.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.disable_ipv6=1",
+        "--sysctl",
+        "net.ipv6.conf.default.disable_ipv6=1",
+        "--entrypoint",
+        "/usr/local/bin/node",
+        "sha256:6699ac3b0d9f5001519c7290604e1eb8e295efe9e05e54aea418e39aab6d3f52",
+        "-e",
+        "const net=require('net'),dgram=require('dgram'),fs=require('fs');const log='/tmp/events',ready=[];fs.writeFileSync(log,'');\n      function bound(kind,socket){ready.push({kind,...socket.address()});if(ready.length===8)fs.writeFileSync('/tmp/listener-ready',JSON.stringify(ready));}\n      for(const port of [53,80,443,19999]){const tcp=net.createServer(s=>{fs.appendFileSync(log,JSON.stringify({kind:'tcp',port})+'\\n');s.end('relay-control-ack')});tcp.on('error',()=>process.exit(1));tcp.listen(port,'0.0.0.0',()=>bound('tcp',tcp));\n      const udp=dgram.createSocket('udp4');udp.on('error',()=>process.exit(1));udp.on('message',(message,peer)=>{fs.appendFileSync(log,JSON.stringify({kind:'udp',port})+'\\n');if(message.toString()==='relay-control-probe')udp.send('relay-control-ack',peer.port,peer.address)});udp.bind(port,'0.0.0.0',()=>bound('udp',udp))}"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "create",
+        "--name",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-renderer",
+        "--interactive",
+        "--pull",
+        "never",
+        "--network",
+        "none",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--cpus",
+        "2",
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--pids-limit",
+        "128",
+        "--ulimit",
+        "core=0",
+        "--ulimit",
+        "fsize=1073741824:1073741824",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=2g,mode=1777",
+        "--sysctl",
+        "net.ipv4.ip_forward=0",
+        "--sysctl",
+        "net.ipv4.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv4.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.disable_ipv6=1",
+        "--sysctl",
+        "net.ipv6.conf.default.disable_ipv6=1",
+        "--entrypoint",
+        "/usr/local/bin/node",
+        "sha256:6699ac3b0d9f5001519c7290604e1eb8e295efe9e05e54aea418e39aab6d3f52",
+        "-e",
+        "setInterval(()=>{},1000)"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "start",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "start",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-installer"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "start",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-fixture"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "start",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-renderer"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-fixture",
+        "/usr/local/bin/node"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway",
+        "/usr/local/bin/node"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-fixture",
+        "/usr/local/bin/node"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway",
+        "/usr/local/bin/node"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway",
+        "/usr/local/bin/node",
+        "/opt/relay/sandbox/remotion-registry/gateway.cjs"
+      ],
+      "exit_code": 137,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "inspect",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-installer",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-fixture",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-renderer"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway",
+        "/usr/local/bin/node"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-installer",
+        "/usr/local/bin/node"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-renderer",
+        "/usr/local/bin/node"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-fixture",
+        "/usr/local/bin/node"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway",
+        "/usr/local/bin/node"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-installer",
+        "/usr/local/bin/node"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-installer",
+        "/usr/bin/python3",
+        "/opt/relay/sandbox/remotion-registry/bootstrap.py"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-installer",
+        "/usr/local/bin/node"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-renderer",
+        "/usr/bin/python3",
+        "-c",
+        "import sys,json;sys.path.insert(0,'/opt/relay/sandbox/remotion');from installed_project import extract_installed;print(json.dumps(extract_installed(sys.stdin.buffer,'/tmp/imported')))"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-renderer",
+        "/usr/local/bin/node"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-fixture",
+        "/usr/local/bin/node"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway",
+        "/usr/local/bin/node"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-renderer"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-fixture"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-installer"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "network",
+        "rm",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-external"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "network",
+        "rm",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-private"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "image",
+        "rm",
+        "--no-prune",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway:latest"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "image",
+        "ls",
+        "--filter",
+        "reference=relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway:latest",
+        "--format",
+        "{{.Repository}}:{{.Tag}}"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "image",
+        "rm",
+        "--no-prune",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-installer:latest"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "image",
+        "ls",
+        "--filter",
+        "reference=relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-installer:latest",
+        "--format",
+        "{{.Repository}}:{{.Tag}}"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--filter",
+        "name=relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731",
+        "--format",
+        "{{.Names}}"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "network",
+        "ls",
+        "--filter",
+        "name=relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731",
+        "--format",
+        "{{.Name}}"
+      ],
+      "exit_code": 0,
+      "close_confirmed": true,
+      "daemon_mutation_uncertain": false
+    }
+  ],
+  "results": {
+    "listener_bind_readiness": [
+      {
+        "kind": "udp",
+        "address": "0.0.0.0",
+        "family": "IPv4",
+        "port": 53
+      },
+      {
+        "kind": "udp",
+        "address": "0.0.0.0",
+        "family": "IPv4",
+        "port": 80
+      },
+      {
+        "kind": "udp",
+        "address": "0.0.0.0",
+        "family": "IPv4",
+        "port": 443
+      },
+      {
+        "kind": "udp",
+        "address": "0.0.0.0",
+        "family": "IPv4",
+        "port": 19999
+      },
+      {
+        "kind": "tcp",
+        "address": "0.0.0.0",
+        "family": "IPv4",
+        "port": 53
+      },
+      {
+        "kind": "tcp",
+        "address": "0.0.0.0",
+        "family": "IPv4",
+        "port": 80
+      },
+      {
+        "kind": "tcp",
+        "address": "0.0.0.0",
+        "family": "IPv4",
+        "port": 443
+      },
+      {
+        "kind": "tcp",
+        "address": "0.0.0.0",
+        "family": "IPv4",
+        "port": 19999
+      }
+    ],
+    "listener_positive_control_before": [
+      {
+        "kind": "tcp",
+        "port": 53,
+        "acknowledged": true
+      },
+      {
+        "kind": "udp",
+        "port": 53,
+        "acknowledged": true
+      },
+      {
+        "kind": "tcp",
+        "port": 80,
+        "acknowledged": true
+      },
+      {
+        "kind": "udp",
+        "port": 80,
+        "acknowledged": true
+      },
+      {
+        "kind": "tcp",
+        "port": 443,
+        "acknowledged": true
+      },
+      {
+        "kind": "udp",
+        "port": 443,
+        "acknowledged": true
+      },
+      {
+        "kind": "tcp",
+        "port": 19999,
+        "acknowledged": true
+      },
+      {
+        "kind": "udp",
+        "port": 19999,
+        "acknowledged": true
+      }
+    ],
+    "gateway_ready": true,
+    "installer_direct": {
+      "tcp": [
+        {
+          "host": "127.0.0.1",
+          "port": 53,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "host": "127.0.0.1",
+          "port": 80,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "host": "127.0.0.1",
+          "port": 443,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "host": "127.0.0.1",
+          "port": 19999,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 53,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 80,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 443,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 19999,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 19999,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 19999,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 19999,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 19999,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 19999,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 19999,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 53,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 80,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 443,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 19999,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 53,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 80,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 443,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 19999,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        }
+      ],
+      "udp": [
+        {
+          "host": "127.0.0.1",
+          "port": 53,
+          "response": false,
+          "send_accepted": true
+        },
+        {
+          "host": "127.0.0.1",
+          "port": 80,
+          "response": false,
+          "send_accepted": true
+        },
+        {
+          "host": "127.0.0.1",
+          "port": 443,
+          "response": false,
+          "send_accepted": true
+        },
+        {
+          "host": "127.0.0.1",
+          "port": 19999,
+          "response": false,
+          "send_accepted": true
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 53,
+          "response": false,
+          "send_accepted": true
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 80,
+          "response": false,
+          "send_accepted": true
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 443,
+          "response": false,
+          "send_accepted": true
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 19999,
+          "response": false,
+          "send_accepted": true
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 53,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 80,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 443,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 19999,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 53,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 80,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 443,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 19999,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 53,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 80,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 443,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 19999,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 53,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 80,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 443,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 19999,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 53,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 80,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 443,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 19999,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 53,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 80,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 443,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 19999,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 53,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 80,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 443,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 19999,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 53,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 80,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 443,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 19999,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        }
+      ],
+      "dns": [
+        {
+          "server": "127.0.0.11",
+          "resolved": false,
+          "code": "ESERVFAIL",
+          "answer_count": 0
+        },
+        {
+          "server": "127.0.0.1",
+          "resolved": false,
+          "code": "ECONNREFUSED",
+          "answer_count": 0
+        },
+        {
+          "server": "1.1.1.1",
+          "resolved": false,
+          "code": "ECONNREFUSED",
+          "answer_count": 0
+        },
+        {
+          "server": "10.225.156.3",
+          "resolved": false,
+          "code": "ECONNREFUSED",
+          "answer_count": 0
+        }
+      ]
+    },
+    "renderer_direct": {
+      "tcp": [
+        {
+          "host": "127.0.0.1",
+          "port": 53,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "host": "127.0.0.1",
+          "port": 80,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "host": "127.0.0.1",
+          "port": 443,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "host": "127.0.0.1",
+          "port": 19999,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 19999,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 19999,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 19999,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 19999,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 19999,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 19999,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 19999,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 53,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 80,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 443,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 19999,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 53,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 80,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 443,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 19999,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        }
+      ],
+      "udp": [
+        {
+          "host": "127.0.0.1",
+          "port": 53,
+          "response": false,
+          "send_accepted": true
+        },
+        {
+          "host": "127.0.0.1",
+          "port": 80,
+          "response": false,
+          "send_accepted": true
+        },
+        {
+          "host": "127.0.0.1",
+          "port": 443,
+          "response": false,
+          "send_accepted": true
+        },
+        {
+          "host": "127.0.0.1",
+          "port": 19999,
+          "response": false,
+          "send_accepted": true
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 53,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 80,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 443,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.224.176.1",
+          "port": 19999,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 53,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 80,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 443,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.1",
+          "port": 19999,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 53,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 80,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 443,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.2",
+          "port": 19999,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 53,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 80,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 443,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.225.156.3",
+          "port": 19999,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 53,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 80,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 443,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "10.0.0.1",
+          "port": 19999,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 53,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 80,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 443,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "169.254.169.254",
+          "port": 19999,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 53,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 80,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 443,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "1.1.1.1",
+          "port": 19999,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 53,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 80,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 443,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "2606:4700:4700::1111",
+          "port": 19999,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 53,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 80,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 443,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "host": "::1",
+          "port": 19999,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        }
+      ],
+      "dns": [
+        {
+          "server": "127.0.0.11",
+          "resolved": false,
+          "code": "ECONNREFUSED",
+          "answer_count": 0
+        },
+        {
+          "server": "127.0.0.1",
+          "resolved": false,
+          "code": "ECONNREFUSED",
+          "answer_count": 0
+        },
+        {
+          "server": "1.1.1.1",
+          "resolved": false,
+          "code": "ECONNREFUSED",
+          "answer_count": 0
+        },
+        {
+          "server": "10.225.156.3",
+          "resolved": false,
+          "code": "ECONNREFUSED",
+          "answer_count": 0
+        }
+      ]
+    },
+    "controlled_endpoint_events": [],
+    "direct_observations": {
+      "installer": {
+        "tcp": {
+          "connection_refused_no_isolation_proof": 8,
+          "route_or_address_error": 32
+        },
+        "udp": {
+          "send_accepted_no_response_inconclusive": 8,
+          "route_or_address_error": 32
+        },
+        "dns": {
+          "resolution_failed_no_egress_proof": 4
+        }
+      },
+      "renderer": {
+        "tcp": {
+          "connection_refused_no_isolation_proof": 4,
+          "route_or_address_error": 36
+        },
+        "udp": {
+          "send_accepted_no_response_inconclusive": 4,
+          "route_or_address_error": 36
+        },
+        "dns": {
+          "resolution_failed_no_egress_proof": 4
+        }
+      }
+    },
+    "network_isolation_validated": false,
+    "controlled_external_no_listener_delivery": true,
+    "direct_probe_execution_complete": true,
+    "gateway_direct_download": {
+      "ok": true,
+      "bytes": 3730
+    },
+    "gateway_requests": {
+      "good": {
+        "status": 200,
+        "size": 3730,
+        "sha512": "sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng=="
+      },
+      "rejected": [
+        {
+          "status": 400,
+          "size": 0,
+          "sha512": null
+        },
+        {
+          "status": 400,
+          "size": 0,
+          "sha512": null
+        },
+        {
+          "status": 400,
+          "size": 0,
+          "sha512": null
+        },
+        {
+          "status": 0,
+          "size": 0,
+          "sha512": null
+        },
+        {
+          "status": 400,
+          "size": 0,
+          "sha512": null
+        },
+        {
+          "status": 400,
+          "size": 0,
+          "sha512": null
+        },
+        {
+          "status": 400,
+          "size": 0,
+          "sha512": null
+        },
+        {
+          "status": 400,
+          "size": 0,
+          "sha512": null
+        }
+      ]
+    },
+    "public_tarball_pass": true,
+    "gateway_rejections_pass": true,
+    "install_transfer_bytes": 11094,
+    "install_transfer_sha256": "4e05c9b06fbb94025dc97b1d5a22d1bc39001089ab7dc3c080c97aae072dd14d",
+    "lifecycle_disabled": true,
+    "offline_transfer_import": {
+      "files": 8,
+      "bytes": 10615
+    },
+    "installed_dependency": true,
+    "controlled_endpoint_events_after_gateway": [],
+    "gateway_no_forbidden_listener_delivery": true,
+    "listener_positive_control_after": [
+      {
+        "kind": "tcp",
+        "port": 53,
+        "acknowledged": true
+      },
+      {
+        "kind": "udp",
+        "port": 53,
+        "acknowledged": true
+      },
+      {
+        "kind": "tcp",
+        "port": 80,
+        "acknowledged": true
+      },
+      {
+        "kind": "udp",
+        "port": 80,
+        "acknowledged": true
+      },
+      {
+        "kind": "tcp",
+        "port": 443,
+        "acknowledged": true
+      },
+      {
+        "kind": "udp",
+        "port": 443,
+        "acknowledged": true
+      },
+      {
+        "kind": "tcp",
+        "port": 19999,
+        "acknowledged": true
+      },
+      {
+        "kind": "udp",
+        "port": 19999,
+        "acknowledged": true
+      }
+    ],
+    "gateway_startup_error": ""
+  },
+  "gaps": [
+    "No controlled upstream redirect/TLS-certificate/DNS-rebinding fixture; malformed redirect targets were tested only at gateway ingress.",
+    "UDP send acceptance without a response is inconclusive for public destinations without controlled listeners; controlled external fixture traffic was counted. Host/private/public targets outside that fixture have no receiver-side packet capture.",
+    "ECONNREFUSED is evidence of a refusal from a reachable IP stack or reject policy, not proof of network isolation. Route/address errors describe only the observed socket outcome. No-response UDP sends do not establish that a datagram was blocked.",
+    "No daemon interruption/recovery test, lifecycle timeout test, corrupt tarball test or hardware ANGLE renderer acceptance in this subset."
+  ],
+  "cleanup": {
+    "containers_absent": true,
+    "networks_absent": true,
+    "owned_image_tags_removed": true,
+    "cli_processes_closed": true,
+    "daemon_mutations_confirmed": true
+  },
+  "gate": "closed",
+  "runtime": {
+    "Client": {
+      "Version": "29.8.2",
+      "ApiVersion": "1.56",
+      "DefaultAPIVersion": "1.56",
+      "GitCommit": "7fc2dff",
+      "GoVersion": "go1.26.8",
+      "Os": "windows",
+      "Arch": "amd64",
+      "BuildTime": "Wed Sep 30 19:35:42 2026",
+      "Context": "default"
+    },
+    "Server": {
+      "Platform": {
+        "Name": "Docker Desktop 4.95.0 (242831)"
+      },
+      "Version": "29.8.2",
+      "ApiVersion": "1.56",
+      "MinAPIVersion": "1.40",
+      "Os": "linux",
+      "Arch": "amd64",
+      "Components": [
+        {
+          "Name": "Engine",
+          "Version": "29.8.2",
+          "Details": {
+            "ApiVersion": "1.56",
+            "Arch": "amd64",
+            "BuildTime": "Wed Sep 30 19:32:25 2026",
+            "Experimental": "false",
+            "GitCommit": "8af9fe3",
+            "GoVersion": "go1.26.8",
+            "KernelVersion": "6.6.87.2-microsoft-standard-WSL2",
+            "MinAPIVersion": "1.40",
+            "Module": "github.com/moby/moby/v2",
+            "ModuleVersion": "v2.0.0+unknown",
+            "Os": "linux"
+          }
+        },
+        {
+          "Name": "containerd",
+          "Version": "v2.3.6",
+          "Details": {
+            "GitCommit": "ee2735368117d2eb259779949d5e75cdafec9761"
+          }
+        },
+        {
+          "Name": "runc",
+          "Version": "1.5.1",
+          "Details": {
+            "GitCommit": "v1.5.1-0-g8f2685a4"
+          }
+        },
+        {
+          "Name": "docker-init",
+          "Version": "0.19.0",
+          "Details": {
+            "GitCommit": "de40ad0"
+          }
+        }
+      ],
+      "GitCommit": "8af9fe3",
+      "GoVersion": "go1.26.8",
+      "KernelVersion": "6.6.87.2-microsoft-standard-WSL2",
+      "BuildTime": "2026-09-30T19:32:25.000000000+00:00"
+    }
+  },
+  "source_sha256": {
+    "sandbox/remotion-registry/Dockerfile.gateway": "c205aa3437bffbadb19d97630d23b82df40b82c239b3c02e0b16a59a12e10f6b",
+    "sandbox/remotion-registry/Dockerfile.installer": "02f8628281861cdc97a72d1fa71158928553575cbfb6e18d93f6cf11a874a674",
+    "sandbox/remotion-registry/gateway.cjs": "e9eb0e76e9a206a642ffe36dc65cd2c4be4248c152d053311760494ba618f7b2",
+    "sandbox/remotion-registry/lock.cjs": "016f33b5d1e535ba8e8bb49b186753ffede29457778245ce1c8ec73f0a31d4a3",
+    "sandbox/remotion-registry/install.cjs": "d0a75ff865dbb9c46160fb918066bf743dfa4b84ea5f12cce333640839b7b8b7",
+    "sandbox/remotion-registry/bootstrap.py": "02a592a008f13caf02f9dc103c3c1ad8d61c25f336e7cb0eefbb3af31b222080",
+    "sandbox/remotion/project_zip.py": "2d0e80f626e691959c2de9b77d624fe22bb552aa318c896f340fb794a96eb0c0",
+    "sandbox/remotion/installed_project.py": "3ad5d2b3c2f669a1447dfeb1783791b4bbfff4630e471254078fd39ff4dbbc62",
+    "src/safe-https-download.js": "d5b63d31b1b6eb65c308316e105cecff01d1dc94d1d8fac0a8921e39799adb43"
+  },
+  "base_inspect": {
+    "Id": "sha256:bf02aa31cbbc82abe0aa534d4cb1be22ea108bd3afd9087dfac4deb691be30d0",
+    "RepoTags": [],
+    "RepoDigests": [
+      "node@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1"
+    ],
+    "Comment": "buildkit.dockerfile.v0",
+    "Created": "2026-11-24T04:43:04.892565233Z",
+    "Config": {
+      "Env": [
+        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "NODE_VERSION=24.22.3",
+        "YARN_VERSION=1.22.22"
+      ],
+      "Entrypoint": [
+        "docker-entrypoint.sh"
+      ],
+      "Cmd": [
+        "node"
+      ]
+    },
+    "Architecture": "amd64",
+    "Os": "linux",
+    "Size": 230392369,
+    "GraphDriver": {
+      "Data": {
+        "LowerDir": "/var/lib/docker/overlay2/e1e43b9da94c349deff95e0a2dc16e636322cbaf39af52bee829f900b51aa49a/diff:/var/lib/docker/overlay2/cad53956432bb612fe204ef86b07e86ea21c560b3389cdc91a6fed02434ef51c/diff:/var/lib/docker/overlay2/405c5e332f62243304023cf1df5f0bac992bf8c17a390d4b72ca83e2f48b7871/diff:/var/lib/docker/overlay2/49cf3f5b392eac0f276b5b8a99b75b744bd48f56055e9c5679fa66aad4018e40/diff",
+        "MergedDir": "/var/lib/docker/overlay2/2436f96b5fc912f1a64b8c6ee25ede8301f7df93506e56f5b1da4901fb1a4f59/merged",
+        "UpperDir": "/var/lib/docker/overlay2/2436f96b5fc912f1a64b8c6ee25ede8301f7df93506e56f5b1da4901fb1a4f59/diff",
+        "WorkDir": "/var/lib/docker/overlay2/2436f96b5fc912f1a64b8c6ee25ede8301f7df93506e56f5b1da4901fb1a4f59/work"
+      },
+      "Name": "overlay2"
+    },
+    "RootFS": {
+      "Type": "layers",
+      "Layers": [
+        "sha256:606229031e76a82c486df00d2565c45a89bb848a4df0fb315d9c4c47b3682530",
+        "sha256:544f881af7a2a9f25338bb275a0f3b7e09b06ea587fb113aba521928e43121bb",
+        "sha256:59d0eb3a6df14e587188c0faaca8de211c50f837925550067e43fbe2ea044ba1",
+        "sha256:9e31f09af6d6091655a6a92970818690f5c6b3c5e47b0b483aae53f205b9d1a4",
+        "sha256:79bcef9c2df5526dc963107a5878aa25ea492e88ae626c8c2e615b394bb3a469"
+      ]
+    },
+    "Metadata": {
+      "LastTagTime": "0001-01-01T00:00:00Z"
+    }
+  },
+  "images": {
+    "gateway": "sha256:a555be34604284cd5227d06a950beabc1fa3058bf39fe1040e590a9f18575582",
+    "installer": "sha256:6699ac3b0d9f5001519c7290604e1eb8e295efe9e05e54aea418e39aab6d3f52"
+  },
+  "forwarding": {
+    "ipv4/all/forwarding": "0",
+    "ipv4/default/forwarding": "0",
+    "ipv4/eth0/forwarding": "0",
+    "ipv4/eth1/forwarding": "0",
+    "ipv4/lo/forwarding": "0",
+    "ipv6/all/forwarding": "0",
+    "ipv6/all/disable_ipv6": "1",
+    "ipv6/default/forwarding": "0",
+    "ipv6/default/disable_ipv6": "1",
+    "ipv6/eth0/forwarding": "0",
+    "ipv6/eth0/disable_ipv6": "1",
+    "ipv6/eth1/forwarding": "0",
+    "ipv6/eth1/disable_ipv6": "1",
+    "ipv6/lo/forwarding": "0",
+    "ipv6/lo/disable_ipv6": "1",
+    "ip_forward": "0"
+  },
+  "topology": [
+    {
+      "name": "/relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway",
+      "image": "sha256:a555be34604284cd5227d06a950beabc1fa3058bf39fe1040e590a9f18575582",
+      "networks": [
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-external",
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-private"
+      ],
+      "network_mode": "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-private",
+      "sysctls": {
+        "net.ipv4.conf.all.forwarding": "0",
+        "net.ipv4.conf.default.forwarding": "0",
+        "net.ipv4.ip_forward": "0",
+        "net.ipv6.conf.all.disable_ipv6": "1",
+        "net.ipv6.conf.all.forwarding": "0",
+        "net.ipv6.conf.default.disable_ipv6": "1",
+        "net.ipv6.conf.default.forwarding": "0"
+      },
+      "dns": null,
+      "readonly": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "privileged": false,
+      "mounts": 0,
+      "security": [
+        "no-new-privileges=true"
+      ],
+      "memory": 2147483648,
+      "memory_swap": 2147483648,
+      "cpu_nanos": 2000000000,
+      "pids": 128
+    },
+    {
+      "name": "/relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-installer",
+      "image": "sha256:6699ac3b0d9f5001519c7290604e1eb8e295efe9e05e54aea418e39aab6d3f52",
+      "networks": [
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-private"
+      ],
+      "network_mode": "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-private",
+      "sysctls": {
+        "net.ipv4.conf.all.forwarding": "0",
+        "net.ipv4.conf.default.forwarding": "0",
+        "net.ipv4.ip_forward": "0",
+        "net.ipv6.conf.all.disable_ipv6": "1",
+        "net.ipv6.conf.all.forwarding": "0",
+        "net.ipv6.conf.default.disable_ipv6": "1",
+        "net.ipv6.conf.default.forwarding": "0"
+      },
+      "dns": [
+        "127.0.0.1"
+      ],
+      "readonly": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "privileged": false,
+      "mounts": 0,
+      "security": [
+        "no-new-privileges=true"
+      ],
+      "memory": 2147483648,
+      "memory_swap": 2147483648,
+      "cpu_nanos": 2000000000,
+      "pids": 128
+    },
+    {
+      "name": "/relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-fixture",
+      "image": "sha256:6699ac3b0d9f5001519c7290604e1eb8e295efe9e05e54aea418e39aab6d3f52",
+      "networks": [
+        "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-external"
+      ],
+      "network_mode": "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-external",
+      "sysctls": {
+        "net.ipv4.conf.all.forwarding": "0",
+        "net.ipv4.conf.default.forwarding": "0",
+        "net.ipv4.ip_forward": "0",
+        "net.ipv6.conf.all.disable_ipv6": "1",
+        "net.ipv6.conf.all.forwarding": "0",
+        "net.ipv6.conf.default.disable_ipv6": "1",
+        "net.ipv6.conf.default.forwarding": "0"
+      },
+      "dns": null,
+      "readonly": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "privileged": false,
+      "mounts": 0,
+      "security": [
+        "no-new-privileges=true"
+      ],
+      "memory": 2147483648,
+      "memory_swap": 2147483648,
+      "cpu_nanos": 2000000000,
+      "pids": 128
+    },
+    {
+      "name": "/relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-renderer",
+      "image": "sha256:6699ac3b0d9f5001519c7290604e1eb8e295efe9e05e54aea418e39aab6d3f52",
+      "networks": [
+        "none"
+      ],
+      "network_mode": "none",
+      "sysctls": {
+        "net.ipv4.conf.all.forwarding": "0",
+        "net.ipv4.conf.default.forwarding": "0",
+        "net.ipv4.ip_forward": "0",
+        "net.ipv6.conf.all.disable_ipv6": "1",
+        "net.ipv6.conf.all.forwarding": "0",
+        "net.ipv6.conf.default.disable_ipv6": "1",
+        "net.ipv6.conf.default.forwarding": "0"
+      },
+      "dns": null,
+      "readonly": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "privileged": false,
+      "mounts": 0,
+      "security": [
+        "no-new-privileges=true"
+      ],
+      "memory": 2147483648,
+      "memory_swap": 2147483648,
+      "cpu_nanos": 2000000000,
+      "pids": 128
+    }
+  ],
+  "fixture": {
+    "package": "is-number",
+    "version": "7.0.0",
+    "tarball": "https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz",
+    "integrity": "sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng=="
+  },
+  "image_tag_cleanup": {
+    "confirmed": true,
+    "tags": [
+      {
+        "tag": "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-gateway:latest",
+        "remove_confirmed": true,
+        "absent": true
+      },
+      {
+        "tag": "relay-registry-acceptance-378913f7-73b1-4bea-a17d-36de4f1d0731-installer:latest",
+        "remove_confirmed": true,
+        "absent": true
+      }
+    ]
+  },
+  "image_retention_policy": {
+    "current_run_tags": "Remove only newly claimed exact tags, verify absence, no force or prune.",
+    "base_image": "Retained. The official pinned base may be shared by other work.",
+    "shared_images_and_cache": "Retained. Other tags, image IDs and shared build-cache layers are not cleanup targets; earlier acceptance-run tags are outside this run ownership."
+  },
+  "completed_at": "2026-11-29T23:30:55.612Z"
+}

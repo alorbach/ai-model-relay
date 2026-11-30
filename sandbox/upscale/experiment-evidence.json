@@ -1,0 +1,245 @@
+{
+  "state": "passed",
+  "image": "sha256:cbb9b88f23033f05a8160db466a79841983095bad98468ba4dbab9eabb06a330",
+  "mode": "gpu",
+  "termination_confirmed": true,
+  "container_create_argv": [
+    "create",
+    "--name",
+    "relay-upscale-experiment-9d807eff-fdf2-4092-8c1c-e627f89c4181",
+    "--pull=never",
+    "--network=none",
+    "--read-only",
+    "--user=10001:10001",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges",
+    "--ipc=private",
+    "--pids-limit=64",
+    "--cpus=2",
+    "--memory=3g",
+    "--memory-swap=3g",
+    "--gpus=all",
+    "--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=536870912,uid=10001,gid=10001,mode=700",
+    "--env=RELAY_UPSCALE_PROTOTYPE=offline-container-experiment",
+    "--env=OMP_NUM_THREADS=2",
+    "--entrypoint=/usr/local/bin/python",
+    "sha256:cbb9b88f23033f05a8160db466a79841983095bad98468ba4dbab9eabb06a330",
+    "/opt/relay/experiment-acceptance.py"
+  ],
+  "output_bytes": 1230,
+  "worker_cli_exit_code": 0,
+  "daemon_state_before_removal": {
+    "Status": "exited",
+    "Running": false,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 0,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-11-29T23:20:47.179297703Z",
+    "FinishedAt": "2026-11-29T23:20:53.024005252Z"
+  },
+  "gpu": "NVIDIA GeForce RTX 3060",
+  "torch": "2.5.1+cu124",
+  "cuda": "12.4",
+  "pyav": "18.1.1",
+  "ffmpeg": {
+    "libavutil": [
+      60,
+      26,
+      103
+    ],
+    "libavcodec": [
+      62,
+      28,
+      103
+    ],
+    "libavformat": [
+      62,
+      12,
+      103
+    ],
+    "libavdevice": [
+      62,
+      3,
+      103
+    ],
+    "libavfilter": [
+      11,
+      14,
+      103
+    ],
+    "libswscale": [
+      9,
+      5,
+      103
+    ],
+    "libswresample": [
+      6,
+      3,
+      103
+    ]
+  },
+  "cases": [
+    {
+      "scale": 2,
+      "audio": true,
+      "frames": 4,
+      "timeline_ms": [
+        [
+          0,
+          40
+        ],
+        [
+          40,
+          80
+        ],
+        [
+          120,
+          40
+        ],
+        [
+          160,
+          120
+        ]
+      ],
+      "size": 28729,
+      "sha256": "022221a8ce1dd79ee2a28f68444a60240e8e7a42f5c648e0372c08170020ccf1",
+      "peak_cuda_bytes": 66961408
+    },
+    {
+      "scale": 4,
+      "audio": true,
+      "frames": 4,
+      "timeline_ms": [
+        [
+          0,
+          40
+        ],
+        [
+          40,
+          80
+        ],
+        [
+          120,
+          40
+        ],
+        [
+          160,
+          120
+        ]
+      ],
+      "size": 29423,
+      "sha256": "53138e7972560842232bb512258499aa84646bf462f6db153cc5c92cf988bbad",
+      "peak_cuda_bytes": 66951168
+    },
+    {
+      "scale": 2,
+      "audio": false,
+      "frames": 4,
+      "timeline_ms": [
+        [
+          0,
+          40
+        ],
+        [
+          40,
+          80
+        ],
+        [
+          120,
+          40
+        ],
+        [
+          160,
+          120
+        ]
+      ],
+      "size": 1689,
+      "sha256": "0f4141b7ae0a8116f8985b55ce49f6d6372a2213f66fa91bc36c2843cd9c5964",
+      "peak_cuda_bytes": 66961408
+    },
+    {
+      "scale": 4,
+      "audio": false,
+      "frames": 4,
+      "timeline_ms": [
+        [
+          0,
+          40
+        ],
+        [
+          40,
+          80
+        ],
+        [
+          120,
+          40
+        ],
+        [
+          160,
+          120
+        ]
+      ],
+      "size": 2383,
+      "sha256": "26d8d9af4e8cf38fdd8a71278b9770883b4b0c29fdf8055c94827f1a3ece3b38",
+      "peak_cuda_bytes": 66951168
+    }
+  ],
+  "removal": {
+    "remove_exit_code": 0,
+    "independent_inspect_exit_code": 1,
+    "absence_diagnostic": "Error response from daemon: No such container: relay-upscale-experiment-9d807eff-fdf2-4092-8c1c-e627f89c4181",
+    "confirmed": true
+  },
+  "cli_children": [
+    {
+      "operation": "create",
+      "pid": 47052,
+      "exit_code": 0,
+      "signal": null,
+      "error": null,
+      "termination_confirmed": true
+    },
+    {
+      "operation": "start_attach",
+      "pid": 41876,
+      "exit_code": 0,
+      "signal": null,
+      "error": null,
+      "termination_confirmed": true
+    },
+    {
+      "operation": "inspect_exit",
+      "pid": 44064,
+      "exit_code": 0,
+      "signal": null,
+      "error": null,
+      "termination_confirmed": true
+    },
+    {
+      "operation": "remove",
+      "pid": 116820,
+      "exit_code": 0,
+      "signal": null,
+      "error": null,
+      "termination_confirmed": true
+    },
+    {
+      "operation": "inspect_absence",
+      "pid": 109180,
+      "exit_code": 1,
+      "signal": null,
+      "error": null,
+      "termination_confirmed": true
+    }
+  ],
+  "cli_children_termination_confirmed": true,
+  "reproduce_argv": [
+    "node",
+    "sandbox/upscale/experiment-run.cjs",
+    "sha256:cbb9b88f23033f05a8160db466a79841983095bad98468ba4dbab9eabb06a330"
+  ]
+}

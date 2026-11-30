@@ -20,9 +20,12 @@ function install(address) {
   // and node_modules directory. No project process has run at this point.
   fs.writeFileSync('package-lock.json', prepared.lockText, { mode: 0o600 });
   fs.mkdirSync('/tmp/home', { mode: 0o700 });
+  // npm rejects the same file loaded at two config levels. Distinct empty,
+  // exclusive files also prevent image/project configuration from applying.
+  for (const kind of ['user', 'global']) fs.writeFileSync(`/tmp/relay-npm-${kind}rc`, '', { flag: 'wx', mode: 0o600 });
   const result = spawnSync('/usr/local/bin/npm', [
     'ci', '--ignore-scripts', '--no-audit', '--no-fund', '--update-notifier=false',
-    '--userconfig=/dev/null', '--globalconfig=/dev/null', '--cache=/tmp/npm-cache',
+    '--userconfig=/tmp/relay-npm-userrc', '--globalconfig=/tmp/relay-npm-globalrc', '--cache=/tmp/npm-cache',
     `--registry=${prepared.origin}/`, '--replace-registry-host=never',
     '--fetch-retries=0', '--fetch-timeout=30000', '--maxsockets=4', '--loglevel=silent',
   ], {

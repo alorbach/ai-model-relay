@@ -7,6 +7,7 @@ import zipfile
 
 sys.path.insert(0, '/opt/relay/sandbox/remotion')
 from project_zip import extract_project
+from installed_project import export_project
 
 
 def reject_shrinkwrap(archive):
@@ -37,9 +38,12 @@ def main():
     reject_shrinkwrap(archive)
     extract_project(archive, '/tmp/project')
     subprocess.run(['/usr/local/bin/node', '/opt/relay/sandbox/remotion-registry/install.cjs'],
-                   cwd='/tmp/project', check=True, timeout=500,
+                   cwd='/tmp/project', check=True, timeout=500, stdout=subprocess.DEVNULL,
                    env={'PATH': '/usr/local/bin:/usr/bin:/bin',
                         'RELAY_REGISTRY_GATEWAY_ADDRESS': os.environ['RELAY_REGISTRY_GATEWAY_ADDRESS']})
+    # Opaque regular-file records only; the host must never extract them.
+    if os.environ.get('RELAY_REGISTRY_EXPORT') == '1':
+        export_project('/tmp/project', sys.stdout.buffer)
 
 
 if __name__ == '__main__':

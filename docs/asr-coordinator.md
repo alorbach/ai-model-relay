@@ -56,6 +56,12 @@ query parameters, arbitrary fields, device/model/path/URL options and uploads
 owned by another pairing credential are rejected. Idempotency is scoped to
 origin, credential fingerprint and request ID. Repeating a normalized payload
 returns the same job; changed payloads return 409.
+While the route remains enabled, identical owner-bound retries still return
+202 with the original job ID after a storage fault, allowing recovery of a lost
+202 response without another upload pin or GPU job. Changed payloads retain 409;
+new requests remain unavailable. Authentication and the 16 KiB JSON body limit
+also apply to these retries. Fully disabling the route rejects submissions and
+legacy cancellation with 503 before reading their bodies.
 
 Both complete output reservations are charged to the shared ledger before CUDA
 starts. Separate persisted worker markers guard both outputs. Source uploads

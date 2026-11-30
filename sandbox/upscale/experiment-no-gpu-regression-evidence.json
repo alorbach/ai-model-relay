@@ -1,0 +1,111 @@
+{
+  "state": "failed_closed",
+  "image": "sha256:79f087c0cb9d377e2a3f361918c4d8767ccfc6e5c8f8312168f2a51e90a8a77b",
+  "mode": "no-gpu",
+  "termination_confirmed": true,
+  "container_create_argv": [
+    "create",
+    "--name",
+    "relay-upscale-experiment-82c0b968-e23f-453d-a960-f0c913d798f6",
+    "--pull=never",
+    "--network=none",
+    "--read-only",
+    "--user=10001:10001",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges",
+    "--ipc=private",
+    "--pids-limit=64",
+    "--cpus=2",
+    "--memory=3g",
+    "--memory-swap=3g",
+    "--env=NVIDIA_VISIBLE_DEVICES=void",
+    "--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=536870912,uid=10001,gid=10001,mode=700",
+    "--env=RELAY_UPSCALE_PROTOTYPE=offline-container-experiment",
+    "--env=OMP_NUM_THREADS=2",
+    "--entrypoint=/usr/local/bin/python",
+    "sha256:79f087c0cb9d377e2a3f361918c4d8767ccfc6e5c8f8312168f2a51e90a8a77b",
+    "-c",
+    "import json, runpy, sys, torch\navailable = torch.cuda.is_available()\nprint(json.dumps({\"probe\": \"cuda_visibility\", \"available\": available}), file=sys.stderr, flush=True)\nif available: sys.exit(2)\nsys.path.insert(0, \"/opt/relay\")\nsys.argv = [\"/opt/relay/experiment.py\", \"2\"]\nrunpy.run_path(\"/opt/relay/experiment.py\", run_name=\"__main__\")"
+  ],
+  "output_bytes": 0,
+  "worker_cli_exit_code": 1,
+  "daemon_state_before_removal": {
+    "Status": "exited",
+    "Running": false,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 0,
+    "ExitCode": 1,
+    "Error": "",
+    "StartedAt": "2026-11-29T23:20:56.195880632Z",
+    "FinishedAt": "2026-11-29T23:20:57.742452441Z"
+  },
+  "no_gpu_diagnostics": [
+    {
+      "probe": "cuda_visibility",
+      "available": false
+    },
+    {
+      "state": "failed_closed",
+      "error_class": "ValueError"
+    }
+  ],
+  "error": "no_gpu_rejection_unproved",
+  "removal": {
+    "remove_exit_code": 0,
+    "independent_inspect_exit_code": 1,
+    "absence_diagnostic": "Error response from daemon: No such container: relay-upscale-experiment-82c0b968-e23f-453d-a960-f0c913d798f6",
+    "confirmed": true
+  },
+  "cli_children": [
+    {
+      "operation": "create",
+      "pid": 60788,
+      "exit_code": 0,
+      "signal": null,
+      "error": null,
+      "termination_confirmed": true
+    },
+    {
+      "operation": "start_attach",
+      "pid": 92404,
+      "exit_code": 1,
+      "signal": null,
+      "error": null,
+      "termination_confirmed": true
+    },
+    {
+      "operation": "inspect_exit",
+      "pid": 45624,
+      "exit_code": 0,
+      "signal": null,
+      "error": null,
+      "termination_confirmed": true
+    },
+    {
+      "operation": "remove",
+      "pid": 61984,
+      "exit_code": 0,
+      "signal": null,
+      "error": null,
+      "termination_confirmed": true
+    },
+    {
+      "operation": "inspect_absence",
+      "pid": 63588,
+      "exit_code": 1,
+      "signal": null,
+      "error": null,
+      "termination_confirmed": true
+    }
+  ],
+  "cli_children_termination_confirmed": true,
+  "reproduce_argv": [
+    "node",
+    "sandbox/upscale/experiment-run.cjs",
+    "sha256:79f087c0cb9d377e2a3f361918c4d8767ccfc6e5c8f8312168f2a51e90a8a77b",
+    "--no-gpu"
+  ]
+}

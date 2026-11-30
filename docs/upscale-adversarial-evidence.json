@@ -1,0 +1,149 @@
+{
+  "state": "passed",
+  "timestamp": "2026-11-29T23:42:03.762Z",
+  "image_id": "sha256:cbb9b88f23033f05a8160db466a79841983095bad98468ba4dbab9eabb06a330",
+  "scope": "Synthetic adversarial and cancellation samples; no general hostile-media or OOM safety claim",
+  "production_activation": false,
+  "configured_shared_budget_bytes": 1073741824,
+  "create_server_dispatcher": {
+    "isolated_state": true,
+    "loopback_ephemeral_port": true,
+    "shared_budget_observed": {
+      "max_total_bytes": 1073741824,
+      "reserved_bytes": 0,
+      "shared": true,
+      "retention_ms": 86400000
+    }
+  },
+  "happy_preferred_dispatch": {
+    "status": "completed",
+    "output_bytes": 28729,
+    "sha256": "eeaaa6f8d93df9d3e1891abdae40e0d4ec05b1ee0a197ea0c2e8ecc204b59b32"
+  },
+  "rejected_inputs": [
+    {
+      "kind": "malformed",
+      "size_bytes": 18,
+      "elapsed_ms": 2894,
+      "worker_cli_exit_code": 1,
+      "code": "upscale_artifact_invalid",
+      "artifacts": 0,
+      "upload_deletable_after_exit": true
+    },
+    {
+      "kind": "truncated",
+      "size_bytes": 128,
+      "elapsed_ms": 2814,
+      "worker_cli_exit_code": 1,
+      "code": "upscale_artifact_invalid",
+      "artifacts": 0,
+      "upload_deletable_after_exit": true
+    },
+    {
+      "kind": "unsupported_video",
+      "size_bytes": 789,
+      "elapsed_ms": 3051,
+      "worker_cli_exit_code": 1,
+      "code": "upscale_artifact_invalid",
+      "artifacts": 0,
+      "upload_deletable_after_exit": true
+    },
+    {
+      "kind": "unsupported_audio",
+      "size_bytes": 1239,
+      "elapsed_ms": 3086,
+      "worker_cli_exit_code": 1,
+      "code": "upscale_artifact_invalid",
+      "artifacts": 0,
+      "upload_deletable_after_exit": true
+    },
+    {
+      "kind": "extra_video",
+      "size_bytes": 1350,
+      "elapsed_ms": 3216,
+      "worker_cli_exit_code": 1,
+      "code": "upscale_artifact_invalid",
+      "artifacts": 0,
+      "upload_deletable_after_exit": true
+    }
+  ],
+  "input_byte_bound": {
+    "bytes": 33554433,
+    "http_status": 413,
+    "gpu_containers_created": 0
+  },
+  "forged_result": {
+    "injection": "replace actual successful GPU stdout with prior valid wrong-scale H264 Matroska",
+    "producer_cli_exit_code": 0,
+    "status": "failed",
+    "artifacts": 0,
+    "code": "upscale_artifact_invalid"
+  },
+  "verifier_output_byte_bound": {
+    "supplied_bytes": 134217729,
+    "success": false,
+    "termination_confirmed": true
+  },
+  "running_cuda_cancellation": {
+    "tile_progress_observed": true,
+    "daemon_running_before_delete": true,
+    "queued_gpu_did_not_start": true,
+    "upload_delete_while_running": 409,
+    "queued_cancelled": true,
+    "http_delete_cancel_requested": true,
+    "terminal_status": "cancelled",
+    "termination_confirmed": true,
+    "daemon_absence_independently_confirmed": true,
+    "all_cli_children_closed": true,
+    "gpu_slots_after_exit": 0,
+    "queue_after_exit": 0,
+    "upload_delete_after_exit": 200
+  },
+  "isolation_observed": {
+    "uid": 10001,
+    "readonly_root_write_probe": true,
+    "external_tcp_probe_blocked": true,
+    "network_mode": "none",
+    "no_bind_mounts": true,
+    "capabilities_dropped": [
+      "ALL"
+    ],
+    "no_new_privileges": true,
+    "memory_bytes": 3221225472,
+    "memory_swap_bytes": 3221225472,
+    "nano_cpus": 2000000000,
+    "pids_limit": 64,
+    "tmpfs": {
+      "/tmp": "rw,nosuid,nodev,noexec,size=512m,mode=1777"
+    },
+    "gpu_vram_quota": false,
+    "saturation_not_tested": [
+      "RAM",
+      "CPU",
+      "PIDs",
+      "tmpfs",
+      "VRAM/OOM"
+    ]
+  },
+  "shared_budget_rejection": {
+    "configured_bytes": 1073741824,
+    "reserved_before_rejection": 1072693248,
+    "code": "upscale_artifact_quota",
+    "gpu_containers_created": 0,
+    "reservation_removed_restores_baseline": true
+  },
+  "claim_limits": [
+    "Finite synthetic corpus only",
+    "No maximum-resolution/time acceptance",
+    "No OOM recovery or concurrent GPU tenants tested",
+    "No production flags enabled",
+    "Producer 128-MiB output saturation not exercised; verifier cap exercised"
+  ],
+  "server_shutdown_confirmed": true,
+  "own_containers_removed": true,
+  "all_docker_cli_children_exited": true,
+  "temporary_root_removed": true,
+  "own_containers_created": 18,
+  "cli_process_count": 113,
+  "cli_processes_observed_closed": 113
+}

@@ -6,7 +6,7 @@ Diese Doku beschreibt ausschließlich die aktuell im Relay-HTTP-Server verdrahte
 
 Jeder hier beschriebene Endpunkt benötigt den bereits gekoppelten, kanonischen `Origin`-Header und `X-Alorbach-Bridge-Token`. Der Token gehört ausschließlich in diesen Header; `Authorization: Bearer`, Query-Parameter oder URL-Token sind für diese APIs kein Auth-Vertrag. Query-Parameter, nicht-kanonische Pfade und fremde Upload-/Job-IDs werden abgelehnt. Browser setzen `Origin` selbst; bei `curl` muss der Client den gepaarten Origin senden.
 
-Der Ablauf lautet: Quelldatei in den owner-gebundenen Upload-Speicher übertragen, mit deren `upload.id` einen Blender-, Encode- oder ASR-Job starten, dessen `status_url` abfragen und nach `completed` einen Link aus `job.artifacts[].url` authentifiziert herunterladen. Uploads werden nicht automatisch an Jobs angehängt oder zwischen Nutzern/Origins geteilt.
+Der Ablauf lautet: Quelldatei in den owner-gebundenen Upload-Speicher übertragen, mit deren `upload.id` einen verfügbaren Job starten, dessen `status_url` abfragen und nach `completed` einen Link aus `job.artifacts[].url` authentifiziert herunterladen. Uploads werden nicht automatisch an Jobs angehängt oder zwischen Nutzern/Origins geteilt.
 
 Die folgenden Beispiele verwenden PowerShell. Auf der Linux-Box lassen sich die gleichen Aufrufe mit `curl` und `jq` ausführen; Relay-URL und Credentials stammen aus der dortigen sicheren Konfiguration:
 
@@ -178,15 +178,34 @@ $AsrJob.job.status_url
 
 Nach erfolgreichem Abschluss enthält `job.artifacts` `json` und `srt`, mit authentifizierten Download-URLs. Je Ausgabe gilt ein 8-MiB-Limit. ASR akzeptiert nicht direkt MP4/Video, MP3, Stereo oder andere WAV-Sampleraten; das Extrahieren/Resamplen muss der Client separat erledigen.
 
+### Bild-Upscale (synchron, nur mit operativer Sandbox)
+
+Die Bild-Sandbox behält den bestehenden synchronen Bild-Upscale-Vertrag bei; sie ist kein asynchroner Job mit `status_url`. Prüfe vor Nutzung `image_upscale_sandbox.operational` unter `GET /v1/relay/render/capabilities`. Wenn der Server die Sandbox erzwingt, werden PNG, JPEG oder WebP nur mit den unterstützten Real-ESRGAN-Modellen x2/x4 angenommen. Die Antwort enthält das vorhandene `gateway_completion` und eine `artifact_url`; das Bildartefakt ist immer PNG.
+
+Dieser Pfad verwendet den bereits vorhandenen Binary-Upload und seine Gateway-generierten Header. Clients sollen keine Werte für `X-Alorbach-Job-Token`, `X-Alorbach-Request-Hash` oder `X-Alorbach-Upscale-Payload` erfinden. Die HTTP-Antwort kommt erst nach Ende des GPU-Jobs; bestehende Clients sollen ihr bisheriges Timeout und ihre Abbruchbehandlung beibehalten. Die Einzelheiten und Limits stehen in [upscale-jobs.md](upscale-jobs.md).
+
+### Video-Upscale (nur bei operativer Sandbox)
+
+Nach dem Upload eines unterstützten Matroska-Videos, solange die Capability `upscale_sandbox.operational` wahr ist:
+
+```bash
+BODY=$(jq -cn --arg id "$UPLOAD_ID" '{request_id:"upscale-001",payload:{upload_id:$id,source_mime_type:"video/x-matroska",scale:2}}')
+curl --fail-with-body -sS "$RELAY_BASE/v1/relay/jobs/render/upscale" \
+  -H "Origin: $RELAY_ORIGIN" -H "X-Alorbach-Bridge-Token: $RELAY_TOKEN" \
+  -H 'Content-Type: application/json' --data-binary "$BODY"
+```
+
+Der Job liefert nach erfolgreicher Verarbeitung einen Matroska-Download. Der aktuelle Vertrag begrenzt die Eingabe auf 32 MiB, 60 Sekunden und 512 × 512 Pixel; weitere Codec- und Audio-Grenzen stehen in [upscale-jobs.md](upscale-jobs.md).
+
 ## Verfügbarkeit, Limits und Produktgrenzen
 
-`GET /v1/relay/render/capabilities` ist ein gepaarter, read-only Status-/Capabilities-Aufruf; er liefert `blender_sandbox`, `encode_sandbox` und `asr_sandbox` mit `enabled`, `operational` und verfügbaren Limits. Ein Tool-Versionsfund, erkannte GPU oder vorhandene Remotion-Installation sind keine Ausführungsfreigabe. Alle drei asynchronen Coordinatoren verlangen operatorseitige Konfiguration und private Upload-/Artifact-Speicher; Encode und ASR verlangen zusätzlich imagegebundene Validierung und sind standardmäßig deaktiviert. Blender nutzt separate Operator-Konfiguration und ein gepinntes Image. GPU-Arbeit wird in den gemeinsamen lokalen `JobManager` eingereiht. GPU-Speicher wird nicht pro Job isoliert. Quarantäne nach unbestätigtem Container-Ende ist ein Betriebszustand und kein Client-seitig lösbarer Fehler.
+`GET /v1/relay/render/capabilities` ist ein gepaarter, read-only Status-/Capabilities-Aufruf; er liefert `blender_sandbox`, `encode_sandbox`, `asr_sandbox`, `upscale_sandbox` und `image_upscale_sandbox` mit `enabled`, `operational` und verfügbaren Limits. Ein Tool-Versionsfund, erkannte GPU oder vorhandene Remotion-Installation sind keine Ausführungsfreigabe. Die asynchronen Coordinatoren verlangen operatorseitige Konfiguration und private Upload-/Artifact-Speicher; Encode, ASR und Video-Upscale verlangen zusätzlich imagegebundene Validierung und sind standardmäßig deaktiviert. Der Bild-Upscale-Pfad behält den bestehenden synchronen API-Vertrag, ist aber ebenfalls standardmäßig deaktiviert. Blender nutzt separate Operator-Konfiguration und ein gepinntes Image. GPU-Arbeit wird in den gemeinsamen lokalen `JobManager` eingereiht. GPU-Speicher wird nicht pro Job isoliert. Quarantäne nach unbestätigtem Container-Ende ist ein Betriebszustand und kein Client-seitig lösbarer Fehler.
 
 Jeder Coordinator akzeptiert höchstens zwei gleichzeitige JSON-Body-Leser, 32 nicht abgeschlossene Jobs insgesamt, vier je Owner und 4.096 Job-Einträge während der Prozesslaufzeit. Blender-JSON ist auf 2 MiB beschränkt (das Inline-Script selbst auf 256 KiB); Encode- und ASR-JSON auf 16 KiB. Der effektive Blender- und Shared-Storage-Rahmen kann vom Operatorprofil abweichen; bei 503/429 und anderen Statuscodes muss der Client den Serverfehler anzeigen, statt höhere Limits zu versprechen.
 
 Es gibt keinen Quote-, Preis-, Laufzeit-Schätzungs- oder Dry-Run-Endpunkt. Der Client darf anhand von Abmessungen/Frames eigene Eingabeprüfungen machen, aber keine serverseitige Kosten-, ETA- oder Verfügbarkeitszusage ableiten.
 
-**Remotion:** Es gibt keine implementierte HTTP-Job-Route. Die Capabilities können lediglich Projekt/Renderer-Erkennung melden. **Upscale:** Es gibt keine asynchrone Video-Maker-Jobroute mit Status, Abbruch und Artifact-URL. Der vorhandene lokale Upscale-Pfad ist synchron und nicht Teil dieses Protokolls; `job_validated` im Capabilities-Ergebnis ist aktuell `false`.
+**Remotion:** Es gibt keine implementierte HTTP-Job-Route. Die Capabilities können lediglich Projekt/Renderer-Erkennung melden. **Video-Upscale:** Der Quellcode enthält eine standardmäßig deaktivierte asynchrone Route unter `/v1/relay/jobs/render/upscale`, alternativ `/v1/relay/jobs/upscale` mit `Prefer: respond-async`. Sie darf erst bei `upscale_sandbox.operational: true` verwendet werden. Derzeit ist sie auf kleine Matroska-Videos mit H.264/FFV1 und optional PCM-Audio begrenzt. **Bild-Upscale:** Der bestehende synchrone Bild-Endpunkt kann bei aktivierter Durchsetzung die separate Sandbox verwenden; prüfe `image_upscale_sandbox.operational` und beachte die engen Bildformate, Modelle und Limits in [upscale-jobs.md](upscale-jobs.md). Keine der Acceptances hat das laufende Relay oder eine Produktionskonfiguration aktiviert.
 
 ## Copy-ready Prompt für den Video-Maker-Client
 
@@ -202,7 +221,7 @@ Verwende GET /v1/relay/render/capabilities vor dem Anzeigen/Starten einer Funkti
 
 Erzeuge für jede neue Ausführung eine eindeutige request_id aus Buchstaben/Ziffern/_/-, 1–80 Zeichen. Bei Netzwerk-Retry dieselbe request_id mit identischem normalisierten Payload wiederverwenden; niemals bei Payload-Änderung denselben Schlüssel nutzen. HTTP 202 ist Annahme, kein Abschluss. Poll job.status_url; bei Abbruch DELETE status_url oder POST cancel_url und danach weiter pollen. Status und Idempotenz sind prozesslokal und nicht restartfest. Lade ausschließlich job.artifacts[].url authentifiziert herunter, nachdem der Job completed ist; behandle partial nur, wenn es explizit gemeldet wird. Erfinde keine Artifact-URLs.
 
-Es gibt keinen Quote/Estimate-Endpunkt und keine Kosten-/ETA-Zusage. Remotion hat keine HTTP-Job-API. Der existierende lokale Upscale-Pfad ist synchron und nicht Teil des asynchronen Video-Maker-Protokolls; biete ihn nicht als Status-/Cancel-Job an. Implementiere klare Meldungen für deaktivierte/nicht operative Coordinatoren, 4xx/409 Idempotenzkonflikte, Quotenfehler, abgelaufene Uploads und quarantined Worker. Gib weder Tokens noch URLs mit Zugangsdaten, Quellprompts, rohe Serverlogs oder lokale Speicherpfade aus.
+Es gibt keinen Quote/Estimate-Endpunkt und keine Kosten-/ETA-Zusage. Remotion hat keine HTTP-Job-API. Video-Upscale ist nur bei operativer Sandbox als asynchroner Job unter /v1/relay/jobs/render/upscale verfügbar; beachte den engen Matroska-/Codec-Vertrag aus der Relay-Dokumentation. Bild-Upscale behält den bestehenden synchronen Vertrag und darf nur die durch `image_upscale_sandbox` bestätigten Modelle/Formate/Limits anzeigen. Keine erfolgreiche Acceptance ist ein Nachweis für Produktionsaktivierung. Implementiere klare Meldungen für deaktivierte/nicht operative Coordinatoren, 4xx/409 Idempotenzkonflikte, Quotenfehler, abgelaufene Uploads und quarantined Worker. Gib weder Tokens noch URLs mit Zugangsdaten, Quellprompts, rohe Serverlogs oder lokale Speicherpfade aus.
 ```
 
 ## Implementierungsquellen

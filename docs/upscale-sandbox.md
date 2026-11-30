@@ -11,7 +11,10 @@ bounded CUDA frame pipeline using the existing Real-ESRGAN x2plus/x4plus model
 IDs and exact checkpoint hashes. It is not accepted for production execution.
 The image recipe supplies no default base or dependencies, downloads nothing,
 and requires an independently reviewed immutable base plus operator-provided
-checkpoints. Neither the base, image, native libraries nor GPU were validated.
+checkpoints. A separate [isolated experiment](../sandbox/upscale/EXPERIMENT.md)
+now supplies a checksum-pinned image and passed tiny real CUDA/VFR/PCM fixtures
+at both scales. This is research evidence, not acceptance of a Relay launcher
+or a general media/GPU security boundary.
 
 The prototype accepts Matroska with one H.264/FFV1 video stream and at most one
 PCM signed 16-bit little-endian audio stream (up to stereo/48 kHz). Input is
@@ -35,12 +38,14 @@ PCM decode/presentation timestamp differences are rejected. Any rounding,
 frame loss, repacketization or timing difference fails before output release.
 This deliberately narrow fail-closed policy may reject valid media, including
 files whose decoder does not expose frame durations. Audio is never synthesized,
-resampled or silently dropped. These checks have not yet passed real PyAV muxing
-or CUDA media fixtures; no functional preservation claim follows from the unit
-tests.
+resampled or silently dropped. The separate experiment passed real PyAV muxing
+and CUDA media fixtures on four 32-by-32 VFR frames, both with non-silent PCM
+and without an audio stream. This does not establish general media acceptance,
+color/HDR preservation or hard GPU resource isolation. The unit tests alone
+still provide no functional preservation evidence.
 
 The Python source is for a future **isolated Linux container experiment only**.
-It is not a security boundary by itself. Before any launcher is added, it must
+It is not a security boundary by itself. Before a Relay launcher is added, it must
 enforce immutable local image IDs, no pull/network/host mounts, a read-only root,
 non-root UID 10001, dropped capabilities, no-new-privileges, bounded RAM/CPU/PIDs,
 bounded tmpfs (input and output coexist), bounded stdout/stderr, backpressure,

@@ -12,17 +12,18 @@ const { RenderStorageBudget } = require('../src/render-storage-budget');
 const { JobManager } = require('../src/job-manager');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const origin = 'https://encode.example';
-async function fixture(downloadIdleTimeoutMs = 30000) {
+async function fixture(downloadIdleTimeoutMs = 30000, enabled = true) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'encode-lifecycle-'));
   const imageId = 'sha256:' + 'a'.repeat(64), uploadId = crypto.randomUUID();
   const jobManager = new JobManager(), storageBudget = new RenderStorageBudget();
   const security = { normalizeOrigin: value => value, getPairing: () => true };
-  const requirePairing = (req, res) => { if (req.headers.origin === origin && req.headers['x-alorbach-bridge-token'] === 'owner') return origin; res.writeHead(403); res.end('{}'); return null; };
-  let blockSecond = false, secondEntered = false, nextPinGate, releasedPins = 0, startedWorkers = 0;
-  const routes = createEncodeRoutes({ config: { enabled: true, imageId, artifactRoot: root, artifactPrivateRootConfirmed: true, downloadIdleTimeoutMs,
+  const requirePairing = (req, res) => { if (req.headers.origin === origin && ['owner', 'other'].includes(req.headers['x-alorbach-bridge-token'])) return origin; res.writeHead(403); res.end('{}'); return null; };
+  let blockSecond = false, secondEntered = false, nextPinGate, acquiredPins = 0, releasedPins = 0, startedWorkers = 0;
+  const routes = createEncodeRoutes({ config: { enabled, imageId, artifactRoot: root, artifactPrivateRootConfirmed: true, downloadIdleTimeoutMs,
     validationEvidence: { image_id: imageId, nvenc_encode_verified: true, independent_video_verifier_verified: true } },
     jobManager, security, requirePairing, storageBudget,
     uploads: { async pin() {
+      acquiredPins++;
       const gate = nextPinGate; nextPinGate = null; if (gate) { gate.entered(); await gate.wait; }
       return { sizeBytes: 1, async open() { return Readable.from([Buffer.from('x')]); }, async release() { releasedPins++; } };
     } },
@@ -54,12 +55,20 @@ async function fixture(downloadIdleTimeoutMs = 30000) {
     });
   }
   const post = (request_id, width = 128) => call(prefix, { request_id, payload: { upload_id: uploadId, source_mime_type: 'video/mp4', width } });
+  function partial(target) {
+    return new Promise((resolve, reject) => {
+      const req = http.request({ hostname: '127.0.0.1', port: server.address().port, path: target, method: 'POST',
+        headers: { Origin: origin, 'X-Alorbach-Bridge-Token': 'owner', 'Content-Type': 'application/json', 'Content-Length': 100 } }, res => {
+        res.resume(); res.on('end', () => { resolve(res.statusCode); req.destroy(); }); res.on('error', reject);
+      }); req.on('error', reject); req.setTimeout(1000, () => req.destroy(new Error('Disabled route waited for body'))); req.flushHeaders();
+    });
+  }
   async function terminal(url) {
     for (let n = 0; n < 300; n++) { const result = await call(url, undefined, 'GET'); if (['completed', 'failed', 'cancelled'].includes(result.body.job?.status)) return result.body.job; await delay(5); }
     throw new Error('Job did not terminate');
   }
-  return { root, routes, jobManager, call, post, terminal, block() { blockSecond = true; }, entered: () => secondEntered,
-    releasedPins: () => releasedPins, startedWorkers: () => startedWorkers,
+  return { root, routes, jobManager, call, post, partial, terminal, block() { blockSecond = true; }, entered: () => secondEntered,
+    acquiredPins: () => acquiredPins, releasedPins: () => releasedPins, startedWorkers: () => startedWorkers,
     holdNextPin() {
       let release, entered;
       const wait = new Promise(resolve => { release = resolve; }), entry = new Promise(resolve => { entered = resolve; });
@@ -72,6 +81,14 @@ async function fixture(downloadIdleTimeoutMs = 30000) {
     } };
 }
 (async () => {
+  {
+    const f = await fixture(30000, false);
+    try {
+      assert.equal(await f.partial(prefix), 503, 'Completely disabled Encode rejects before body I/O');
+      assert.equal(await f.partial(prefix + '/cancel'), 503, 'Completely disabled legacy cancel rejects before body I/O');
+      assert.equal(f.startedWorkers(), 0);
+    } finally { await f.cleanup(); }
+  }
   // Shutdown must see an artifact reader acquired by an asynchronous open that
   // has not yet returned to the route. It must wait for then destroy that lease.
   {
@@ -127,6 +144,19 @@ async function fixture(downloadIdleTimeoutMs = 30000) {
       await f.terminal(fault.body.job.status_url);
       while (!f.entered()) await delay(5);
       assert.equal((await f.call(running.body.job.status_url, undefined, 'GET')).status, 200);
+      const startedBeforeReplay = f.startedWorkers(), pinsBeforeReplay = f.acquiredPins();
+      const faultReplay = await f.post('fault', 128), runningReplay = await f.post('running', 256), queuedReplay = await f.post('queued', 384);
+      for (const [replay, original] of [[faultReplay, fault], [runningReplay, running], [queuedReplay, queued]]) {
+        assert.equal(replay.status, 202, 'Storage fault preserves an accepted request replay');
+        assert.equal(replay.body.job.id, original.body.job.id); assert.equal(replay.body.replayed, true);
+      }
+      assert.equal((await f.post('fault', 256)).status, 409, 'Changed payload conflicts even after storage fault');
+      assert.equal((await f.call(prefix, { request_id: 'fault' }, 'POST', 'wrong')).status, 403, 'Replay still requires authentication');
+      assert.equal((await f.call(prefix, { request_id: 'fault' }, 'POST', 'other')).status, 503, 'Another authenticated owner cannot enter the fault replay path');
+      assert.equal((await f.call(prefix, { request_id: 'fault', padding: 'x'.repeat(17000) })).status, 413, 'Fault replay retains JSON body cap');
+      assert.equal((await f.call(prefix, { request_id: 'fault', padding: 'x' })).status, 400, 'Fault replay retains strict envelope validation');
+      assert.equal(f.startedWorkers(), startedBeforeReplay, 'Replays never execute new work');
+      assert.equal(f.acquiredPins(), pinsBeforeReplay, 'Replays never acquire new upload pins');
       assert.equal((await f.post('new-work')).status, 503);
       assert.equal((await f.call(queued.body.job.status_url, undefined, 'GET', 'wrong')).status, 403);
       assert.equal((await f.call(queued.body.job.status_url, undefined, 'DELETE')).body.job.status, 'cancelled');

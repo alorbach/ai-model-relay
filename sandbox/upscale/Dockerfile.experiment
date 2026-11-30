@@ -1,0 +1,15 @@
+# Explicit research image only. This is never selected by the Relay.
+FROM python:3.11.14-slim-bookworm@sha256:83f339c1be6340ae1096010fdccf6552ac932d8f410d45d206014916bdf37e48 AS download
+COPY experiment-artifacts.json experiment-fetch.py /opt/provision/
+RUN python /opt/provision/experiment-fetch.py
+
+FROM python:3.11.14-slim-bookworm@sha256:83f339c1be6340ae1096010fdccf6552ac932d8f410d45d206014916bdf37e48
+RUN --mount=type=bind,from=download,source=/opt/provision,target=/opt/provision,ro python -m pip install --no-cache-dir --disable-pip-version-check --no-index --find-links=/opt/provision/wheels --require-hashes -r /opt/provision/requirements.lock && python -m pip check
+COPY --from=download /opt/provision/experiment-artifacts.json /opt/provision/requirements.lock /opt/provision/
+COPY --from=download /opt/provision/sources /opt/provision/sources
+COPY --from=download /opt/relay /opt/relay
+COPY upscale.py experiment.py experiment-acceptance.py /opt/relay/
+ENV HOME=/tmp HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,utility PYTHONDONTWRITEBYTECODE=1
+RUN chmod -R a=rX /opt/relay /opt/provision
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/python", "/opt/relay/experiment.py"]

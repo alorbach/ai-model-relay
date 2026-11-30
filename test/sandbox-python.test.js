@@ -14,7 +14,7 @@ if (process.platform === 'win32') {
 candidates.push('python3', 'python');
 const python = candidates.find(candidate => spawnSync(candidate, ['-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)'], { windowsHide: true, timeout: 5000 }).status === 0);
 if (!python) throw new Error('Sandbox Python tests require Python 3.8+ or RELAY_VIDEO_TEST_PYTHON');
-for (const script of ['remotion-project.test.py', 'remotion-registry.test.py', 'render-encode-video-checks.py', '../sandbox/asr/test_asr.py', '../sandbox/upscale/test_upscale.py']) {
+for (const script of ['remotion-project.test.py', 'remotion-registry.test.py', 'remotion-transfer.test.py', 'render-encode-video-checks.py', '../sandbox/asr/test_asr.py', '../sandbox/upscale/test_upscale.py']) {
   const result = spawnSync(python, ['-B', path.join(__dirname, script)], { windowsHide: true, stdio: 'inherit', timeout: 60000 });
   assert.strictEqual(result.status, 0, `${script} failed`);
 }

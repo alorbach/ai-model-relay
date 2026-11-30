@@ -209,7 +209,10 @@ function createAsrRoutes({ config = {}, jobManager, security, requirePairing, up
       return true;
     }
     if (req.method !== 'POST') { fail(405, 'method_not_allowed'); return true; }
-    if (!legacyCancel && !availability().operational) { fail(503, 'sandbox_backend_unavailable'); return true; }
+    // Disabled routes reject before body ingestion, including legacy cancel.
+    // An enabled but faulted backend still parses a bounded authenticated replay
+    // so a client can recover a job ID after losing its original 202 response.
+    if (config.enabled !== true) { fail(503, 'sandbox_backend_unavailable'); return true; }
     const length = Number(req.headers['content-length']);
     if (req.headers['content-type'] !== 'application/json' || req.headers['transfer-encoding'] || !Number.isSafeInteger(length) || length < 2 || length > MAX_BODY) { fail(length > MAX_BODY ? 413 : 400, 'asr_request_invalid'); return true; }
     if (readers >= 2) { fail(429, 'asr_admission_full'); return true; }

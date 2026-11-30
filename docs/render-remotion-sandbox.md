@@ -59,13 +59,21 @@ The development render opens and verifies its browser before bundling a project,
 reuses it for composition selection and rendering, then verifies again.
 
 The probe result is time-stamped historical evidence, not continuous readiness.
-No real Docker/Chromium/GPU validation has been performed for this scaffold.
+Real Docker/Chromium/GPU acceptance was attempted on WIN11AL on 2026-11-30:
+NVIDIA RTX 3060 was visible to nvidia-smi, but angle-egl selected Mesa llvmpipe
+software rendering, and plain angle exposed no enabled WebGL. The strict probe
+and attempted 1-second composition failed closed and emitted no artifact.
+An explicit swangle diagnostic selected SwiftShader and was rejected by the
+same hardware guard. See `remotion-gpu-acceptance.md` and its JSON evidence for
+image/browser versions, exact flags, commands, cleanup and limitations.
 Chromium flags or a GPU string alone are not an acceptance test. The required
 Remotion browser APIs were checked against pinned `@remotion/renderer` 4.0.547.
 The browser connection/newPage APIs used for the actual GPU test are internal
 Remotion APIs and must be rechecked when upgrading that pinned dependency.
-The base image and Debian Chromium package are not pinned; production adoption
-must pin and record the resulting tested image ID and browser version.
+The development Dockerfile's default base and Debian Chromium package remain
+unversioned. The acceptance harness replaces the base with an official digest
+and runs only the recorded final immutable image ID. Later uncached builds may
+resolve newer Debian packages; any changed final image requires fresh tests.
 
 References: [Remotion GL options](https://www.remotion.dev/docs/gl-options),
 [openBrowser and Chromium flags](https://www.remotion.dev/docs/renderer/open-browser),

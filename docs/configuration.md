@@ -85,6 +85,36 @@ API keys saved on the status page are stored in the local state file. The settin
 | `AI_MODEL_RELAY_IMAGE_PRECISION` | Compute precision. | `bf16` |
 | `AI_MODEL_RELAY_IMAGE_SETUP_TIMEOUT_MS`, `AI_MODEL_RELAY_IMAGE_TIMEOUT_MS` | Setup and job timeouts. | `1800000`, `900000` |
 
+## Sandboxed Upscale Routes
+
+These settings are separate from the host-based models in [Local CUDA Upscale](#local-cuda-upscale). Both sandbox routes default to disabled. Image environment values are read by the image-route configuration helper; they do not by themselves establish deployment or validation evidence.
+
+| Variable | Purpose | Default / requirement |
+| --- | --- | --- |
+| `AI_MODEL_RELAY_UPSCALE_SANDBOX_ENABLED` | Enables the asynchronous video-upscale coordinator. | disabled; exact `1` |
+| `AI_MODEL_RELAY_UPSCALE_DOCKER`, `AI_MODEL_RELAY_UPSCALE_IMAGE` | Absolute Docker CLI path and exact local immutable video-sandbox image ID. | not set; image must match the compiled pin |
+| `AI_MODEL_RELAY_UPSCALE_TIMEOUT_MS` | Video worker deadline; this variable is also read by the host-based local image upscaler below. | video default `240000` ms; positive integer up to `1800000` |
+| `AI_MODEL_RELAY_UPSCALE_ARTIFACT_ROOT`, `AI_MODEL_RELAY_UPSCALE_ARTIFACT_PRIVATE_ROOT_CONFIRMED` | Separate private artifact root and operator confirmation. | not set; confirmation must equal `1` |
+| `AI_MODEL_RELAY_UPSCALE_VALIDATED_IMAGE` | Image ID covered by video acceptance evidence. | must equal configured image ID |
+| `AI_MODEL_RELAY_UPSCALE_CUDA_VERIFIED`, `AI_MODEL_RELAY_UPSCALE_VERIFIER_VERIFIED`, `AI_MODEL_RELAY_UPSCALE_CANCELLATION_VERIFIED`, `AI_MODEL_RELAY_UPSCALE_HOSTILE_INPUT_VERIFIED` | Operator assertions for video CUDA, independent verifier, cancellation/removal and hostile-input evidence. | each disabled unless exactly `1` |
+| `AI_MODEL_RELAY_IMAGE_UPSCALE_ENFORCE_SANDBOX` | Makes the image adapter claim binary image requests. | disabled; exact `1` |
+| `AI_MODEL_RELAY_IMAGE_UPSCALE_ENABLED` | Enables image sandbox execution. | disabled; exact `1` |
+| `AI_MODEL_RELAY_IMAGE_UPSCALE_DOCKER`, `AI_MODEL_RELAY_IMAGE_UPSCALE_IMAGE` | Absolute Docker CLI path and exact local immutable image-sandbox ID. | not set; image must match the compiled pin |
+| `AI_MODEL_RELAY_IMAGE_UPSCALE_VALIDATED_IMAGE`, `AI_MODEL_RELAY_IMAGE_UPSCALE_VALIDATED_WORKER` | Image and fixed worker covered by image acceptance evidence. | both must match compiled pins |
+| `AI_MODEL_RELAY_IMAGE_UPSCALE_CUDA_VERIFIED`, `AI_MODEL_RELAY_IMAGE_UPSCALE_INTEGRITY_VERIFIED`, `AI_MODEL_RELAY_IMAGE_UPSCALE_OWNER_VERIFIED`, `AI_MODEL_RELAY_IMAGE_UPSCALE_CANCELLATION_VERIFIED` | Operator assertions for CUDA, output/input integrity, owner binding and cancellation evidence. | each disabled unless exactly `1` |
+
+`AI_MODEL_RELAY_UPSCALE_TIMEOUT_MS` is shared by the video sandbox and host-based
+image upscaler: when unset, their code defaults differ (`240000` ms for video,
+`1800000` ms for the host upscaler); setting the variable changes both. It is not
+an independent timeout control for these two paths.
+
+Setting the enable or evidence variables is not a substitute for checking the
+acceptance reports or the current server capability. Video jobs require all
+video-specific gates and shared private storage. Image requests additionally
+require both image gates, the exact image and worker pins, all four image
+evidence flags, and the wired image route. Neither route has a CPU or host
+fallback. See [upscale jobs](upscale-jobs.md) for the distinct media contracts.
+
 ## Local CUDA Upscale
 
 | Variable | Purpose | Default |

@@ -9,7 +9,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund --cache /opt/relay/npm-cache &&
     sha256sum package-lock.json | cut -d' ' -f1 > /opt/relay/cache-lock-sha256 && \
     useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin renderer && \
     chmod -R a-w /opt/relay
-COPY bootstrap.py project_zip.py render.cjs gpu.cjs ./
+COPY bootstrap.py project_zip.py installed_project.py render.cjs gpu.cjs ./
 ENV HOME=/tmp/home XDG_CACHE_HOME=/tmp/cache NVIDIA_DRIVER_CAPABILITIES=graphics,utility,compute
 USER 10001:10001
 ENTRYPOINT ["/usr/bin/python3", "/opt/relay/bootstrap.py"]

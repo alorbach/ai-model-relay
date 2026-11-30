@@ -165,7 +165,6 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
       return true;
     }
     if (req.method !== 'POST') { fail(405, 'method_not_allowed'); return true; }
-    if (storageFault) { fail(503, 'blender_sandbox_unavailable'); return true; }
     if (!sandbox.availability().operational || !currentSettings().effective.timeout_cap_valid) { fail(503, 'blender_sandbox_unavailable'); return true; }
     const length = Number(req.headers['content-length']);
     if (req.headers['content-type'] !== 'application/json' || req.headers['transfer-encoding'] || !Number.isSafeInteger(length) || length < 2 || length > MAX_BODY) { fail(length > MAX_BODY ? 413 : 400, 'blender_request_invalid'); return true; }
@@ -190,7 +189,7 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
         catch { fail(503, 'blender_stream_storage_unavailable'); return true; }
         // Shutdown can finish while recovery is pending; do not create a late
         // preparing entry, source lease or scheduler job after it returns.
-        if (closing || storageFault) { fail(503, 'blender_sandbox_unavailable'); return true; }
+        if (closing) { fail(503, 'blender_sandbox_unavailable'); return true; }
       }
       // Take the administrator's settings once at admission. Queued jobs retain
       // this immutable snapshot when subsequent settings changes are saved.
@@ -207,11 +206,13 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
           if (existing.hash !== hash) fail(409, 'blender_idempotency_conflict');
           else {
             await existing.prepared;
-            if (existing.admissionFailure) fail(existing.admissionFailure.status, existing.admissionFailure.code);
+            if (closing) fail(503, 'blender_sandbox_unavailable');
+            else if (existing.admissionFailure) fail(existing.admissionFailure.status, existing.admissionFailure.code);
             else send(202, { success: true, job: manifest(existing), replayed: true });
           }
           return true;
         }
+        if (storageFault) { fail(503, 'blender_sandbox_unavailable'); return true; }
         if (Math.floor((normalized.frame_end - normalized.frame_start) / normalized.frame_step) + 1 > limits.max_frames) throw new Error('invalid');
         if (Array.from(jobs.values()).filter(j => !j.finishedAt).length >= MAX_JOBS || jobs.size >= 4096 || Array.from(jobs.values()).filter(j => j.ownerKey === ownerKey && !j.finishedAt).length >= 4) { fail(429, 'blender_queue_full'); return true; }
         // Insert before async disk/lease operations so concurrent retries see it.
@@ -352,6 +353,7 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
       const key = `${ownerKey}\n${body.request_id}`;
       const existing = jobs.get(keys.get(key));
       if (existing) { if (existing.hash !== hash) fail(409, 'blender_idempotency_conflict'); else send(202, { success: true, job: manifest(existing), replayed: true }); return true; }
+      if (storageFault) { fail(503, 'blender_sandbox_unavailable'); return true; }
       if (frames > limits.max_frames) throw new Error('invalid');
       if (Array.from(jobs.values()).filter(j => !j.finishedAt).length >= MAX_JOBS || jobs.size >= 4096 || Array.from(jobs.values()).filter(j => j.ownerKey === ownerKey && !j.finishedAt).length >= 4) { fail(429, 'blender_queue_full'); return true; }
       const frameReservation = frames * 2 * 1024 ** 2;

@@ -115,7 +115,7 @@ async function main() {
   if (!config || Object.keys(config).sort().join(',') !== 'address,paths') throw new Error('registry-gateway-config-invalid');
   const server = createRegistryGateway(config);
   // Bind only the private internal-interface address, never 0.0.0.0/::.
-  server.listen(8080, config.address);
+  server.listen(8080, config.address, () => process.stdout.write('{"ready":true}\n'));
   const timer = setTimeout(() => { server.closeAllConnections(); server.close(); }, 600000);
   server.on('close', () => clearTimeout(timer));
   process.once('SIGTERM', () => { server.closeAllConnections(); server.close(); });

@@ -17,6 +17,8 @@ const { createRenderUrlImportRoutes } = require('./render-url-import-routes');
 const { createBlenderRoutes, blenderConfigFromEnv } = require('./render-blender-routes');
 const { createEncodeRoutes, encodeConfigFromEnv } = require('./encode-coordinator-routes');
 const { createAsrRoutes, asrConfigFromEnv } = require('./asr-coordinator-routes');
+const { createUpscaleRoutes, upscaleConfigFromEnv } = require('./upscale-coordinator-routes');
+const { createUpscaleImageRoutes, imageUpscaleConfigFromEnv } = require('./upscale-image-routes');
 const { RenderStorageBudget } = require('./render-storage-budget');
 const { attachBridgeShutdown } = require('./bridge-shutdown');
 const security = require('./security');
@@ -141,7 +143,7 @@ function sseHeaders(origin = '') {
 	if (origin) {
 		headers['Access-Control-Allow-Origin'] = origin;
 		headers['Access-Control-Allow-Credentials'] = 'true';
-		headers['Access-Control-Allow-Headers'] = 'Content-Type, X-Alorbach-Bridge-Token, X-Alorbach-Request-Id, X-Alorbach-Job-Token, X-Alorbach-Request-Hash, X-Alorbach-Upscale-Payload, X-Alorbach-Encode-Payload';
+		headers['Access-Control-Allow-Headers'] = 'Content-Type, Prefer, X-Alorbach-Bridge-Token, X-Alorbach-Request-Id, X-Alorbach-Job-Token, X-Alorbach-Request-Hash, X-Alorbach-Upscale-Payload, X-Alorbach-Encode-Payload';
 		headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS';
 		headers['Access-Control-Allow-Private-Network'] = 'true';
 		headers.Vary = 'Origin';
@@ -397,7 +399,7 @@ function sendJson(res, statusCode, payload, origin, additionalHeaders = {}) {
 	if (origin) {
 		headers['Access-Control-Allow-Origin'] = origin;
 		headers['Access-Control-Allow-Credentials'] = 'true';
-		headers['Access-Control-Allow-Headers'] = 'Content-Type, X-Alorbach-Bridge-Token, X-Alorbach-Request-Id, X-Alorbach-Job-Token, X-Alorbach-Request-Hash, X-Alorbach-Upscale-Payload, X-Alorbach-Encode-Payload';
+		headers['Access-Control-Allow-Headers'] = 'Content-Type, Prefer, X-Alorbach-Bridge-Token, X-Alorbach-Request-Id, X-Alorbach-Job-Token, X-Alorbach-Request-Hash, X-Alorbach-Upscale-Payload, X-Alorbach-Encode-Payload';
 		headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS';
 		headers['Access-Control-Allow-Private-Network'] = 'true';
 		headers.Vary = 'Origin';
@@ -978,12 +980,16 @@ async function route(req, res, context) {
 		['/v1/relay/jobs/encode', '/v1/relay/jobs/encode/cancel'].includes(url.pathname);
 	if (!disabledLegacyEncode && await context.encodeRoutes.handle(req, res, url)) return;
 	if (await context.asrRoutes.handle(req, res, url)) return;
+	const legacyImageUpscale = req.method === 'POST' && url.pathname === '/v1/relay/jobs/upscale' &&
+		['image/png', 'image/jpeg', 'image/webp'].includes(String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase());
+	if (!legacyImageUpscale && await context.upscaleRoutes.handle(req, res, url)) return;
+	if (await context.imageUpscaleRoutes.handle(req, res, url)) return;
 	if (req.method === 'GET' && url.pathname === '/v1/relay/render/capabilities') {
 		if (rejectQueryToken(req, res, url, 'render capabilities')) return;
 		const pairedOrigin = requirePairing(req, res, bridgeSecurity);
 		if (!pairedOrigin) return;
 		if (url.search) { sendErrorJson(req, res, 400, { success: false, category: 'validation', message: 'Render capabilities accepts no query parameters.' }, pairedOrigin); return; }
-		sendJson(res, 200, { ...await context.renderCapabilities.snapshot(), blender_sandbox: context.blenderRoutes.availability(), encode_sandbox: context.encodeRoutes.availability(), asr_sandbox: context.asrRoutes.availability() }, pairedOrigin);
+		sendJson(res, 200, { ...await context.renderCapabilities.snapshot(), blender_sandbox: context.blenderRoutes.availability(), encode_sandbox: context.encodeRoutes.availability(), asr_sandbox: context.asrRoutes.availability(), upscale_sandbox: context.upscaleRoutes.availability(), image_upscale_sandbox: context.imageUpscaleRoutes.availability() }, pairedOrigin);
 		return;
 	}
 	if (req.method === 'OPTIONS') {
@@ -1811,7 +1817,9 @@ function createServer(options = {}) {
 	context.blenderRoutes = createBlenderRoutes({ config: options.blenderSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getBlenderSettings: () => context.relaySettings.settings().blender });
 	context.encodeRoutes = createEncodeRoutes({ config: options.encodeSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
 	context.asrRoutes = createAsrRoutes({ config: options.asrSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
-	renderStorageBudget.initializeWith(() => Promise.all([context.renderUploads.initializeStorage(), context.blenderRoutes.initializeStorage(), context.encodeRoutes.initializeStorage(), context.asrRoutes.initializeStorage()]));
+	context.upscaleRoutes = createUpscaleRoutes({ config: options.upscaleSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
+	context.imageUpscaleRoutes = createUpscaleImageRoutes({ config: options.imageUpscaleSandbox, jobManager: context.jobManager, security: context.security, requirePairing, getDefaultModel: () => context.relaySettings.settings().defaults.upscale });
+	renderStorageBudget.initializeWith(() => Promise.all([context.renderUploads.initializeStorage(), context.blenderRoutes.initializeStorage(), context.encodeRoutes.initializeStorage(), context.asrRoutes.initializeStorage(), context.upscaleRoutes.initializeStorage()]));
 	let initialRefreshTimer;
 	if (options.backgroundRefresh !== false) {
 		initialRefreshTimer = setTimeout(() => context.statusCache.refresh(), 1000);
@@ -1848,11 +1856,11 @@ function createServer(options = {}) {
 			clearTimeout(initialRefreshTimer);
 			server.close();
 			server.closeAllConnections();
-			shutdownPromise = Promise.all([context.blenderRoutes.close(), context.encodeRoutes.close(), context.asrRoutes.close(), context.renderUrlImports.close()]).then(() => context.renderUploads.close());
+			shutdownPromise = Promise.all([context.blenderRoutes.close(), context.encodeRoutes.close(), context.asrRoutes.close(), context.upscaleRoutes.close(), context.imageUpscaleRoutes.close(), context.renderUrlImports.close()]).then(() => context.renderUploads.close());
 		}
 		return shutdownPromise;
 	};
-	server.on('close', () => { Promise.all([context.blenderRoutes.close(), context.encodeRoutes.close(), context.asrRoutes.close(), context.renderUrlImports.close()]).then(() => context.renderUploads.close()).catch(() => {}); });
+	server.on('close', () => { Promise.all([context.blenderRoutes.close(), context.encodeRoutes.close(), context.asrRoutes.close(), context.upscaleRoutes.close(), context.imageUpscaleRoutes.close(), context.renderUrlImports.close()]).then(() => context.renderUploads.close()).catch(() => {}); });
 	server.on('listening', () => {
 		const address = server.address();
 		if (address && address.port) context.listenPort = address.port;
@@ -1869,6 +1877,8 @@ function startServer(options = {}) {
 		blenderSandbox: options.blenderSandbox !== undefined ? options.blenderSandbox : blenderConfigFromEnv(),
 		encodeSandbox: options.encodeSandbox !== undefined ? options.encodeSandbox : encodeConfigFromEnv(),
 		asrSandbox: options.asrSandbox !== undefined ? options.asrSandbox : asrConfigFromEnv(),
+		upscaleSandbox: options.upscaleSandbox !== undefined ? options.upscaleSandbox : upscaleConfigFromEnv(),
+		imageUpscaleSandbox: options.imageUpscaleSandbox !== undefined ? options.imageUpscaleSandbox : imageUpscaleConfigFromEnv(),
 		persistPairingFailures: options.persistPairingFailures !== false,
 	});
 	return new Promise((resolve, reject) => {

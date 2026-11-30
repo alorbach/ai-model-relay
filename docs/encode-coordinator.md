@@ -84,7 +84,13 @@ the actual byte count matches the encoder receipt. Failure/cancellation cannot
 expose a pending artifact. Only the final owner-bound download path is public.
 
 Status and all cancellation forms remain authenticated and accessible after a
-storage fault; new work and new artifact downloads fail closed. Downloads have
+storage fault. If an accepted request's 202 response was lost, an identical
+owner-bound retry still returns that existing job ID with `replayed: true` and
+does not acquire another pin or enqueue work; changed normalized payloads return
+409. Only owners with existing records enter this reconciliation path, subject
+to the same authentication, strict envelope, body size, reader and time limits.
+New work and new artifact downloads fail closed; a completely disabled endpoint
+continues returning 503 before reading a request body. Downloads have
 a 30-second response idle timeout (`config.downloadIdleTimeoutMs`, operator range
 10–120000 ms). Disconnects and idle expiry destroy their storage reader. Shutdown
 tracks the complete download operation from before asynchronous reader acquisition,

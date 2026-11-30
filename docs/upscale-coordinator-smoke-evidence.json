@@ -1,0 +1,48 @@
+{
+  "image_id": "sha256:cbb9b88f23033f05a8160db466a79841983095bad98468ba4dbab9eabb06a330",
+  "state": "passed",
+  "scope": "synthetic protocol and independent CPU verifier only; no production activation",
+  "cases": [
+    {
+      "scale": 2,
+      "audio": false,
+      "source_bytes": 1054,
+      "output_bytes": 1689,
+      "output_sha256": "83a91ca4507f198ed46cd184c036e6e9bca0b26c6378ed28eb7e2ff9c439ac57",
+      "independent_cpu_verifier": "passed",
+      "corrupt_result_rejected": true
+    },
+    {
+      "scale": 4,
+      "audio": false,
+      "source_bytes": 1054,
+      "output_bytes": 2383,
+      "output_sha256": "632b5880e403bddfa537d3cfb233c690b870535d51c77defb9391ca61fff4393",
+      "independent_cpu_verifier": "passed",
+      "corrupt_result_rejected": true
+    },
+    {
+      "scale": 2,
+      "audio": true,
+      "source_bytes": 28094,
+      "output_bytes": 28729,
+      "output_sha256": "f01ad29bbf0753895db22ee320f5fbb32c75604435f031bcfe6ecccb5a13c896",
+      "independent_cpu_verifier": "passed",
+      "corrupt_result_rejected": true
+    },
+    {
+      "scale": 4,
+      "audio": true,
+      "source_bytes": 28094,
+      "output_bytes": 29423,
+      "output_sha256": "45ee6d3ec047797aaf386f63ca87d2d98d1bcba917846ac49efdc3aa26fba7ea",
+      "independent_cpu_verifier": "passed",
+      "corrupt_result_rejected": true
+    }
+  ],
+  "coordinator": {
+    "state": "passed",
+    "protocol": "upload/202/poll/artifact/cleanup",
+    "output_bytes": 28729
+  }
+}

@@ -1,0 +1,9 @@
+# Separate image: the accepted video/CUDA image remains unchanged.
+# Docker requires a local tag for a config image ID. The documented build
+# procedure tags the exact ID and verifies it immediately before the build.
+# Execution accepts only the final image ID compiled into the JS adapter.
+FROM relay-upscale-image-base:cbb9b88f23033f05a8160db466a79841983095bad98468ba4dbab9eabb06a330
+USER 0:0
+# Build-only download, pinned by URL, byte count and SHA-256. Runtime is offline.
+RUN python -c "import hashlib,pathlib,urllib.request; p=pathlib.Path('/tmp/pillow-13.0.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl'); urllib.request.urlretrieve('https://files.pythonhosted.org/packages/36/46/f509b74787f40ce0627501089d630b2c741b63b244c1f40b640b3b01e181/pillow-13.0.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl',p); b=p.read_bytes(); assert len(b)==7140667 and hashlib.sha256(b).hexdigest()=='a625df9a2a5597fa5e5266e01aefc82604bb85d291e3547981e863560d75da6c'" && python -m pip install --no-index --no-deps --disable-pip-version-check /tmp/pillow-13.0.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl && rm /tmp/pillow-13.0.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl && python -m pip check
+USER 10001:10001

@@ -1,0 +1,808 @@
+{
+  "started_at": "2026-11-29T23:37:26.597Z",
+  "base_image": "docker.io/library/node@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1",
+  "gate": "closed",
+  "commands": [
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "version",
+        "--format",
+        "{{json .}}"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "image",
+        "ls",
+        "--filter",
+        "reference=relay-remotion-gpu-acceptance-8e63d25f-ed7f-4612-b7f7-58630a03b8c0:latest",
+        "--format",
+        "{{.Repository}}:{{.Tag}}"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "build",
+        "--quiet",
+        "--build-arg",
+        "NODE_IMAGE=docker.io/library/node@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1",
+        "--tag",
+        "relay-remotion-gpu-acceptance-8e63d25f-ed7f-4612-b7f7-58630a03b8c0:latest",
+        "-"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "stderr": "DEPRECATED: The legacy builder is deprecated and will be removed in a future release.\n            Install the buildx component to build images with BuildKit:\n            https://docs.docker.com/go/buildx/\n\n",
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "relay-remotion-gpu-acceptance-8e63d25f-ed7f-4612-b7f7-58630a03b8c0:latest"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "create",
+        "--interactive",
+        "--name",
+        "relay-remotion-gpu-acceptance-8e63d25f-ed7f-4612-b7f7-58630a03b8c0-diagnostic",
+        "--pull",
+        "never",
+        "--network",
+        "none",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--gpus",
+        "device=0",
+        "--cpus",
+        "2",
+        "--memory",
+        "5g",
+        "--memory-swap",
+        "5g",
+        "--pids-limit",
+        "256",
+        "--shm-size",
+        "128m",
+        "--ulimit",
+        "core=0",
+        "--ulimit",
+        "fsize=1073741824:1073741824",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=4g,mode=1777",
+        "--entrypoint",
+        "/usr/local/bin/node",
+        "sha256:18ef629d5abc7ad0c514c5a4be0aacbc16bbfb1d47f799a446b9468b9ac9d01e",
+        "-e",
+        "setInterval(()=>{},1000)"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "start",
+        "relay-remotion-gpu-acceptance-8e63d25f-ed7f-4612-b7f7-58630a03b8c0-diagnostic"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "inspect",
+        "relay-remotion-gpu-acceptance-8e63d25f-ed7f-4612-b7f7-58630a03b8c0-diagnostic"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "exec",
+        "relay-remotion-gpu-acceptance-8e63d25f-ed7f-4612-b7f7-58630a03b8c0-diagnostic",
+        "/usr/bin/chromium",
+        "--version"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "exec",
+        "relay-remotion-gpu-acceptance-8e63d25f-ed7f-4612-b7f7-58630a03b8c0-diagnostic",
+        "nvidia-smi",
+        "--query-gpu=name,driver_version",
+        "--format=csv,noheader"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "create",
+        "--interactive",
+        "--name",
+        "relay-remotion-4ff3349f-aa50-435b-8e6b-948fd514fd2b",
+        "--pull",
+        "never",
+        "--network",
+        "none",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--gpus",
+        "device=0",
+        "--cpus",
+        "2",
+        "--cpu-shares",
+        "128",
+        "--memory",
+        "5g",
+        "--memory-swap",
+        "5g",
+        "--pids-limit",
+        "256",
+        "--shm-size",
+        "128m",
+        "--ulimit",
+        "core=0",
+        "--ulimit",
+        "fsize=1073741824:1073741824",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=4g,mode=1777",
+        "--env",
+        "RELAY_REMOTION_MODE=probe",
+        "--env",
+        "RELAY_REMOTION_SETTINGS={}",
+        "--entrypoint",
+        "/usr/bin/python3",
+        "sha256:18ef629d5abc7ad0c514c5a4be0aacbc16bbfb1d47f799a446b9468b9ac9d01e",
+        "/opt/relay/bootstrap.py"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "start",
+        "--attach",
+        "--interactive",
+        "relay-remotion-4ff3349f-aa50-435b-8e6b-948fd514fd2b"
+      ],
+      "close_confirmed": true,
+      "exit_code": 1,
+      "stderr": "hardware-webgl-unavailable\nremotion-bootstrap-failed\n"
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "rm",
+        "--force",
+        "relay-remotion-4ff3349f-aa50-435b-8e6b-948fd514fd2b"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "create",
+        "--interactive",
+        "--name",
+        "relay-remotion-c2daa890-5af2-4ae6-bf13-b1f89c931791",
+        "--pull",
+        "never",
+        "--network",
+        "none",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--gpus",
+        "device=0",
+        "--cpus",
+        "2",
+        "--cpu-shares",
+        "128",
+        "--memory",
+        "5g",
+        "--memory-swap",
+        "5g",
+        "--pids-limit",
+        "256",
+        "--shm-size",
+        "128m",
+        "--ulimit",
+        "core=0",
+        "--ulimit",
+        "fsize=1073741824:1073741824",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=4g,mode=1777",
+        "--env",
+        "RELAY_REMOTION_MODE=render",
+        "--env",
+        "RELAY_REMOTION_SETTINGS={\"upload_id\":\"2ab34a9b-d936-4488-a686-5c924e2e4615\",\"composition_id\":\"HardwareTest\",\"props\":{},\"codec\":\"h264\",\"concurrency\":1,\"width\":128,\"height\":128,\"fps\":30,\"frames\":30}",
+        "--entrypoint",
+        "/usr/bin/python3",
+        "sha256:18ef629d5abc7ad0c514c5a4be0aacbc16bbfb1d47f799a446b9468b9ac9d01e",
+        "/opt/relay/bootstrap.py"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "start",
+        "--attach",
+        "--interactive",
+        "relay-remotion-c2daa890-5af2-4ae6-bf13-b1f89c931791"
+      ],
+      "close_confirmed": true,
+      "exit_code": 1,
+      "stderr": "\nadded 171 packages in 3s\nremotion-render-failed\nremotion-bootstrap-failed\n"
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "rm",
+        "--force",
+        "relay-remotion-c2daa890-5af2-4ae6-bf13-b1f89c931791"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "exec",
+        "--interactive",
+        "relay-remotion-gpu-acceptance-8e63d25f-ed7f-4612-b7f7-58630a03b8c0-diagnostic",
+        "/usr/local/bin/node"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "rm",
+        "--force",
+        "relay-remotion-gpu-acceptance-8e63d25f-ed7f-4612-b7f7-58630a03b8c0-diagnostic"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "rm",
+        "--force",
+        "relay-remotion-4ff3349f-aa50-435b-8e6b-948fd514fd2b"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "rm",
+        "--force",
+        "relay-remotion-c2daa890-5af2-4ae6-bf13-b1f89c931791"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "container",
+        "ls",
+        "--all",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "image",
+        "rm",
+        "--no-prune",
+        "relay-remotion-gpu-acceptance-8e63d25f-ed7f-4612-b7f7-58630a03b8c0:latest"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "daemon_mutation_uncertain": false
+    },
+    {
+      "args": [
+        "--host",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "image",
+        "ls",
+        "--filter",
+        "reference=relay-remotion-gpu-acceptance-8e63d25f-ed7f-4612-b7f7-58630a03b8c0:latest",
+        "--format",
+        "{{.Repository}}:{{.Tag}}"
+      ],
+      "close_confirmed": true,
+      "exit_code": 0,
+      "daemon_mutation_uncertain": false
+    }
+  ],
+  "results": {
+    "hardware_probe": {
+      "success": false,
+      "code": "remotion_sandbox_failed",
+      "termination_confirmed": true
+    },
+    "render": {
+      "success": false,
+      "code": "remotion_sandbox_failed",
+      "termination_confirmed": true
+    },
+    "output_bytes": 0,
+    "runner_availability": {
+      "configured": true,
+      "operational": false,
+      "registry_installation": "unavailable",
+      "gpu_webgl": "unvalidated",
+      "gpu_probe": null,
+      "gl": "angle-egl",
+      "software_fallback": false,
+      "explicit_host_mounts": false,
+      "user_configured_volumes": false,
+      "nvidia_runtime_driver_injection": true,
+      "gpu_memory_isolated": false,
+      "quarantined": false,
+      "max_concurrency": 2
+    },
+    "browser_diagnostics": [
+      {
+        "mode": "angle-egl",
+        "gpu": {
+          "devices": [
+            {
+              "vendorId": 0,
+              "deviceId": 0,
+              "vendorString": "Google Inc. (Mesa/X.org)",
+              "deviceString": "ANGLE (Mesa/X.org, llvmpipe (LLVM 15.0.6 256 bits), OpenGL ES 3.2 Mesa 22.3.6)",
+              "driverVendor": "Mesa",
+              "driverVersion": "22.3.6"
+            }
+          ],
+          "featureStatus": {
+            "2d_canvas": "enabled",
+            "direct_rendering_display_compositor": "disabled_off_ok",
+            "gpu_compositing": "enabled",
+            "multiple_raster_threads": "enabled_on",
+            "opengl": "enabled_on",
+            "rasterization": "enabled_force",
+            "raw_draw": "disabled_off_ok",
+            "skia_graphite": "disabled_off",
+            "trees_in_viz": "disabled_off",
+            "video_decode": "enabled",
+            "video_encode": "disabled_software",
+            "vulkan": "disabled_off",
+            "webgl": "enabled",
+            "webgpu": "enabled",
+            "webgpu_on_vk_via_gl_interop": "enabled",
+            "webnn": "disabled_off"
+          },
+          "auxAttributes": {
+            "amdSwitchable": false,
+            "canSupportThreadedTextureMailbox": false,
+            "directRenderingVersion": "",
+            "displayType": "ANGLE_OPENGL_EGL",
+            "glExtensions": "GL_AMD_performance_monitor GL_ANGLE_blob_cache GL_ANGLE_client_arrays GL_ANGLE_compressed_texture_etc GL_ANGLE_depth_texture GL_ANGLE_framebuffer_blit GL_ANGLE_framebuffer_multisample GL_ANGLE_get_serialized_context_string GL_ANGLE_get_tex_level_parameter GL_ANGLE_instanced_arrays GL_ANGLE_memory_size GL_ANGLE_program_binary_readiness_query GL_ANGLE_program_cache_control GL_ANGLE_renderability_validation GL_ANGLE_request_extension GL_ANGLE_robust_client_memory GL_ANGLE_shader_pixel_local_storage GL_ANGLE_shader_pixel_local_storage_coherent GL_ANGLE_stencil_texturing GL_ANGLE_texture_compression_dxt3 GL_ANGLE_texture_compression_dxt5 GL_ANGLE_texture_multisample GL_ANGLE_translated_shader_source GL_ARM_rgba8 GL_CHROMIUM_bind_generates_resource GL_CHROMIUM_bind_uniform_location GL_CHROMIUM_copy_texture GL_CHROMIUM_lose_context GL_EXT_blend_func_extended GL_EXT_blend_minmax GL_EXT_clear_texture GL_EXT_clip_control GL_EXT_color_buffer_float GL_EXT_color_buffer_half_float GL_EXT_compressed_ETC1_RGB8_sub_texture GL_EXT_debug_label GL_EXT_debug_marker GL_EXT_depth_clamp GL_EXT_discard_framebuffer GL_EXT_disjoint_timer_query GL_EXT_draw_buffers GL_EXT_draw_buffers_indexed GL_EXT_float_blend GL_EXT_frag_depth GL_EXT_instanced_arrays GL_EXT_map_buffer_range GL_EXT_memory_object GL_EXT_memory_object_fd GL_EXT_occlusion_query_boolean GL_EXT_polygon_offset_clamp GL_EXT_read_format_bgra GL_EXT_robustness GL_EXT_sRGB GL_EXT_sRGB_write_control GL_EXT_shader_framebuffer_fetch GL_EXT_shader_framebuffer_fetch_non_coherent GL_EXT_shadow_samplers GL_EXT_texture_border_clamp GL_EXT_texture_compression_bptc GL_EXT_texture_compression_dxt1 GL_EXT_texture_compression_rgtc GL_EXT_texture_compression_s3tc_srgb GL_EXT_texture_filter_anisotropic GL_EXT_texture_format_BGRA8888 GL_EXT_texture_norm16 GL_EXT_texture_rg GL_EXT_texture_sRGB_R8 GL_EXT_texture_sRGB_RG8 GL_EXT_texture_sRGB_decode GL_EXT_texture_shadow_lod GL_EXT_texture_type_2_10_10_10_REV GL_EXT_unpack_subimage GL_KHR_blend_equation_advanced GL_KHR_blend_equation_advanced_coherent GL_KHR_debug GL_KHR_parallel_shader_compile GL_KHR_robustness GL_KHR_texture_compression_astc_ldr GL_KHR_texture_compression_astc_sliced_3d GL_MESA_framebuffer_flip_y GL_NV_fence GL_NV_framebuffer_blit GL_NV_pack_subimage GL_NV_pixel_buffer_object GL_NV_read_depth GL_NV_read_stencil GL_NV_shader_noperspective_interpolation GL_OES_EGL_image GL_OES_EGL_image_external GL_OES_EGL_image_external_essl3 GL_OES_EGL_sync GL_OES_compressed_ETC1_RGB8_texture GL_OES_depth24 GL_OES_draw_buffers_indexed GL_OES_element_index_uint GL_OES_fbo_render_mipmap GL_OES_get_program_binary GL_OES_mapbuffer GL_OES_packed_depth_stencil GL_OES_required_internalformat GL_OES_rgb8_rgba8 GL_OES_sample_variables GL_OES_shader_multisample_interpolation GL_OES_standard_derivatives GL_OES_surfaceless_context GL_OES_texture_3D GL_OES_texture_border_clamp GL_OES_texture_float GL_OES_texture_float_linear GL_OES_texture_half_float GL_OES_texture_half_float_linear GL_OES_texture_npot GL_OES_texture_stencil8 GL_OES_texture_storage_multisample_2d_array GL_OES_vertex_array_object ",
+            "glImplementationParts": "(gl=egl-angle,angle=opengl)",
+            "glRenderer": "ANGLE (Mesa/X.org, llvmpipe (LLVM 15.0.6 256 bits), OpenGL ES 3.2 Mesa 22.3.6)",
+            "glResetNotificationStrategy": 33362,
+            "glVendor": "Google Inc. (Mesa/X.org)",
+            "glVersion": "OpenGL ES 3.0 (ANGLE 2.1 git hash: unknown hash)",
+            "glWsExtensions": "EGL_EXT_create_context_robustness EGL_KHR_create_context EGL_KHR_image_base EGL_KHR_gl_colorspace EGL_KHR_gl_texture_2D_image EGL_KHR_gl_texture_cubemap_image EGL_KHR_gl_texture_3D_image EGL_KHR_gl_renderbuffer_image EGL_KHR_get_all_proc_addresses EGL_KHR_fence_sync EGL_KHR_wait_sync EGL_ANGLE_create_context_webgl_compatibility EGL_CHROMIUM_create_context_bind_generates_resource EGL_KHR_swap_buffers_with_damage EGL_EXT_pixel_format_float EGL_KHR_surfaceless_context EGL_ANGLE_display_texture_share_group EGL_ANGLE_display_semaphore_share_group EGL_ANGLE_create_context_client_arrays EGL_ANGLE_program_cache_control EGL_ANGLE_robust_resource_initialization EGL_ANGLE_create_context_extensions_enabled EGL_ANDROID_blob_cache EGL_ANDROID_recordable EGL_ANGLE_create_context_backwards_compatible EGL_KHR_no_config_context EGL_KHR_create_context_no_error EGL_KHR_reusable_sync EGL_ANGLE_external_context_and_surface EGL_ANGLE_context_virtualization EGL_ANGLE_memory_usage_report EGL_ANGLE_create_context_passthrough_shaders ",
+            "glWsVendor": "Google Inc. (Mesa/X.org)",
+            "glWsVersion": "1.5 (ANGLE 2.1 git hash: unknown hash)",
+            "hardwareSupportsVulkan": false,
+            "inProcessGpu": false,
+            "initializationTime": 0.090057,
+            "isAsan": false,
+            "isClangCoverage": false,
+            "jpegDecodeAcceleratorSupported": false,
+            "maxMsaaSamples": "4",
+            "optimus": false,
+            "passthroughCmdDecoder": true,
+            "pixelShaderVersion": "3.00",
+            "processCrashCount": 0,
+            "sandboxed": false,
+            "skiaBackendType": "GaneshGL",
+            "subpixelFontRendering": true,
+            "targetCpuBits": 64,
+            "vertexShaderVersion": "3.00",
+            "visibilityCallbackCallCount": 0
+          }
+        },
+        "browser_flags": [
+          "--use-mock-keychain",
+          "--use-gl=angle",
+          "--use-angle=gl-egl",
+          "--disable-software-rasterizer"
+        ],
+        "hardware_guard_accepted": false,
+        "hardware_guard_error": "hardware-webgl-required"
+      },
+      {
+        "mode": "angle",
+        "gpu": {
+          "devices": [
+            {
+              "vendorId": 0,
+              "deviceId": 0,
+              "vendorString": "",
+              "deviceString": "",
+              "driverVendor": "",
+              "driverVersion": ""
+            }
+          ],
+          "featureStatus": {
+            "2d_canvas": "disabled_software",
+            "direct_rendering_display_compositor": "disabled_off_ok",
+            "gpu_compositing": "disabled_software",
+            "multiple_raster_threads": "disabled_off",
+            "opengl": "disabled_off",
+            "rasterization": "disabled_software",
+            "raw_draw": "disabled_off_ok",
+            "skia_graphite": "disabled_off",
+            "trees_in_viz": "disabled_off",
+            "video_decode": "disabled_software",
+            "video_encode": "disabled_software",
+            "vulkan": "disabled_off",
+            "webgl": "disabled_off",
+            "webgpu": "disabled_off",
+            "webgpu_on_vk_via_gl_interop": "disabled_off",
+            "webnn": "disabled_off"
+          },
+          "auxAttributes": {
+            "amdSwitchable": false,
+            "canSupportThreadedTextureMailbox": false,
+            "directRenderingVersion": "",
+            "displayType": "",
+            "glExtensions": "",
+            "glImplementationParts": "(gl=none,angle=none)",
+            "glRenderer": "",
+            "glResetNotificationStrategy": 0,
+            "glVendor": "",
+            "glVersion": "",
+            "glWsExtensions": "",
+            "glWsVendor": "",
+            "glWsVersion": "",
+            "hardwareSupportsVulkan": false,
+            "inProcessGpu": true,
+            "initializationTime": 0,
+            "isAsan": false,
+            "isClangCoverage": false,
+            "jpegDecodeAcceleratorSupported": false,
+            "maxMsaaSamples": "",
+            "optimus": false,
+            "passthroughCmdDecoder": false,
+            "pixelShaderVersion": "",
+            "processCrashCount": 0,
+            "sandboxed": false,
+            "skiaBackendType": "None",
+            "subpixelFontRendering": true,
+            "targetCpuBits": 64,
+            "vertexShaderVersion": "",
+            "visibilityCallbackCallCount": 0
+          }
+        },
+        "browser_flags": [
+          "--use-mock-keychain",
+          "--use-gl=angle",
+          "--disable-software-rasterizer"
+        ],
+        "hardware_guard_accepted": false,
+        "hardware_guard_error": "hardware-webgl-required"
+      },
+      {
+        "mode": "swangle",
+        "gpu": {
+          "devices": [
+            {
+              "vendorId": 65535,
+              "deviceId": 65535,
+              "vendorString": "Google Inc. (Google)",
+              "deviceString": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver-5.0.0)",
+              "driverVendor": "SwANGLE",
+              "driverVersion": "5.0.0"
+            }
+          ],
+          "featureStatus": {
+            "2d_canvas": "enabled",
+            "direct_rendering_display_compositor": "disabled_off_ok",
+            "gpu_compositing": "enabled",
+            "multiple_raster_threads": "enabled_on",
+            "opengl": "enabled_on",
+            "rasterization": "enabled_force",
+            "raw_draw": "disabled_off_ok",
+            "skia_graphite": "disabled_off",
+            "trees_in_viz": "disabled_off",
+            "video_decode": "enabled",
+            "video_encode": "disabled_software",
+            "vulkan": "disabled_off",
+            "webgl": "enabled",
+            "webgpu": "unavailable_software",
+            "webgpu_on_vk_via_gl_interop": "disabled_off",
+            "webnn": "disabled_off"
+          },
+          "auxAttributes": {
+            "amdSwitchable": false,
+            "canSupportThreadedTextureMailbox": false,
+            "directRenderingVersion": "",
+            "displayType": "ANGLE_SWIFTSHADER",
+            "glExtensions": "GL_AMD_performance_monitor GL_ANGLE_base_vertex_base_instance_shader_builtin GL_ANGLE_blob_cache GL_ANGLE_client_arrays GL_ANGLE_clip_cull_distance GL_ANGLE_compressed_texture_etc GL_ANGLE_copy_texture_3d GL_ANGLE_depth_texture GL_ANGLE_framebuffer_blit GL_ANGLE_framebuffer_multisample GL_ANGLE_get_image GL_ANGLE_get_serialized_context_string GL_ANGLE_get_tex_level_parameter GL_ANGLE_instanced_arrays GL_ANGLE_memory_object_flags GL_ANGLE_memory_size GL_ANGLE_multi_draw GL_ANGLE_pack_reverse_row_order GL_ANGLE_polygon_mode GL_ANGLE_program_binary_readiness_query GL_ANGLE_program_cache_control GL_ANGLE_read_only_depth_stencil_feedback_loops GL_ANGLE_relaxed_vertex_attribute_type GL_ANGLE_renderability_validation GL_ANGLE_request_extension GL_ANGLE_rgbx_internal_format GL_ANGLE_robust_client_memory GL_ANGLE_robust_fragment_shader_output GL_ANGLE_robust_resource_initialization GL_ANGLE_shader_pixel_local_storage GL_ANGLE_shader_pixel_local_storage_coherent GL_ANGLE_stencil_texturing GL_ANGLE_texture_compression_dxt3 GL_ANGLE_texture_compression_dxt5 GL_ANGLE_texture_multisample GL_ANGLE_texture_usage GL_ANGLE_translated_shader_source GL_ANGLE_vulkan_image GL_ANGLE_yuv_internal_format GL_APPLE_clip_distance GL_ARM_rgba8 GL_ARM_shader_framebuffer_fetch GL_CHROMIUM_bind_generates_resource GL_CHROMIUM_bind_uniform_location GL_CHROMIUM_copy_compressed_texture GL_CHROMIUM_copy_texture GL_CHROMIUM_lose_context GL_EXT_EGL_image_array GL_EXT_EGL_image_external_wrap_modes GL_EXT_EGL_image_storage GL_EXT_base_instance GL_EXT_blend_minmax GL_EXT_buffer_storage GL_EXT_clear_texture GL_EXT_clip_control GL_EXT_clip_cull_distance GL_EXT_color_buffer_float GL_EXT_color_buffer_half_float GL_EXT_compressed_ETC1_RGB8_sub_texture GL_EXT_conservative_depth GL_EXT_copy_image GL_EXT_debug_label GL_EXT_debug_marker GL_EXT_depth_clamp GL_EXT_discard_framebuffer GL_EXT_disjoint_timer_query GL_EXT_draw_buffers GL_EXT_draw_buffers_indexed GL_EXT_draw_elements_base_vertex GL_EXT_float_blend GL_EXT_frag_depth GL_EXT_instanced_arrays GL_EXT_map_buffer_range GL_EXT_memory_object GL_EXT_memory_object_fd GL_EXT_occlusion_query_boolean GL_EXT_polygon_offset_clamp GL_EXT_read_format_bgra GL_EXT_robustness GL_EXT_sRGB GL_EXT_sRGB_write_control GL_EXT_semaphore GL_EXT_semaphore_fd GL_EXT_separate_shader_objects GL_EXT_shader_framebuffer_fetch GL_EXT_shader_framebuffer_fetch_non_coherent GL_EXT_shader_non_constant_global_initializers GL_EXT_shader_texture_lod GL_EXT_shadow_samplers GL_EXT_texture_border_clamp GL_EXT_texture_compression_bptc GL_EXT_texture_compression_dxt1 GL_EXT_texture_compression_rgtc GL_EXT_texture_compression_s3tc_srgb GL_EXT_texture_filter_anisotropic GL_EXT_texture_format_BGRA8888 GL_EXT_texture_lod_bias GL_EXT_texture_mirror_clamp_to_edge GL_EXT_texture_rg GL_EXT_texture_sRGB_R8 GL_EXT_texture_sRGB_RG8 GL_EXT_texture_sRGB_decode GL_EXT_texture_shadow_lod GL_EXT_texture_storage GL_EXT_texture_type_2_10_10_10_REV GL_EXT_unpack_subimage GL_KHR_blend_equation_advanced GL_KHR_debug GL_KHR_robust_buffer_access_behavior GL_KHR_robustness GL_KHR_texture_compression_astc_ldr GL_NV_fence GL_NV_framebuffer_blit GL_NV_pack_subimage GL_NV_pixel_buffer_object GL_NV_polygon_mode GL_NV_read_depth GL_NV_read_depth_stencil GL_NV_read_stencil GL_NV_shader_noperspective_interpolation GL_OES_EGL_image GL_OES_EGL_image_external GL_OES_EGL_image_external_essl3 GL_OES_EGL_sync GL_OES_compressed_ETC1_RGB8_texture GL_OES_compressed_paletted_texture GL_OES_copy_image GL_OES_depth24 GL_OES_depth32 GL_OES_depth_texture GL_OES_depth_texture_cube_map GL_OES_draw_buffers_indexed GL_OES_draw_elements_base_vertex GL_OES_element_index_uint GL_OES_fbo_render_mipmap GL_OES_get_program_binary GL_OES_mapbuffer GL_OES_packed_depth_stencil GL_OES_required_internalformat GL_OES_rgb8_rgba8 GL_OES_sample_shading GL_OES_sample_variables GL_OES_shader_multisample_interpolation GL_OES_standard_derivatives GL_OES_surfaceless_context GL_OES_texture_3D GL_OES_texture_border_clamp GL_OES_texture_float GL_OES_texture_float_linear GL_OES_texture_half_float GL_OES_texture_half_float_linear GL_OES_texture_npot GL_OES_texture_stencil8 GL_OES_texture_storage_multisample_2d_array GL_OES_vertex_array_object GL_OES_vertex_half_float GL_OES_vertex_type_10_10_10_2 GL_OVR_multiview GL_OVR_multiview2 GL_QCOM_texture_lod_bias ",
+            "glImplementationParts": "(gl=egl-angle,angle=swiftshader)",
+            "glRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver-5.0.0)",
+            "glResetNotificationStrategy": 33362,
+            "glVendor": "Google Inc. (Google)",
+            "glVersion": "OpenGL ES 3.0 (ANGLE 2.1 git hash: unknown hash)",
+            "glWsExtensions": "EGL_EXT_create_context_robustness EGL_ANGLE_surface_orientation EGL_KHR_create_context EGL_KHR_image EGL_KHR_image_base EGL_EXT_image_gl_colorspace EGL_KHR_gl_colorspace EGL_KHR_gl_texture_2D_image EGL_KHR_gl_texture_cubemap_image EGL_KHR_gl_renderbuffer_image EGL_KHR_get_all_proc_addresses EGL_KHR_fence_sync EGL_KHR_wait_sync EGL_ANGLE_create_context_webgl_compatibility EGL_CHROMIUM_create_context_bind_generates_resource EGL_KHR_swap_buffers_with_damage EGL_EXT_pixel_format_float EGL_KHR_surfaceless_context EGL_ANGLE_display_texture_share_group EGL_ANGLE_display_semaphore_share_group EGL_ANGLE_create_context_client_arrays EGL_ANGLE_program_cache_control EGL_ANGLE_robust_resource_initialization EGL_ANGLE_create_context_extensions_enabled EGL_ANDROID_blob_cache EGL_ANDROID_recordable EGL_ANGLE_create_context_backwards_compatible EGL_KHR_no_config_context EGL_IMG_context_priority EGL_KHR_create_context_no_error EGL_KHR_reusable_sync EGL_EXT_buffer_age EGL_ANGLE_create_surface_swap_interval EGL_ANGLE_vulkan_image EGL_KHR_partial_update EGL_ANGLE_global_fence_sync EGL_ANGLE_memory_usage_report ",
+            "glWsVendor": "Google Inc. (Google)",
+            "glWsVersion": "1.5 (ANGLE 2.1 git hash: unknown hash)",
+            "hardwareSupportsVulkan": false,
+            "inProcessGpu": false,
+            "initializationTime": 0.035556,
+            "isAsan": false,
+            "isClangCoverage": false,
+            "jpegDecodeAcceleratorSupported": false,
+            "maxMsaaSamples": "4",
+            "optimus": false,
+            "passthroughCmdDecoder": true,
+            "pixelShaderVersion": "3.00",
+            "processCrashCount": 0,
+            "sandboxed": false,
+            "skiaBackendType": "GaneshGL",
+            "subpixelFontRendering": true,
+            "targetCpuBits": 64,
+            "vertexShaderVersion": "3.00",
+            "visibilityCallbackCallCount": 0
+          }
+        },
+        "browser_flags": [
+          "--use-mock-keychain",
+          "--use-gl=angle",
+          "--use-angle=swiftshader",
+          "--disable-software-rasterizer"
+        ],
+        "hardware_guard_accepted": false,
+        "hardware_guard_error": "hardware-webgl-required"
+      }
+    ],
+    "independent_output_verified": false,
+    "software_fallback_rejection_verified": true,
+    "independent_output_status": "not_run_no_render_artifact"
+  },
+  "cleanup": {
+    "containers_absent": true,
+    "cli_processes_closed": true,
+    "daemon_mutations_confirmed": true,
+    "owned_image_tag_removed": true
+  },
+  "runtime": {
+    "Client": {
+      "Version": "29.8.2",
+      "ApiVersion": "1.56",
+      "DefaultAPIVersion": "1.56",
+      "GitCommit": "7fc2dff",
+      "GoVersion": "go1.26.8",
+      "Os": "windows",
+      "Arch": "amd64",
+      "BuildTime": "Wed Sep 30 19:35:42 2026",
+      "Context": "default"
+    },
+    "Server": {
+      "Platform": {
+        "Name": "Docker Desktop 4.95.0 (242831)"
+      },
+      "Version": "29.8.2",
+      "ApiVersion": "1.56",
+      "MinAPIVersion": "1.40",
+      "Os": "linux",
+      "Arch": "amd64",
+      "Components": [
+        {
+          "Name": "Engine",
+          "Version": "29.8.2",
+          "Details": {
+            "ApiVersion": "1.56",
+            "Arch": "amd64",
+            "BuildTime": "Wed Sep 30 19:32:25 2026",
+            "Experimental": "false",
+            "GitCommit": "8af9fe3",
+            "GoVersion": "go1.26.8",
+            "KernelVersion": "6.6.87.2-microsoft-standard-WSL2",
+            "MinAPIVersion": "1.40",
+            "Module": "github.com/moby/moby/v2",
+            "ModuleVersion": "v2.0.0+unknown",
+            "Os": "linux"
+          }
+        },
+        {
+          "Name": "containerd",
+          "Version": "v2.3.6",
+          "Details": {
+            "GitCommit": "ee2735368117d2eb259779949d5e75cdafec9761"
+          }
+        },
+        {
+          "Name": "runc",
+          "Version": "1.5.1",
+          "Details": {
+            "GitCommit": "v1.5.1-0-g8f2685a4"
+          }
+        },
+        {
+          "Name": "docker-init",
+          "Version": "0.19.0",
+          "Details": {
+            "GitCommit": "de40ad0"
+          }
+        }
+      ],
+      "GitCommit": "8af9fe3",
+      "GoVersion": "go1.26.8",
+      "KernelVersion": "6.6.87.2-microsoft-standard-WSL2",
+      "BuildTime": "2026-09-30T19:32:25.000000000+00:00"
+    }
+  },
+  "source_sha256": {
+    "package.json": "983bdf476512d4af369795ac50c02fde66e1c31a53d3b70ab6fd4819faa7d58f",
+    "package-lock.json": "8df7fed0d7794d42877b12c2a43992529602b4b522c1059bf9b999ae3a6f610e",
+    "bootstrap.py": "3bbe2bbd2137e753c2cf58cfe7869795ea3f186ab5d2b04fef0fd7ad3cd52586",
+    "project_zip.py": "2d0e80f626e691959c2de9b77d624fe22bb552aa318c896f340fb794a96eb0c0",
+    "installed_project.py": "3ad5d2b3c2f669a1447dfeb1783791b4bbfff4630e471254078fd39ff4dbbc62",
+    "render.cjs": "bf8b01afdbaaa22ccd262333318f8c1a06434b407d37ecb50c9f051cbf8db811",
+    "gpu.cjs": "407b8217711867320a1cf23b41711bb8d9e183ff21e5bec30fb9f13e59c566b5",
+    "Dockerfile": "b5206de0a8eb5e33d82f19c454194bdc95f25a053d25df3a07594247ba375f74"
+  },
+  "test_image_changes": [
+    "Digest-pinned official Node base",
+    "Add FFmpeg only for separate offline output verification"
+  ],
+  "image_id": "sha256:18ef629d5abc7ad0c514c5a4be0aacbc16bbfb1d47f799a446b9468b9ac9d01e",
+  "sandbox": {
+    "image": "sha256:18ef629d5abc7ad0c514c5a4be0aacbc16bbfb1d47f799a446b9468b9ac9d01e",
+    "network_mode": "none",
+    "networks": [
+      "none"
+    ],
+    "privileged": false,
+    "cap_drop": [
+      "ALL"
+    ],
+    "mounts": [],
+    "read_only": true,
+    "user": "10001:10001",
+    "gpu_requests": [
+      {
+        "Driver": "",
+        "Count": 0,
+        "DeviceIDs": [
+          "0"
+        ],
+        "Capabilities": [
+          [
+            "gpu"
+          ]
+        ],
+        "Options": {}
+      }
+    ]
+  },
+  "browser_version": "Chromium 156.0.8078.114 built on Debian GNU/Linux 12 (bookworm)",
+  "nvidia": {
+    "available": true,
+    "value": "NVIDIA GeForce RTX 3060, 617.14"
+  },
+  "fixture": {
+    "width": 128,
+    "height": 128,
+    "fps": 30,
+    "frames": 30,
+    "duration_seconds": 1,
+    "project_sha256": "1ae9c88dd8880d1ab0632c5324258c65b36ca0f8916f66d289f68e4b6c276742"
+  },
+  "image_retention": "Pinned base, other tags and shared build-cache layers retained; no ID/force/prune image removal.",
+  "completed_at": "2026-11-29T23:38:46.765Z",
+  "hardware_acceptance": false,
+  "evidence_enrichment": "Software-rejection classification and no-artifact verifier status derived from the recorded run after cleanup; no additional GPU run."
+}

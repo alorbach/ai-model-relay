@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 from project_zip import extract_project
+from installed_project import extract_installed
 
 MAX_INPUT = 64 * 1024 * 1024
 
@@ -17,6 +18,17 @@ def main():
     # Probe receives no project bytes and invokes only immutable image code.
     if os.environ.get('RELAY_REMOTION_MODE') == 'probe':
         subprocess.run(['/usr/local/bin/node', '/opt/relay/gpu.cjs'], check=True)
+        return
+    if os.environ.get('RELAY_REMOTION_MODE') == 'installed':
+        extract_installed(sys.stdin.buffer, '/tmp/project')
+        Path('/tmp/project/public').mkdir(exist_ok=True)
+        env = {'PATH': '/usr/local/bin:/usr/bin:/bin', 'HOME': '/tmp/home',
+               'XDG_CACHE_HOME': '/tmp/cache',
+               'NVIDIA_DRIVER_CAPABILITIES': 'graphics,utility,compute',
+               'RELAY_REMOTION_SETTINGS': os.environ['RELAY_REMOTION_SETTINGS']}
+        subprocess.run(['/usr/local/bin/node', '/opt/relay/render.cjs'],
+                       cwd='/tmp/project', env=env, stdout=sys.stdout.buffer,
+                       stderr=sys.stderr.buffer, check=True)
         return
     archive = Path('/tmp/project.zip')
     size = 0
@@ -54,10 +66,13 @@ def install_offline(env):
         os.chmod(directory, 0o700)
         for filename in files:
             os.chmod(os.path.join(directory, filename), 0o600)
+    for kind in ('user', 'global'):
+        with Path('/tmp/relay-npm-' + kind + 'rc').open('x'):
+            pass
     subprocess.run([
         '/usr/local/bin/npm', 'ci', '--offline', '--ignore-scripts',
         '--no-audit', '--no-fund', '--update-notifier=false',
-        '--userconfig=/dev/null', '--globalconfig=/dev/null',
+        '--userconfig=/tmp/relay-npm-userrc', '--globalconfig=/tmp/relay-npm-globalrc',
         '--cache=/tmp/npm-cache', '--registry=https://registry.npmjs.org/',
     ], cwd='/tmp/project', env=env, stdout=sys.stderr, check=True)
 

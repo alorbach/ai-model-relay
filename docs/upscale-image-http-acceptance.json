@@ -1,0 +1,415 @@
+{
+  "timestamp": "2026-11-30T00:04:01.048Z",
+  "image_id": "sha256:a38632ca301d717677eecff746d5b07a026a50857e580831b91552d95d37456d",
+  "worker_sha256": "88ab0eef3fb1dfd938ff49d96f26089411a3541ad39dcc0460195ca0f97afa9b",
+  "real_relay_started": false,
+  "production_settings_changed": false,
+  "isolated_http_server": true,
+  "signed_header_contract": "opaque job-token/request-hash round-trip; same contract as existing synchronous endpoint, no new cryptographic signature verification",
+  "synthetic_fixture_generation": {
+    "commands": [
+      {
+        "operation": "create",
+        "exit_code": 0,
+        "signal": null,
+        "error": null
+      },
+      {
+        "operation": "start",
+        "exit_code": 0,
+        "signal": null,
+        "error": null
+      },
+      {
+        "operation": "inspect",
+        "exit_code": 0,
+        "signal": null,
+        "error": null
+      },
+      {
+        "operation": "rm",
+        "exit_code": 0,
+        "signal": null,
+        "error": null
+      },
+      {
+        "operation": "ls",
+        "exit_code": 0,
+        "signal": null,
+        "error": null
+      }
+    ],
+    "termination_confirmed": true
+  },
+  "cases": [
+    {
+      "name": "http-png-x2",
+      "state": "passed",
+      "duration_ms": 4223,
+      "http_status": 200,
+      "artifact_status": 200,
+      "different_token_artifact_status": 404,
+      "artifact_sha256": "0c9014810932f79513f0d1e1d1c7b27f9232d615fffe4238bee19204b7fa5499",
+      "output": {
+        "width": 34,
+        "height": 28,
+        "mime_type": "image/png",
+        "byte_size": 2033,
+        "checksum": "0c9014810932f79513f0d1e1d1c7b27f9232d615fffe4238bee19204b7fa5499"
+      },
+      "provenance": {
+        "model_id": "model-relay:local-upscale:realesrgan-x2plus",
+        "model_version": "pinned-offline-realesrgan",
+        "weight_checksum": "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb",
+        "native_scale": 2,
+        "model_class": "real_world",
+        "cuda_device": "NVIDIA GeForce RTX 3060",
+        "precision": "fp16",
+        "tile": 128,
+        "downsampler": "none",
+        "processing_started_at": "2026-11-30T00:04:03.326290+00:00",
+        "processing_finished_at": "2026-11-30T00:04:04.446340+00:00"
+      },
+      "termination_confirmed": true
+    },
+    {
+      "name": "http-png-x4",
+      "state": "passed",
+      "duration_ms": 2894,
+      "http_status": 200,
+      "artifact_status": 200,
+      "different_token_artifact_status": 404,
+      "artifact_sha256": "b27204afb1812ab9f15e04639b01fcbb621c35e4aa55a506b324a430845c8533",
+      "output": {
+        "width": 68,
+        "height": 56,
+        "mime_type": "image/png",
+        "byte_size": 6321,
+        "checksum": "b27204afb1812ab9f15e04639b01fcbb621c35e4aa55a506b324a430845c8533"
+      },
+      "provenance": {
+        "model_id": "model-relay:local-upscale:realesrgan-x4plus",
+        "model_version": "pinned-offline-realesrgan",
+        "weight_checksum": "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1",
+        "native_scale": 4,
+        "model_class": "real_world",
+        "cuda_device": "NVIDIA GeForce RTX 3060",
+        "precision": "fp16",
+        "tile": 128,
+        "downsampler": "none",
+        "processing_started_at": "2026-11-30T00:04:06.643505+00:00",
+        "processing_finished_at": "2026-11-30T00:04:07.488185+00:00"
+      },
+      "termination_confirmed": true
+    },
+    {
+      "name": "http-jpeg-x2",
+      "state": "passed",
+      "duration_ms": 2787,
+      "http_status": 200,
+      "artifact_status": 200,
+      "different_token_artifact_status": 404,
+      "artifact_sha256": "e6c9206b2e63be947424c555bca16aa872e9ed7db878ff42521225b4848e4982",
+      "output": {
+        "width": 34,
+        "height": 28,
+        "mime_type": "image/png",
+        "byte_size": 2080,
+        "checksum": "e6c9206b2e63be947424c555bca16aa872e9ed7db878ff42521225b4848e4982"
+      },
+      "provenance": {
+        "model_id": "model-relay:local-upscale:realesrgan-x2plus",
+        "model_version": "pinned-offline-realesrgan",
+        "weight_checksum": "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb",
+        "native_scale": 2,
+        "model_class": "real_world",
+        "cuda_device": "NVIDIA GeForce RTX 3060",
+        "precision": "fp16",
+        "tile": 128,
+        "downsampler": "none",
+        "processing_started_at": "2026-11-30T00:04:09.504930+00:00",
+        "processing_finished_at": "2026-11-30T00:04:10.287516+00:00"
+      },
+      "termination_confirmed": true
+    },
+    {
+      "name": "http-jpeg-x4",
+      "state": "passed",
+      "duration_ms": 2889,
+      "http_status": 200,
+      "artifact_status": 200,
+      "different_token_artifact_status": 404,
+      "artifact_sha256": "f1f9c7b38d5c47816b384d90a07bc48d9ba1e4361bfc6eac8e57a2ccd1ce9452",
+      "output": {
+        "width": 68,
+        "height": 56,
+        "mime_type": "image/png",
+        "byte_size": 6270,
+        "checksum": "f1f9c7b38d5c47816b384d90a07bc48d9ba1e4361bfc6eac8e57a2ccd1ce9452"
+      },
+      "provenance": {
+        "model_id": "model-relay:local-upscale:realesrgan-x4plus",
+        "model_version": "pinned-offline-realesrgan",
+        "weight_checksum": "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1",
+        "native_scale": 4,
+        "model_class": "real_world",
+        "cuda_device": "NVIDIA GeForce RTX 3060",
+        "precision": "fp16",
+        "tile": 128,
+        "downsampler": "none",
+        "processing_started_at": "2026-11-30T00:04:12.424446+00:00",
+        "processing_finished_at": "2026-11-30T00:04:13.227909+00:00"
+      },
+      "termination_confirmed": true
+    },
+    {
+      "name": "http-webp-x2",
+      "state": "passed",
+      "duration_ms": 2873,
+      "http_status": 200,
+      "artifact_status": 200,
+      "different_token_artifact_status": 404,
+      "artifact_sha256": "a173465904751a513dc34f3cf800c3bb6e80d2477763c5653e786fced10454ad",
+      "output": {
+        "width": 34,
+        "height": 28,
+        "mime_type": "image/png",
+        "byte_size": 2034,
+        "checksum": "a173465904751a513dc34f3cf800c3bb6e80d2477763c5653e786fced10454ad"
+      },
+      "provenance": {
+        "model_id": "model-relay:local-upscale:realesrgan-x2plus",
+        "model_version": "pinned-offline-realesrgan",
+        "weight_checksum": "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb",
+        "native_scale": 2,
+        "model_class": "real_world",
+        "cuda_device": "NVIDIA GeForce RTX 3060",
+        "precision": "fp16",
+        "tile": 128,
+        "downsampler": "none",
+        "processing_started_at": "2026-11-30T00:04:15.223800+00:00",
+        "processing_finished_at": "2026-11-30T00:04:15.994282+00:00"
+      },
+      "termination_confirmed": true
+    },
+    {
+      "name": "http-webp-x4",
+      "state": "passed",
+      "duration_ms": 2802,
+      "http_status": 200,
+      "artifact_status": 200,
+      "different_token_artifact_status": 404,
+      "artifact_sha256": "86298fa65d532caabb988a23c170f9243dbb16318d02c0b5700fdbcd288f7080",
+      "output": {
+        "width": 68,
+        "height": 56,
+        "mime_type": "image/png",
+        "byte_size": 6177,
+        "checksum": "86298fa65d532caabb988a23c170f9243dbb16318d02c0b5700fdbcd288f7080"
+      },
+      "provenance": {
+        "model_id": "model-relay:local-upscale:realesrgan-x4plus",
+        "model_version": "pinned-offline-realesrgan",
+        "weight_checksum": "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1",
+        "native_scale": 4,
+        "model_class": "real_world",
+        "cuda_device": "NVIDIA GeForce RTX 3060",
+        "precision": "fp16",
+        "tile": 128,
+        "downsampler": "none",
+        "processing_started_at": "2026-11-30T00:04:18.085724+00:00",
+        "processing_finished_at": "2026-11-30T00:04:18.873141+00:00"
+      },
+      "termination_confirmed": true
+    },
+    {
+      "name": "http-cancel",
+      "state": "passed",
+      "foreign_cancel_status": 404,
+      "cancel_status": 200,
+      "completion_status": 409,
+      "artifact_status": 404,
+      "termination_confirmed": true
+    }
+  ],
+  "commands": [
+    {
+      "operation": "create",
+      "exit_code": 0,
+      "signal": null,
+      "name": "relay-upscale-image-8562ceb9-23a6-4100-aa9f-7b69d8abcba7"
+    },
+    {
+      "operation": "start",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "inspect",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "rm",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "ls",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "create",
+      "exit_code": 0,
+      "signal": null,
+      "name": "relay-upscale-image-ef3f310b-7f4c-41b4-975b-5831d578d522"
+    },
+    {
+      "operation": "start",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "inspect",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "rm",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "ls",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "create",
+      "exit_code": 0,
+      "signal": null,
+      "name": "relay-upscale-image-27116cd1-4823-4c89-98c4-7a5e18b5418a"
+    },
+    {
+      "operation": "start",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "inspect",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "rm",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "ls",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "create",
+      "exit_code": 0,
+      "signal": null,
+      "name": "relay-upscale-image-a20c5711-72ab-46c0-ad5f-4a83701b6abc"
+    },
+    {
+      "operation": "start",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "inspect",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "rm",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "ls",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "create",
+      "exit_code": 0,
+      "signal": null,
+      "name": "relay-upscale-image-4521ad1a-da6a-42e1-9d6d-379adb148025"
+    },
+    {
+      "operation": "start",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "inspect",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "rm",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "ls",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "create",
+      "exit_code": 0,
+      "signal": null,
+      "name": "relay-upscale-image-58ab9786-c740-49a5-b2e4-9c8cf1b3ebc2"
+    },
+    {
+      "operation": "start",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "inspect",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "rm",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "ls",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "create",
+      "exit_code": 0,
+      "signal": null,
+      "name": "relay-upscale-image-a9fd780e-51a3-4de0-9fc9-b1a79dc21064"
+    },
+    {
+      "operation": "start",
+      "exit_code": null,
+      "signal": "SIGKILL"
+    },
+    {
+      "operation": "rm",
+      "exit_code": 0,
+      "signal": null
+    },
+    {
+      "operation": "ls",
+      "exit_code": 0,
+      "signal": null
+    }
+  ],
+  "state": "passed"
+}

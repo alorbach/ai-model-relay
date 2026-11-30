@@ -389,19 +389,45 @@ const rejectQuota = promise => assert.rejects(promise, error => error.code === '
         return true;
       },
     };
+    const replayUploadId = crypto.randomUUID();
+    const replayPayload = { upload_id: replayUploadId, input_type: 'python' };
+    let controlPins = 0;
+    const faultBudget = new RenderStorageBudget();
+    faultBudget.initializeWith(() => Promise.resolve());
     const faultRoutes = createBlenderRoutes({
       config: { enabled: true, labTrustedPythonOnly: true, dockerExecutable: process.execPath, imageId: 'sha256:' + 'a'.repeat(64),
         artifactRoot: path.join(temporary, 'fault-controls'), artifactPrivateRootConfirmed: true },
-      jobManager: controlManager, security: {}, requirePairing: () => owner.origin,
-      uploads: { pin: async () => ({ sizeBytes: 256 * 1024 ** 2 + 1, release: async () => { throw new Error('lease cleanup failed'); } }) },
+      jobManager: controlManager, storageBudget: faultBudget, security: {}, requirePairing: () => owner.origin,
+      uploads: { pin: async ({ id }) => {
+        controlPins++;
+        if (id === replayUploadId) return { sizeBytes: 1, release: async () => {} };
+        return { sizeBytes: 256 * 1024 ** 2 + 1, release: async () => { throw new Error('lease cleanup failed'); } };
+      } },
     });
-    const controlled = [await callRoute('running-control', 'POST', prefix, faultRoutes), await callRoute('queued-control', 'POST', prefix, faultRoutes)];
+    const controlled = [await callRoute('running-control', 'POST', prefix, faultRoutes), await callRoute('queued-control', 'POST', prefix, faultRoutes),
+      await callRoute('stream-control', 'POST', prefix, faultRoutes, replayPayload)];
+    const controlStore = await faultRoutes.initializeStorage();
     assert(controlled.every(result => result.status === 202));
     const failedPreparation = await callRoute('cause-fault', 'POST', prefix, faultRoutes, { upload_id: crypto.randomUUID(), input_type: 'python' });
     assert.equal(failedPreparation.status, 413);
     assert.equal((await callRoute('new-after-fault', 'POST', prefix, faultRoutes)).status, 503);
+    assert.equal((await callRoute('new-stream-after-fault', 'POST', prefix, faultRoutes, replayPayload)).status, 503);
+    const pinsAtFault = controlPins;
     for (const [index, result] of controlled.entries()) {
       const statusUrl = result.body.job.status_url;
+      const requestId = ['running-control', 'queued-control', 'stream-control'][index];
+      const payload = index === 2 ? replayPayload : { script: 'pass', frames: 1 };
+      const replay = await callRoute(requestId, 'POST', prefix, faultRoutes, payload);
+      assert.equal(replay.status, 202, 'known identical request must replay after a storage fault');
+      assert.equal(replay.body.replayed, true);
+      assert.equal(replay.body.job.id, result.body.job.id);
+      assert.equal(controlPins, pinsAtFault, 'replay must not acquire another source lease');
+      assert.equal(completions.size, 3 - index, 'replay must not enqueue another job');
+      const conflictPayload = index === 2 ? { ...payload, frame_end: 2 } : { ...payload, script: 'different' };
+      assert.equal((await callRoute(requestId, 'POST', prefix, faultRoutes, conflictPayload)).status, 409);
+      const foreignReplay = await callRoute(requestId, 'POST', prefix, faultRoutes, payload, 'other');
+      assert.equal(foreignReplay.status, 503, 'foreign owner cannot obtain an existing manifest');
+      assert.equal(foreignReplay.body.job, undefined);
       assert.equal((await callRoute('', 'GET', statusUrl, faultRoutes)).status, 200);
       assert.equal((await callRoute('', 'GET', statusUrl, faultRoutes, undefined, 'other')).status, 404);
       assert.equal((await callRoute('', 'DELETE', statusUrl, faultRoutes, undefined, 'other')).status, 404);
@@ -410,9 +436,10 @@ const rejectQuota = promise => assert.rejects(promise, error => error.code === '
         : await callRoute('', 'POST', result.body.job.cancel_url, faultRoutes, {});
       assert.equal(cancel.body.cancel_requested, true);
     }
-    assert.equal(cancelled, 2);
+    assert.equal(cancelled, 3);
     assert.equal(controlManager.running.size + controlManager.queue.length, 0);
     await assert.rejects(faultRoutes.close(), /storage lease cleanup is unconfirmed/);
+    await controlStore.close();
 
     // Another admission can discover a storage fault while this request waits
     // for either pinning or root initialization. Recheck before enqueue and

@@ -33,11 +33,60 @@ This application check does not prove Docker's network or host isolation.
 The installer extracts the existing bounded project format inside its container,
 validates and rebases the lock, and runs an absolute npm executable with a clean
 environment, disabled lifecycle scripts, disabled audit/fund calls and no retry.
+Uploaded projects and dependency packages always run with `--ignore-scripts`.
+Packages that require install/postinstall scripts, native compilation, or
+downloaded binaries are consequently unsupported unless their required assets
+already exist in the verified package/image. The lane does not silently enable
+scripts or broaden network access to make such projects work. npm receives two
+distinct, exclusively created empty user/global config files; using `/dev/null`
+for both config levels fails with current npm's duplicate-config protection.
 It rejects `npm-shrinkwrap.json` case-insensitively in archive path components
 before extraction and checks the root again before rebasing, so npm cannot
 prefer a separate lockfile over the validated package-lock.
-It exports only a constant success record. There is no project archive transfer
-or renderer handoff yet.
+By default it emits no project contents. The experimental orchestrator enables
+`RELAY_REGISTRY_EXPORT=1` to stream installed files through the regular-file
+handoff below; installation subprocess output is discarded.
+
+`src/remotion-registry-sandbox.js` is an explicit `developmentEnabled` harness,
+never an operational backend. Each invocation creates unique internal and
+external bridge networks, attaches only the gateway to the external network,
+uses pinned image IDs, sets forwarding/IPv6 sysctls, disables installer DNS with
+an explicit loopback resolver, and bounds CPU, memory/swap, processes, tmpfs,
+file sizes, input/output, logs and duration. It inspects configured network
+memberships, image IDs and major resource/security settings. Gateway readiness
+is emitted only after its own forwarding checks and successful private bind.
+Unexpected gateway exit cancels installation. Container removal and absence
+checks precede network removal and absence checks on all exit paths. CLI or
+cleanup uncertainty quarantines this lane for the lifetime of the instance.
+
+These checks do **not** establish deployment isolation. In particular, an
+explicit `--dns 127.0.0.1` is not proof that Docker's embedded resolver cannot
+be used, and the `--internal` flag is not a substitute for the required direct
+TCP/UDP/host/IPv6 probes. No firewall privilege or unrestricted fallback is
+used. This development harness must not receive production user work; it is
+provided to run the acceptance protocol with disposable fixtures. Process
+restart does not preserve its in-memory quarantine. Before a restart after
+daemon interruption, an operator must inventory/remove any `relay-registry-*`
+containers/networks; the public lane remains unavailable throughout.
+
+`sandbox/remotion/installed_project.py` exports/receives a versioned,
+uncompressed stream of bounded JSON file headers and exact file bytes. The
+host relays these bytes without extraction. The importer runs only inside a
+fresh, offline render container and requires a previously absent destination;
+it rejects traversal, absolute/noncanonical paths, duplicate paths, prefix
+collisions, unknown record fields, nonregular record types, invalid sizes,
+missing/truncated footers and trailing bytes. It limits individual files to
+64 MiB, total bytes to 1 GiB and file count to 30,000. A separate cumulative
+30,000-directory budget is charged before creating any implicit parent paths.
+Export also bounds
+directory entries and rejects symlinks, hardlinks and special files; generated
+`node_modules/.bin` alias directories are omitted. Execute permission is the
+only transferred permission bit. UID/GID, arbitrary modes and links have no
+representation. A fresh bootstrap `installed` mode consumes this format and
+renders without running npm. This mode is not exposed through HTTP or the
+existing sandbox runner. A trusted caller must validate/derive the tarball
+allowlist with `prepareInstallation` before invoking the experimental harness;
+the installer independently validates its actual project lock.
 
 Build either Dockerfile from the repository root with `NODE_IMAGE` set to a
 verified digest-pinned Linux Node image. Record final immutable image IDs; a
@@ -55,16 +104,18 @@ CPU/memory/PIDs/file sizes and a whole-job deadline. Do not expose/publish a
 gateway port. The installer must have no other network, usable DNS or IPv6
 egress. No host process may execute the installer against user data.
 
-Remaining mandatory work: implement and verify network orchestration and
+Remaining mandatory work: verify real network orchestration and
 cleanup/quarantine on every exit path; demonstrate direct TCP/UDP, DNS, host and
 IPv6 bypass prevention on the target Docker engine; test fixed-origin TLS/DNS
-and integrity failures with controlled endpoints; and implement bounded,
-validated transfer into a fresh `--network none` renderer. Until every required
+and integrity failures with controlled endpoints; and integrate/verify bounded
+transfer into a fresh `--network none` renderer. Until every required
 acceptance result exists, keep the public runner fail-closed.
 
 Run component tests explicitly with:
 
 ```text
 node test/remotion-registry.test.js
+node test/remotion-registry-sandbox.test.js
 python -B test/remotion-registry.test.py
+python -B test/remotion-transfer.test.py
 ```

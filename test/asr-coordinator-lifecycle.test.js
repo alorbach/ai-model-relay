@@ -18,7 +18,10 @@ async function harness() {
   const config = { enabled: true, imageId, artifactRoot: root, artifactPrivateRootConfirmed: true,
     validationEvidence: { image_id: imageId, cuda_asr_verified: true, word_timestamps_verified: true, cancellation_removal_verified: true } };
   const security = { normalizeOrigin: value => value, getPairing: () => true };
-  const requirePairing = req => req.headers.origin === origin && req.headers['x-alorbach-bridge-token'] === 'owner' ? origin : null;
+  const requirePairing = (req, res) => {
+    if (req.headers.origin === origin && ['owner', 'other'].includes(req.headers['x-alorbach-bridge-token'])) return origin;
+    res.writeHead(403); res.end('{}'); return null;
+  };
   const uploads = { async pin() { return { sizeBytes: 1, open: async () => Readable.from([Buffer.from('a')]), release: async () => {} }; } };
   const sandbox = { availability: () => ({ configured: true }), async run(settings, session, input) {
     for await (const _ of input) {}
@@ -41,11 +44,11 @@ async function harness() {
     catch (error) { res.destroy(error); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  function call(url, method = 'GET', body) {
-    const bytes = body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0);
+  function call(url, method = 'GET', body, token = 'owner') {
+    const bytes = Buffer.isBuffer(body) ? body : body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0);
     const result = new Promise((resolve, reject) => {
       const req = http.request({ host: '127.0.0.1', port: server.address().port, path: url, method,
-        headers: { Origin: origin, 'X-Alorbach-Bridge-Token': 'owner', 'Content-Type': 'application/json', 'Content-Length': bytes.length } }, res => {
+        headers: { Origin: origin, 'X-Alorbach-Bridge-Token': token, 'Content-Type': 'application/json', 'Content-Length': bytes.length } }, res => {
         const parts = []; res.on('data', chunk => parts.push(chunk)); res.on('error', reject);
         res.on('end', () => { const data = Buffer.concat(parts).toString(); resolve({ status: res.statusCode, body: res.headers['content-type']?.startsWith('application/json') ? JSON.parse(data || '{}') : data }); });
       }); req.on('error', reject); req.end(bytes);
@@ -62,7 +65,7 @@ async function harness() {
     for (let n = 0; n < 300; n++) { const response = await call(url); assert.equal(response.status, 200); if (['completed', 'failed', 'quarantined', 'cancelled'].includes(response.body.job.status)) return response.body.job; await delay(5); }
     throw new Error('Job did not finish');
   }
-  return { root, routes, store, uploads, storageBudget, jobManager, call, submit, terminal, runCount: () => runs,
+  return { root, routes, store, config, uploads, storageBudget, jobManager, call, submit, terminal, runCount: () => runs,
     setGate(value) { gate = value; }, setShortIdle(value) { shortIdle = value; }, async dispose() {
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await fs.rm(root, { recursive: true, force: true });
   } };
@@ -113,10 +116,37 @@ async function harness() {
     assert.equal(failed.status, 'quarantined');
     assert.equal((await h.call(completed.status_url)).status, 200, 'Storage fault preserves authenticated status');
     assert.equal((await h.call(completed.artifacts[0].url)).status, 503, 'Storage fault blocks downloads');
+    const beforeReplay = { runs: h.runCount(), queued: h.jobManager.queue.length };
+    let additionalPins = 0; const originalPin = h.uploads.pin.bind(h.uploads);
+    h.uploads.pin = async request => { additionalPins++; return originalPin(request); };
+    for (const [requestId, expectedId] of [['complete', completed.id], ['fault', failed.id]]) {
+      const replay = await h.submit(requestId);
+      assert.equal(replay.status, 202, 'Lost 202 can be recovered after storage fault');
+      assert.equal(replay.body.job.id, expectedId); assert.equal(replay.body.replayed, true);
+    }
+    const faultBody = { request_id: 'fault', payload: { upload_id: '11111111-1111-4111-8111-111111111111', source_mime_type: 'audio/wav' } };
+    const conflict = await h.call(ASR_PREFIX, 'POST', { ...faultBody, payload: { ...faultBody.payload, language: 'de' } });
+    assert.equal(conflict.status, 409, 'Payload conflict remains visible after storage fault');
+    const foreign = await h.call(ASR_PREFIX, 'POST', faultBody, 'other');
+    assert.equal(foreign.status, 503); assert.equal(foreign.body.job, undefined, 'Replay cannot reveal another owner job');
+    assert.equal((await h.call(ASR_PREFIX, 'POST', faultBody, 'invalid')).status, 403);
+    assert.equal((await h.call(ASR_PREFIX, 'POST', { padding: 'x'.repeat(17000) })).status, 413, 'Fault replay retains body size cap');
+    assert.equal((await h.call(ASR_PREFIX, 'POST', Buffer.from('not json'))).status, 400, 'Fault replay still validates JSON');
     assert.equal((await h.submit('new')).status, 503, 'Storage fault blocks admissions');
+    assert.equal(additionalPins, 0, 'Replay and rejected admissions acquire no new source leases');
+    assert.equal(h.runCount(), beforeReplay.runs); assert.equal(h.jobManager.queue.length, beforeReplay.queued);
     assert.equal((await h.call(queued.body.job.status_url, 'DELETE')).body.job.status, 'cancelled');
     assert.equal((await h.call(ASR_PREFIX + '/cancel', 'POST', { request_id: 'legacy-queued' })).body.job.status, 'cancelled');
     assert.equal((await h.call(legacyQueued.body.job.status_url)).status, 200);
+    h.config.enabled = false;
+    for (const url of [ASR_PREFIX, ASR_PREFIX + '/cancel']) {
+      let bodyRead = false, status;
+      const req = { url, method: 'POST', headers: { origin, 'x-alorbach-bridge-token': 'owner', 'content-type': 'application/json', 'content-length': '2' },
+        [Symbol.asyncIterator]() { bodyRead = true; throw new Error('Disabled route must not read body'); } };
+      const res = { setHeader() {}, writeHead(value) { status = value; }, end() {} };
+      assert.equal(await h.routes.handle(req, res, new URL(url, 'http://localhost')), true);
+      assert.equal(status, 503); assert.equal(bodyRead, false, 'Fully disabled route rejects before body read, including legacy cancel');
+    }
     await assert.rejects(h.routes.close(), /unconfirmed/);
   } finally { await h.dispose(); }
 
