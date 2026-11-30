@@ -1,0 +1,23 @@
+test/media-operator-probes-server.test.js
+  s_a693de8e77e04c::t_8d9a4b2acaed18 185,248-313
+docs/asr-legacy-sandbox.md
+  s_a693de8e77e04c::t_8d9a4b2acaed18 138-144
+src/media-operator-probe-batch.js
+  s_a693de8e77e04c::t_7883a49bf94ff2 9,15,19-20,25,39-41,46-61,64-65,72-73,94,100-105,110,112-113,118,126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e2a6a3164fa0ed9fb799118b672d21d7a8b30d4b",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
