@@ -1,0 +1,176 @@
+src/operator-gpu-coordinator.js
+  s_a693de8e77e04c::t_cd3b0465f23ddd 4,109-110,133,140,147,178-179
+  s_a693de8e77e04c::t_e45fa27cd79d7a 17-21,69-70,83,86,107,158
+src/remotion-probe-config.js
+  s_a693de8e77e04c::t_e45fa27cd79d7a 1-3,5-10
+  s_a693de8e77e04c::t_6633c7810d026d 4,11
+test/remotion-server-integration.test.js
+  s_a693de8e77e04c::t_540ea0d8d6c34b 274-295
+package.json
+  s_a693de8e77e04c::t_86a8988a3007e1 34
+  s_a693de8e77e04c::t_a006e8c1fec960 13-14
+  s_a693de8e77e04c::t_e45fa27cd79d7a 37
+test/media-operator-gpu-preflight.test.js
+  s_a693de8e77e04c::t_4dc069ac2796e5 1-68
+test/upscale-image-routes.test.js
+  s_a693de8e77e04c::t_3c267e0db21b66 7,72,118-124
+src/media-operator-gpu-preflight.js
+  s_a693de8e77e04c::t_4dc069ac2796e5 5-8,63
+  s_a693de8e77e04c::t_91b722aad025b7 1-4,9-62,64-68
+src/remotion-d3d12-lock.js
+  s_a693de8e77e04c::t_ad9499e13b9156 9-10,70-76,104-110,114,117,120-131,135-136,170
+src/upscale-image-routes.js
+  s_a693de8e77e04c::t_fbcb8fbea0a4ba 126
+docs/upscale-image-sandbox.md
+  s_a693de8e77e04c::t_86a8988a3007e1 101-102,106
+  s_a693de8e77e04c::t_ac6078d95e534f 103-105,107-109,111,116-117
+  s_a693de8e77e04c::t_4dc069ac2796e5 110,112-115
+  s_a693de8e77e04c::t_9854e782920d8b 24,30-32,66-67,72-75,118-127
+src/upscale-video-sandbox.js
+  s_a693de8e77e04c::t_8a764f60a785b6 42,77-83,111-112,124,142-143,157
+src/upscale-image-operator-probe.js
+  s_a693de8e77e04c::t_91b722aad025b7 6,12,59-60,65,89-91,113,118
+  s_a693de8e77e04c::t_fbcb8fbea0a4ba 67,110-111,119
+  s_a693de8e77e04c::t_dfdefe4f6a0cbe 1-5,7-11,13-58,61-64,66,68-88,92-109,112,114-117,120-144
+docs/upscale-jobs.md
+  s_a693de8e77e04c::t_8ef3c786d295bc 90-99,126-131,138-140,143,145-149
+docs/remotion-operator-probe.md
+  s_a693de8e77e04c::t_4af4bd65b5ea03 22,26-30
+  s_a693de8e77e04c::t_902e1714789b3c 34-37
+  s_a693de8e77e04c::t_033ba496d30c43 16,23-25,31,33
+scripts/remotion-registry-network-acceptance.js
+  s_a693de8e77e04c::t_74281e41ac9961 12
+src/asr-sandbox.js
+  s_a693de8e77e04c::t_a960931e6de7a1 120
+  s_a693de8e77e04c::t_1c96963cdac38c 125
+  s_a693de8e77e04c::t_a957bad3010a21 9,109,113-119,121-124,126-134,160,163-164
+src/media-operator-probe-config.js
+  s_a693de8e77e04c::t_40937e4fe257af 1-15
+test/packaged-server.test.js
+  s_a693de8e77e04c::t_b71064a6b9b0ce 5,14-17,26,57-58
+  s_a693de8e77e04c::t_67d2b2787eb931 22-25,29
+scripts/remotion-d3d12-experiment.js
+  s_a693de8e77e04c::t_74281e41ac9961 4-5,9-13,15,17-21
+src/server.js
+  s_a693de8e77e04c::t_e45fa27cd79d7a 21,23,1834-1837,1852-1855,1857,1966
+  s_a693de8e77e04c::t_40937e4fe257af 22,26,29,1866-1877,1910-1911,1918,1952-1953,1967-1970
+  s_a693de8e77e04c::t_4d737c33d7eb4f 1907
+  s_a693de8e77e04c::t_91b722aad025b7 1864-1865
+  s_a693de8e77e04c::t_9800ce9a63b783 44-49,1839-1849,1856,2013
+test/asr-legacy-operator-probe.test.js
+  s_a693de8e77e04c::t_6d376a82923f4a 1-22,24-47,49-51,54-72,74-92,95-96,99-124,127-130,132-136,138-139,141-144,164-182,185-188,201
+  s_a693de8e77e04c::t_67d2b2787eb931 73,93-94,126,131,137,140,145-163
+  s_a693de8e77e04c::t_b71064a6b9b0ce 125
+  s_a693de8e77e04c::t_e67d88b8cfa290 23,48,52-53,97-98,183-184,189-200
+src/asr-legacy-operator-probe.js
+  s_a693de8e77e04c::t_91b722aad025b7 9,22-28,74,78,83-84,95,100,102,105-107,114-116,129,134-136
+  s_a693de8e77e04c::t_5d130a54a41d0d 80,127
+  s_a693de8e77e04c::t_d2b0a8aabf3891 1-2,4-8,10-21,29-59,61-64,66-72,75-77,81-82,85-94,96-99,101,103-104,108-113,117-126,128,130-133,137,139-143,145,149-154
+  s_a693de8e77e04c::t_b303612abf05f0 60,65
+  s_a693de8e77e04c::t_40937e4fe257af 3,73,79,138,144,146-148
+docs/asr-legacy-sandbox.md
+  s_a693de8e77e04c::t_11a525cceb90c3 130-138
+  s_a693de8e77e04c::t_ac6078d95e534f 99-101,107-109,112-114,120-121
+  s_a693de8e77e04c::t_86a8988a3007e1 97-98
+  s_a693de8e77e04c::t_5145c8e3c07226 95-96,102-106,122-129,139-140,142-143,147-148
+  s_a693de8e77e04c::t_4dc069ac2796e5 110-111,115-119
+src/remotion-d3d12-runtime.js
+  s_a693de8e77e04c::t_37c21ce2906f6f 5-9,75
+test/upscale-video-sandbox.test.js
+  s_a693de8e77e04c::t_a0fcbc75e79bfc 54,58
+test/remotion-d3d12-experiment.test.js
+  s_a693de8e77e04c::t_c2753bbea959d4 10,16,279-308,315-326,329-330,335,371-372,376,379
+  s_a693de8e77e04c::t_cfae6fbcd66b53 13-15,62,171-172,179,187,191-200,209-212,221,237,249,276-278,310-314,327-328,331-334,336-366,382,384,387,412,420
+  s_a693de8e77e04c::t_c566b73ff4349d 397-407
+  s_a693de8e77e04c::t_ad9499e13b9156 436,443,489,498-499
+  s_a693de8e77e04c::t_82e6d0f24f672d 367-370,373-375,377-378,380-381
+  s_a693de8e77e04c::t_d28c9a9397b3fc 9,19,155-157,161-162,173-178,185-186,188-190,201-208,213-220,222-236,238-248,250-275,309,383,385-386,388-396,408-411,413-419,421-426,475-476
+  s_a693de8e77e04c::t_658428ed2850b9 180-184,431,439,446,456-473
+  s_a693de8e77e04c::t_74281e41ac9961 12,17-18
+  s_a693de8e77e04c::t_1487e710d4c127 427
+  s_a693de8e77e04c::t_7c08c6fc35b0c8 474
+  s_a693de8e77e04c::t_e55885342e6b63 477
+test/upscale-image-sandbox.test.js
+  s_a693de8e77e04c::t_254d1c0286f985 6-9,19-20,25-27,29-72,75,80-100,104-124,152,192-201,237,241-242
+  s_a693de8e77e04c::t_b71064a6b9b0ce 73,77,79
+  s_a693de8e77e04c::t_67d2b2787eb931 28,74,76,78,101-103
+test/operator-gpu-coordinator.test.js
+  s_a693de8e77e04c::t_540ea0d8d6c34b 147-160,162-163,167-170
+  s_a693de8e77e04c::t_cfae6fbcd66b53 161,164-166
+  s_b114b2d4d5a26d::t_2e4b70a92a9943 146
+docs/remotion-d3d12-experiment.md
+  s_a693de8e77e04c::t_658428ed2850b9 43-44
+  s_a693de8e77e04c::t_033ba496d30c43 26,31,33-34,36,38,64-65
+  s_a693de8e77e04c::t_a522d4c2fa00b3 35
+  s_a693de8e77e04c::t_4af4bd65b5ea03 37,40,42,45
+  s_a693de8e77e04c::t_902e1714789b3c 39,41
+src/main.js
+  s_a693de8e77e04c::t_e45fa27cd79d7a 16
+  s_a693de8e77e04c::t_40937e4fe257af 17,226-230
+test/main-operator-probe-once.test.js
+  s_a693de8e77e04c::t_50fbc9533a3511 70-78
+  s_a693de8e77e04c::t_b71064a6b9b0ce 11-12,81-82,85-86,90-95
+src/remotion-d3d12-experiment.js
+  s_a693de8e77e04c::t_cd3b0465f23ddd 398,408
+  s_a693de8e77e04c::t_37c21ce2906f6f 1-10,12-33,40-46,48-52,55-59,61-80,82-105,107-115,117-127,130,134-143,146,148-160,162,164-165,167-200,225-226,229,232-236,239-241,243-258,266,277-281,287,299-300,304-305,308-311,321-335,338-343,345-347,351-352,357-365,368,370-389,391-394,396-397,415-416
+  s_a693de8e77e04c::t_ad9499e13b9156 313
+  s_a693de8e77e04c::t_c566b73ff4349d 228,231,314,344,348-350
+  s_a693de8e77e04c::t_1561e843fdd5bc 34,53,237,242,259-264,267-276,285,288,291,293,298,306-307,312,315-320,336-337,353-356,366-367,369,390,395,409,411-414,417-418
+  s_a693de8e77e04c::t_74281e41ac9961 116,131,133,265,403-407
+  s_a693de8e77e04c::t_6633c7810d026d 11,35-39,47,54,60,81,106,128-129,132,144-145,147,161,163,166,201-224,227,230,238,282-284,286,289-290,292,294-297,301-303,410
+  s_a693de8e77e04c::t_9800ce9a63b783 399-402
+docs/upscale-video-acceptance.md
+  s_a693de8e77e04c::t_cce852383d8936 78-82,111-113
+test/media-operator-probes-server.test.js
+  s_a693de8e77e04c::t_4d737c33d7eb4f 91,94-95,102-104
+  s_a693de8e77e04c::t_d3ebc7e52ede5a 65,68-69
+  s_a693de8e77e04c::t_07b063144f2c20 1-3,5-7,9-18,21-22,39-52,54-59,61,63-64,66,71-86,88-90,92-93,96-97,105-127
+  s_a693de8e77e04c::t_ac6078d95e534f 4,8,23-38,87,101
+  s_a693de8e77e04c::t_67d2b2787eb931 19-20,53,60,62,67,70,98-100
+test/upscale-video-boundaries.test.js
+  s_a693de8e77e04c::t_37db58d1aff8fd 74-78
+  s_a693de8e77e04c::t_89a9d875c89a95 13-15,17-18,30,32-36,48-52,59,61-62,95-148
+  s_a693de8e77e04c::t_8f31f3043539a7 41
+  s_a693de8e77e04c::t_d82de03153c469 149-150
+src/upscale-image-legacy-worker.js
+  s_a693de8e77e04c::t_a40d7af304b0a2 1-127
+src/upscale-image-sandbox.js
+  s_a693de8e77e04c::t_ac6078d95e534f 128-129
+  s_a693de8e77e04c::t_7db4378fa58e31 122-127,130-135
+  s_a693de8e77e04c::t_fbcb8fbea0a4ba 117-121
+  s_a693de8e77e04c::t_cb023c636d9b1f 8-9,14-18,64,69-70,72,115,139,153,182-193
+scripts/upscale-adversarial-acceptance.js
+  s_96a114e75677ad::t_a081bb0fc0f325 3-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3361c073a412c793507a6dbc6f9e19de03ac7379",
+  "prompts": {},
+  "sessions": {
+    "s_96a114e75677ad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ddc-f9dd-7560-bef7-6eff0c97e9a7",
+        "model": "unknown"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    },
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    },
+    "s_b114b2d4d5a26d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b2293769-1e46-4a73-af73-2061d2dd1817",
+        "model": "unknown"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
