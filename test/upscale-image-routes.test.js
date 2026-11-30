@@ -19,7 +19,7 @@ async function harness(sandbox, overrides = {}) {
   const routes = createUpscaleImageRoutes({ config, jobManager, security, requirePairing, getDefaultModel: () => 'model-relay:local-upscale:realesrgan-x2plus', sandbox, ...overrides });
   let fallthrough = 0;
   const server = http.createServer(async (req, res) => {
-    try { const url = new URL(req.url, 'http://localhost'); if (overrides.precedingRoutes && await overrides.precedingRoutes.handle(req, res, url)) return; if (await routes.handle(req, res, url)) return; fallthrough++; res.writeHead(418); res.end('{}'); }
+    try { const url = new URL(req.url, 'http://localhost'); if (overrides.precedingRoutes && await overrides.precedingRoutes.handle(req, res, url)) return; if (await routes.handle(req, res, url)) return; fallthrough++; const blocks = []; for await (const block of req) blocks.push(block); res.writeHead(418); res.end(JSON.stringify({ source_checksum: crypto.createHash('sha256').update(Buffer.concat(blocks)).digest('hex') })); }
     catch (error) { console.error(error); res.destroy(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -50,12 +50,23 @@ async function tests() {
   } };
   const h = await harness(sandbox);
   try {
+    const availability = h.routes.availability();
+    assert.strictEqual(availability.host_fallback, false);
+    assert.strictEqual(availability.host_fallback_scope, 'after_sandbox_admission');
+    assert.strictEqual(availability.host_fallback_after_sandbox_admission, false);
+    assert.strictEqual(availability.transition_host_for_unmigrated_models, true);
+    assert.strictEqual(availability.unmigrated_models.length, 6);
+    assert.ok(availability.unmigrated_models.includes('model-relay:local-upscale:swinir-classical-x2'));
+    assert.ok(!availability.unmigrated_models.includes(payload(2).model));
     assert.strictEqual((await h.call('/v1/relay/jobs/upscale', Buffer.alloc(0), { method: 'OPTIONS', token: '' })).status, 204);
     assert.strictEqual((await h.signed('auth', payload(2), { token: 'bad' })).status, 403);
     assert.strictEqual((await h.signed('query', payload(2), { headers: { 'X-Alorbach-Bridge-Token': '' } })).status, 403);
     assert.strictEqual((await h.call('/v1/relay/jobs/upscale?bridge_token=owner')).status, 400);
     for (const suffix of ['swinir-classical-x2', 'drct-classical-x2', 'drct-classical-x4', 'hat-s-classical-x2', 'hat-s-classical-x4', 'apisr-anime-x2']) {
-      assert.strictEqual((await h.signed('unsupported', { ...payload(2), model: 'model-relay:local-upscale:' + suffix })).status, 503);
+      const source = payload(2);
+      const legacy = await h.signed('unmigrated', { ...source, model: 'model-relay:local-upscale:' + suffix });
+      assert.strictEqual(legacy.status, 418, 'Unmigrated models retain the legacy route.');
+      assert.strictEqual(legacy.body.source_checksum, crypto.createHash('sha256').update(source.source_bytes).digest('hex'), 'Legacy route receives the complete original request bytes.');
     }
     assert.strictEqual((await h.signed('provider', { ...payload(2), provider: 'evil' })).status, 503);
     assert.strictEqual((await h.signed('checksum', { ...payload(2), source_checksum: '0'.repeat(64) })).status, 400);
@@ -92,7 +103,14 @@ async function tests() {
     await delay(30); assert.strictEqual(nextStarted, false, 'Cancellation never releases shared GPU before cleanup.');
     cleanup.resolve(); cleanup = null; assert.strictEqual((await active).status, 409); await next.promise; assert.strictEqual(nextStarted, true);
     assert.strictEqual((await h.call('/v1/relay/jobs/active/artifact', undefined, { method: 'GET' })).status, 404);
-    assert.strictEqual(h.fallthrough, 0, 'Enforced requests cannot reach a host fallback.');
+    const legacyJob = h.jobManager.enqueue({ requestId: 'legacy-host', type: 'upscale', provider: 'local-upscale', origin: 'https://images.example', resource: 'gpu' }, async session => {
+      if (!session.signal.aborted) await new Promise(resolve => session.signal.addEventListener('abort', resolve, { once: true }));
+      return { success: false, termination_confirmed: true };
+    });
+    assert.strictEqual((await h.call('/v1/relay/jobs/upscale/cancel', { request_id: 'legacy-host' }, { token: 'foreign', origin: 'https://other.example' })).status, 404);
+    assert.strictEqual((await h.call('/v1/relay/jobs/upscale/cancel', { request_id: 'legacy-host' })).status, 200, 'Legacy host jobs retain cancellation during gradual migration.');
+    await legacyJob.promise;
+    assert.strictEqual(h.fallthrough, 6, 'Only the six explicitly unmigrated models reach legacy; migrated requests cannot fall back.');
   } finally { cleanup?.resolve(); await h.close(); }
   const disabled = await harness(sandbox, { config: {} }); try { assert.strictEqual((await disabled.signed('default')).status, 418); } finally { await disabled.close(); }
   const unready = await harness(sandbox, { config: { ...config, enabled: false } }); try { assert.strictEqual((await unready.signed('gated')).status, 503); assert.strictEqual(unready.fallthrough, 0); } finally { await unready.close(); }

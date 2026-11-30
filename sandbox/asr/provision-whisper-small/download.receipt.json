@@ -1,0 +1,9 @@
+{
+  "files": 198,
+  "bytes": 617347718,
+  "model_lock_sha256": "4e5f8f8a7bbd5f04cc9c41cff67a2c6aa4a6f81eb49f77fd5276fcf53d678f64",
+  "debian_lock_sha256": "9273dba83ee5d3787b5595bd225e6792988d9399f93c0ee601835fb3dcd4588d",
+  "original_debian_lock_sha256": "a1b104ba179992dd3ce111f333071fd560a6eebde0957f884e155da347b9708f",
+  "debian_lock_metadata_revised": true,
+  "download_artifact_set_unchanged": true
+}

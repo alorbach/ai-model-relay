@@ -1,0 +1,147 @@
+{
+  "sources": [
+    {
+      "name": "swinir.py",
+      "url": "https://raw.githubusercontent.com/JingyunLiang/SwinIR/6545850fbf8df298df73d81f3e8cba638787c8bd/models/network_swinir.py",
+      "bytes": 36832,
+      "sha256": "9e143898679ebeebc5d2fc94ad1b89c38aa4a4d43da4e0fcba0f93e476994913"
+    },
+    {
+      "name": "hat.py",
+      "url": "https://raw.githubusercontent.com/XPixelGroup/HAT/1638a9a822581657811867bf670717f8371fc3e5/hat/archs/hat_arch.py",
+      "bytes": 38772,
+      "sha256": "81d8cecf491975246c9ebb20480898c656f59de020f38b05daa68741e426117f"
+    },
+    {
+      "name": "drct.py",
+      "url": "https://raw.githubusercontent.com/ming053l/DRCT/c0a8b51e69241cf7f8ae598053235ff498517935/drct/archs/DRCT_arch.py",
+      "bytes": 31758,
+      "sha256": "d70fee3763fab71fc8af44f0a476ebd847de1b10d4da110323df803904de18ca"
+    },
+    {
+      "name": "apisr.py",
+      "url": "https://raw.githubusercontent.com/Kiteretsu77/APISR/c0c0407ba68c0bc5026e43da05f0e7c1cf7b9b95/architecture/rrdb.py",
+      "bytes": 7990,
+      "sha256": "77f3bd7c0edc609e29300fb39a18badaf9734556a0a48492ccf5544699d4b97c"
+    },
+    {
+      "name": "swinir.LICENSE",
+      "url": "https://raw.githubusercontent.com/JingyunLiang/SwinIR/6545850fbf8df298df73d81f3e8cba638787c8bd/LICENSE",
+      "sha256": "d66ccc11682c7458b19b376e1335e8665cbe412ff71f554bfec25f1791cddfa0",
+      "bytes": 11348
+    },
+    {
+      "name": "hat.LICENSE",
+      "url": "https://raw.githubusercontent.com/XPixelGroup/HAT/1638a9a822581657811867bf670717f8371fc3e5/LICENSE",
+      "sha256": "a91d57ebad8955a1757be7891ca2da8e07493e662f0e34e1e1926571e05f37fc",
+      "bytes": 11342
+    },
+    {
+      "name": "drct.LICENSE",
+      "url": "https://raw.githubusercontent.com/ming053l/DRCT/c0a8b51e69241cf7f8ae598053235ff498517935/LICENSE",
+      "sha256": "84c4b322533e9a8440d95e616047f9171c9b7adbbcbadf144e3418f71308d7ec",
+      "bytes": 1070
+    },
+    {
+      "name": "apisr.LICENSE",
+      "url": "https://raw.githubusercontent.com/Kiteretsu77/APISR/c0c0407ba68c0bc5026e43da05f0e7c1cf7b9b95/LICENSE",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "bytes": 35149
+    }
+  ],
+  "models": [
+    {
+      "name": "001_classicalSR_DF2K_s64w8_SwinIR-M_x2.pth",
+      "url": "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/001_classicalSR_DF2K_s64w8_SwinIR-M_x2.pth",
+      "bytes": 67277475,
+      "sha256": "2032ebf8f401dd3ce2fae5f3852117cb72101ec6ed8358faa64c2a3fa09ed4ac",
+      "profile": {
+        "id": "model-relay:local-upscale:swinir-classical-x2",
+        "engine": "swinir",
+        "scale": 2,
+        "model_class": "classical",
+        "weight": "001_classicalSR_DF2K_s64w8_SwinIR-M_x2.pth",
+        "checksum": "2032ebf8f401dd3ce2fae5f3852117cb72101ec6ed8358faa64c2a3fa09ed4ac",
+        "image_verified": false,
+        "blocked_reason": "sandbox_image_unprovisioned",
+        "academic_only": false
+      }
+    },
+    {
+      "name": "DRCT_SRx4.pth",
+      "url": "https://drive.usercontent.google.com/download?id=1jw2UWAersWZecPq-c_g5RM3mDOoc_cbd&export=download&confirm=t",
+      "bytes": 245582817,
+      "sha256": "fe104903aa8fe897b85605a733c8c7907e40c02f066e53c6cbac2f3f0c838dd9",
+      "profile": {
+        "id": "model-relay:local-upscale:drct-classical-x4",
+        "engine": "drct",
+        "scale": 4,
+        "model_class": "classical",
+        "weight": "DRCT_SRx4.pth",
+        "checksum": "fe104903aa8fe897b85605a733c8c7907e40c02f066e53c6cbac2f3f0c838dd9",
+        "image_verified": false,
+        "blocked_reason": "sandbox_image_unprovisioned",
+        "academic_only": false
+      }
+    },
+    {
+      "name": "HAT_SRx2.pth",
+      "url": "https://drive.usercontent.google.com/download?id=1Y7-3IgWfIAui9BMQIsFT9CzZXVMlx__e&export=download&confirm=t",
+      "bytes": 79906461,
+      "sha256": "3e249a901c2aed6b82548875e21847ef6c015a40c814237a7a0abb10c69d5ddf",
+      "profile": {
+        "id": "model-relay:local-upscale:hat-s-classical-x2",
+        "engine": "hat-s",
+        "scale": 2,
+        "model_class": "classical",
+        "weight": "HAT_SRx2.pth",
+        "checksum": "3e249a901c2aed6b82548875e21847ef6c015a40c814237a7a0abb10c69d5ddf",
+        "image_verified": false,
+        "blocked_reason": "sandbox_image_unprovisioned",
+        "academic_only": false
+      }
+    },
+    {
+      "name": "HAT_SRx4.pth",
+      "url": "https://drive.usercontent.google.com/download?id=1YvU9PF1XqlP8TVzH7P0bg-YlfP1TKDPC&export=download&confirm=t",
+      "bytes": 81089561,
+      "sha256": "a92f81bd2c0c1aaa371a6e4d6cac69e749fde2e36196885ee47a4a3667542c9a",
+      "profile": {
+        "id": "model-relay:local-upscale:hat-s-classical-x4",
+        "engine": "hat-s",
+        "scale": 4,
+        "model_class": "classical",
+        "weight": "HAT_SRx4.pth",
+        "checksum": "a92f81bd2c0c1aaa371a6e4d6cac69e749fde2e36196885ee47a4a3667542c9a",
+        "image_verified": false,
+        "blocked_reason": "sandbox_image_unprovisioned",
+        "academic_only": false
+      }
+    },
+    {
+      "name": "2x_APISR_RRDB_GAN_generator.pth",
+      "url": "https://github.com/Kiteretsu77/APISR/releases/download/v0.1.0/2x_APISR_RRDB_GAN_generator.pth",
+      "bytes": 17960938,
+      "sha256": "3b0d2b3a3c0461ac17d00f4f32240666fb832b738ea5a48449b1acf07fbb07e5",
+      "profile": {
+        "id": "model-relay:local-upscale:apisr-anime-x2",
+        "engine": "apisr",
+        "scale": 2,
+        "model_class": "anime",
+        "weight": "2x_APISR_RRDB_GAN_generator.pth",
+        "checksum": "3b0d2b3a3c0461ac17d00f4f32240666fb832b738ea5a48449b1acf07fbb07e5",
+        "image_verified": false,
+        "blocked_reason": "sandbox_image_unprovisioned",
+        "academic_only": true
+      }
+    }
+  ],
+  "wheels": [
+    {
+      "name": "einops-0.8.1-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/87/62/9773de14fe6c45c23649e98b83231fffd7b9892b6cf863251dc2afa73643/einops-0.8.1-py3-none-any.whl",
+      "bytes": 64359,
+      "sha256": "919387eb55330f5757c6bea9165c5ff5cfe63a642682ea788a6d472576d81737"
+    }
+  ]
+}

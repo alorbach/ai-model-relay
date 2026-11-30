@@ -183,7 +183,7 @@ async function main() {
     report.runtime = JSON.parse((await run(['version', '--format', '{{json .}}'])).toString());
     const sources = ['sandbox/remotion-registry/Dockerfile.gateway', 'sandbox/remotion-registry/Dockerfile.installer',
       'sandbox/remotion-registry/gateway.cjs', 'sandbox/remotion-registry/lock.cjs', 'sandbox/remotion-registry/install.cjs',
-      'sandbox/remotion-registry/bootstrap.py', 'sandbox/remotion/project_zip.py', 'sandbox/remotion/installed_project.py', 'src/safe-https-download.js'];
+      'sandbox/remotion-registry/bootstrap.py', 'sandbox/remotion-registry/registry_bridge.py', 'sandbox/remotion/project_zip.py', 'sandbox/remotion/installed_project.py', 'src/safe-https-download.js'];
     report.source_sha256 = Object.fromEntries(sources.map(file => [file, crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, file))).digest('hex')]));
     const buildContext = tar(Object.fromEntries(sources.map(file => [file, fs.readFileSync(path.join(ROOT, file))])));
     await run(['image', 'pull', BASE], { duration: 180000 });

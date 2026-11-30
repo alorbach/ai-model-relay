@@ -15,6 +15,7 @@ const { createRenderCapabilities } = require('./render-capabilities');
 const { createRenderUploadRoutes, renderUploadConfigFromEnv } = require('./render-upload-routes');
 const { createRenderUrlImportRoutes } = require('./render-url-import-routes');
 const { createBlenderRoutes, blenderConfigFromEnv } = require('./render-blender-routes');
+const { createRemotionRoutes, remotionConfigFromEnv } = require('./render-remotion-routes');
 const { createEncodeRoutes, encodeConfigFromEnv } = require('./encode-coordinator-routes');
 const { createAsrRoutes, asrConfigFromEnv } = require('./asr-coordinator-routes');
 const { createUpscaleRoutes, upscaleConfigFromEnv } = require('./upscale-coordinator-routes');
@@ -975,6 +976,7 @@ async function route(req, res, context) {
 	if (await context.renderUploads.handle(req, res, url)) return;
 	if (await context.renderUrlImports.handle(req, res, url)) return;
 	if (await context.blenderRoutes.handle(req, res, url)) return;
+	if (await context.remotionRoutes.handle(req, res, url)) return;
 	// Preserve the existing disabled-encode response contract for legacy POSTs.
 	const disabledLegacyEncode = req.method === 'POST' && !context.encodeRoutes.availability().enabled &&
 		['/v1/relay/jobs/encode', '/v1/relay/jobs/encode/cancel'].includes(url.pathname);
@@ -989,7 +991,7 @@ async function route(req, res, context) {
 		const pairedOrigin = requirePairing(req, res, bridgeSecurity);
 		if (!pairedOrigin) return;
 		if (url.search) { sendErrorJson(req, res, 400, { success: false, category: 'validation', message: 'Render capabilities accepts no query parameters.' }, pairedOrigin); return; }
-		sendJson(res, 200, { ...await context.renderCapabilities.snapshot(), blender_sandbox: context.blenderRoutes.availability(), encode_sandbox: context.encodeRoutes.availability(), asr_sandbox: context.asrRoutes.availability(), upscale_sandbox: context.upscaleRoutes.availability(), image_upscale_sandbox: context.imageUpscaleRoutes.availability() }, pairedOrigin);
+		sendJson(res, 200, { ...await context.renderCapabilities.snapshot(), blender_sandbox: context.blenderRoutes.availability(), remotion_sandbox: context.remotionRoutes.availability(), encode_sandbox: context.encodeRoutes.availability(), asr_sandbox: context.asrRoutes.availability(), upscale_sandbox: context.upscaleRoutes.availability(), image_upscale_sandbox: context.imageUpscaleRoutes.availability() }, pairedOrigin);
 		return;
 	}
 	if (req.method === 'OPTIONS') {
@@ -1815,6 +1817,7 @@ function createServer(options = {}) {
 	context.renderUploads = createRenderUploadRoutes({ config: options.renderUploads, security: context.security, requirePairing, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
 	context.renderUrlImports = createRenderUrlImportRoutes({ config: options.renderUploads, security: context.security, requirePairing, uploads: context.renderUploads.fileImports, download: options.renderUrlDownload });
 	context.blenderRoutes = createBlenderRoutes({ config: options.blenderSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getBlenderSettings: () => context.relaySettings.settings().blender });
+	context.remotionRoutes = createRemotionRoutes({ config: options.remotionSandbox, jobManager: context.jobManager, security: context.security, requirePairing });
 	context.encodeRoutes = createEncodeRoutes({ config: options.encodeSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
 	context.asrRoutes = createAsrRoutes({ config: options.asrSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
 	context.upscaleRoutes = createUpscaleRoutes({ config: options.upscaleSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
@@ -1848,19 +1851,44 @@ function createServer(options = {}) {
 		});
 	});
 	server.jobManager = context.jobManager;
-	server.closeRenderUploads = () => context.renderUrlImports.close().then(() => context.renderUploads.close());
+	// Local operator-only development coordinator. HTTP cannot enqueue its GPU
+	// probes or render harness; public Remotion availability stays fail-closed.
+	server.remotionRoutes = context.remotionRoutes;
+	let cleanupPromise;
+	function closeRenderServices() {
+		if (!cleanupPromise) {
+			// Invoke every closer, including when another throws synchronously, and
+			// retain one result across explicit and HTTP-event shutdown paths. Keep
+			// storage locked if any worker cannot establish its termination.
+			const closers = [context.blenderRoutes, context.remotionRoutes, context.encodeRoutes, context.asrRoutes, context.upscaleRoutes, context.imageUpscaleRoutes, context.renderUrlImports];
+			cleanupPromise = Promise.allSettled(closers.map(service => Promise.resolve().then(() => service.close()))).then(results => {
+				const failure = results.find(result => result.status === 'rejected');
+				if (failure) throw failure.reason;
+				return context.renderUploads.close();
+			});
+			// A bare Node close has no promise consumer. Record failure without
+			// converting the retained cleanupPromise into successful completion.
+			cleanupPromise.catch(error => appendLog('server', 'Render service cleanup is unconfirmed; await server.waitForCleanup() before reporting shutdown readiness.', { error: safeError(error) }));
+		}
+		return cleanupPromise;
+	}
+	// Node's close callback/event confirms only HTTP listener/connections, not
+	// asynchronous worker cleanup. This additive API starts/joins all render
+	// service cleanup; it does not close the listener. It rejects on uncertainty.
+	server.waitForCleanup = closeRenderServices;
+	server.closeRenderUploads = closeRenderServices;
 	let shutdownPromise;
 	server.prepareShutdown = () => {
 		if (!shutdownPromise) {
 			stopping = true;
 			clearTimeout(initialRefreshTimer);
-			server.close();
+			if (server.listening) server.close();
 			server.closeAllConnections();
-			shutdownPromise = Promise.all([context.blenderRoutes.close(), context.encodeRoutes.close(), context.asrRoutes.close(), context.upscaleRoutes.close(), context.imageUpscaleRoutes.close(), context.renderUrlImports.close()]).then(() => context.renderUploads.close());
+			shutdownPromise = closeRenderServices();
 		}
 		return shutdownPromise;
 	};
-	server.on('close', () => { Promise.all([context.blenderRoutes.close(), context.encodeRoutes.close(), context.asrRoutes.close(), context.upscaleRoutes.close(), context.imageUpscaleRoutes.close(), context.renderUrlImports.close()]).then(() => context.renderUploads.close()).catch(() => {}); });
+	server.on('close', () => { stopping = true; clearTimeout(initialRefreshTimer); closeRenderServices(); });
 	server.on('listening', () => {
 		const address = server.address();
 		if (address && address.port) context.listenPort = address.port;
@@ -1875,6 +1903,7 @@ function startServer(options = {}) {
 		...options,
 		renderUploads: options.renderUploads !== undefined ? options.renderUploads : renderUploadConfigFromEnv(),
 		blenderSandbox: options.blenderSandbox !== undefined ? options.blenderSandbox : blenderConfigFromEnv(),
+		remotionSandbox: options.remotionSandbox !== undefined ? options.remotionSandbox : remotionConfigFromEnv(),
 		encodeSandbox: options.encodeSandbox !== undefined ? options.encodeSandbox : encodeConfigFromEnv(),
 		asrSandbox: options.asrSandbox !== undefined ? options.asrSandbox : asrConfigFromEnv(),
 		upscaleSandbox: options.upscaleSandbox !== undefined ? options.upscaleSandbox : upscaleConfigFromEnv(),

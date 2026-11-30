@@ -42,10 +42,11 @@ function validRequest(request, authority, allowed) {
   }
   return seen.has('host');
 }
-function createRegistryGateway({ address, paths, download = createHttpsUrlDownloader(),
+function createRegistryGateway({ address, paths, transport = 'tcp', download = createHttpsUrlDownloader(),
   timeoutMs = 30000, maxResponseBytes = 64 * 1024 ** 2,
   maxTotalBytes = 512 * 1024 ** 2, maxRequests = 4096, maxConcurrency = 4 } = {}) {
-  const origin = gatewayOrigin(address), authority = origin.slice(7);
+  if (!['tcp', 'unix'].includes(transport) || (transport === 'unix' && address !== '127.0.0.1')) throw new Error('registry-gateway-config-invalid');
+  const origin = gatewayOrigin(address, transport === 'unix'), authority = origin.slice(7);
   if (!Array.isArray(paths) || paths.length > 2048 || new Set(paths).size !== paths.length) throw new Error('registry-gateway-config-invalid');
   const allowed = new Set(paths);
   for (const path of paths) registryPath(ORIGIN + path);
@@ -104,7 +105,7 @@ function createRegistryGateway({ address, paths, download = createHttpsUrlDownlo
 }
 async function main() {
   // This is an experimental container entrypoint, never a host service.
-  if (process.platform !== 'linux' || !forwardingDisabled()) throw new Error('registry-forwarding-unconfirmed');
+  if (process.platform !== 'linux') throw new Error('registry-container-required');
   const chunks = []; let size = 0;
   for await (const chunk of process.stdin) {
     size += chunk.length;
@@ -112,10 +113,14 @@ async function main() {
     chunks.push(chunk);
   }
   const config = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  if (!config || Object.keys(config).sort().join(',') !== 'address,paths') throw new Error('registry-gateway-config-invalid');
+  if (!config || !['address,paths', 'address,paths,transport'].includes(Object.keys(config).sort().join(','))) throw new Error('registry-gateway-config-invalid');
+  if (config.transport !== 'unix' && !forwardingDisabled()) throw new Error('registry-forwarding-unconfirmed');
   const server = createRegistryGateway(config);
   // Bind only the private internal-interface address, never 0.0.0.0/::.
-  server.listen(8080, config.address, () => process.stdout.write('{"ready":true}\n'));
+  if (config.transport === 'unix') {
+    process.umask(0o077);
+    server.listen('/relay-channel/registry.sock', () => process.stdout.write('{"ready":true}\n'));
+  } else server.listen(8080, config.address, () => process.stdout.write('{"ready":true}\n'));
   const timer = setTimeout(() => { server.closeAllConnections(); server.close(); }, 600000);
   server.on('close', () => clearTimeout(timer));
   process.once('SIGTERM', () => { server.closeAllConnections(); server.close(); });

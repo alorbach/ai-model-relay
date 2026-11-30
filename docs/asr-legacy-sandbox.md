@@ -1,0 +1,102 @@
+# Existing local ASR API: optional sandbox migration
+
+The existing `/v1/transcribe` and queued transcription APIs can use isolated
+containers through `asr.transcribe`. The switch is disabled by default:
+`AI_MODEL_RELAY_ASR_LEGACY_SANDBOX_ENABLED=1`. It is separate from the upload-based
+ASR coordinator switch. No environment configuration is changed by this patch.
+Cloud providers keep their existing dispatch. Once opted in, local requests
+branch before host probes, Python setup, decoding or model resolution. A sandbox
+failure never retries through the host implementation.
+
+The server must retain the existing shared JobManager GPU lane for local ASR.
+`termination_confirmed: false` must quarantine that lane; never convert an
+exception or missing result to confirmed termination. The adapter quarantines all
+its model workers on uncertain termination, including thrown worker exceptions.
+Worker timeout or cancellation waits for client close and independently removes
+the named container. Missing close evidence quarantines even when removal appears
+successful, because a still-running create client could race later removal.
+This remains process-local scheduling, not cross-process GPU isolation or crash
+recovery. Orphan container recovery requires supervised operator inspection.
+
+Configure an absolute `AI_MODEL_RELAY_ASR_DOCKER` executable and optionally
+`AI_MODEL_RELAY_ASR_TIMEOUT_MS` (default 900000, maximum 1800000).
+`AI_MODEL_RELAY_ASR_LEGACY_IMAGES` is a JSON object keyed by the existing model
+slug, with one reviewed, independently provisioned image per supported model:
+
+```json
+{
+  "whisper-small": {
+    "provider": "faster-whisper",
+    "image_id": "sha256:<64 lowercase hexadecimal digits>",
+    "validated_image": "sha256:<same image digest>",
+    "cuda_verified": true,
+    "word_timestamps_verified": true,
+    "cancellation_verified": true
+  }
+}
+```
+
+These fields are trusted operator assertions, not probes. They must only be set
+after testing that exact image/model on the intended GPU/driver through the shared
+production queue, including cancellation/removal. Missing mappings or mismatched
+evidence fail closed. Existing enabled model IDs are retained, including all
+Whisper sizes, Qwen3 ASR sizes, and configured Qwen forced aligners. An explicit
+model never silently selects another image. Automatic selection uses the saved
+default, or the first enabled transcription model; it does not probe host VRAM.
+The backend registry admits each selected model only when that model's image and
+matching operator evidence are configured. `ready: null` and
+`runtime_checked: false` remain visible and do not masquerade as a runtime probe;
+admission uses configuration separately. A configured model cannot make an
+unconfigured model eligible. Quarantine disables admission for all local models.
+The API response retains text, words, model, duration_seconds, local_codex and
+provider_details; sandbox/image fields identify the execution path. Host model
+paths and debug-log paths are not returned by the sandbox.
+
+Build `sandbox/asr/legacy.Dockerfile` from the repository root with a reviewed
+immutable `ASR_BASE_IMAGE` containing all packages, CUDA libraries, ffmpeg, weights
+and `/opt/relay/model.json` with the single fixed `provider` value. Whisper uses
+`/opt/models/whisper`; Qwen ASR uses `/opt/models/asr` and
+`/opt/models/aligner`; align-only images need `/opt/models/aligner`. The Qwen
+runner is copied from the existing host implementation to preserve chunked
+inference and word timing handling. No packages or weights are downloaded at
+runtime. Images and their manifests are trusted code and must be independently
+reviewed; client model IDs never select container paths or provider code.
+
+The worker receives a four-byte big-endian JSON byte length, at most 256 KiB of
+UTF-8 language/reference settings, then bounded audio bytes over stdin. Reference
+text never enters Docker arguments, environment, inspect metadata or logs. The
+existing upload coordinator retains its separate PCM/Env ABI. It decodes media
+with ffmpeg inside the isolated container. There is no
+host decoder, arbitrary command, network, host mount or CPU inference fallback.
+Reference text aliases `reference_text`, `referenceText`, `transcript` and `lyrics`
+are retained for alignment. Locale and language fields are accepted. Qwen uses
+CUDA bfloat16 with fixed 30-second chunks and a 12-second maximum word duration;
+CPU offload is not enabled in this migration.
+
+The existing HTTP endpoints retain their global 12 MiB limit for the complete
+JSON request body. Base64 requires `4 * ceil(media_bytes / 3)` bytes, so the
+effective HTTP media limit is below 9 MiB after allowing for the JSON envelope,
+tokens, model/language fields and any reference text. Larger reference text
+reduces the remaining audio budget. The adapter/worker's separate 20 MiB limit
+applies to Base64-decoded media/container bytes received by that internal capability;
+it does not increase what the existing HTTP endpoints accept. Both limits apply,
+and this migration changes neither HTTP body parsing nor the global body limit.
+
+Additional sandbox bounds: 10 minutes decoded audio, 8 MiB output, 64 MiB tmpfs,
+16 GiB host RAM and two CPUs.
+The WAV conversion rejects over-duration input. Container root is read-only,
+non-root, without capabilities, and GPU driver access does not enforce VRAM or
+GPU-time isolation. Whisper uses CUDA float16. Output is validated only after
+confirmed successful exit and cleanup; no partial transcript is published.
+The legacy API continues to reject a no-speech result without word timings using
+`asr_transcription_missing_timestamps`; the upload coordinator's empty-result
+behavior is unchanged.
+
+Mock regression tests: `node test/asr-legacy-sandbox.test.js`,
+`node test/asr-sandbox.test.js`, and the existing ASR/coordinator suites.
+Framing-only Python checks: `python -B sandbox/asr/test_legacy_asr.py`.
+Registry/HTTP regression: `node test/asr-sandbox-relay-route.test.js` uses the real
+registry, adapter and local server route with an injected non-GPU worker.
+These do not prove runtime dependency compatibility, model accuracy, format
+coverage, GPU capacity or cancellation behavior on real hardware. No image was
+built, no live setting activated, and no process restarted as part of this change.

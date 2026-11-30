@@ -1,0 +1,26 @@
+{
+  "image_id": "sha256:58bdcae742d443b0d1af1ef23a0897db5b60714635ed60a69e38cde53563dd9b",
+  "tag": "relay-asr-legacy:whisper-small-locked-20261130",
+  "base_image_id": "sha256:9050d09204aaab04163b536993e3c185049bd7237c62add51959d1c5e4095904",
+  "base_layers_verified": true,
+  "base_verification": "docker_image_inspect_and_inherited_layer_prefix",
+  "resolver_environment_verified": false,
+  "size_bytes": 4944199935,
+  "os": "linux",
+  "architecture": "amd64",
+  "source_sha256": {
+    "Dockerfile": "b854ed67be9b396fce2fc4167b95514f7b30bba30a32fc1377b6d7f5574462d2",
+    ".dockerignore": "27606bce6eb87d4620631fd859f89c11049f0e752677f93a1a68495c195805c4",
+    "verify-assets.py": "5abcc38fb749106012c32542472cf4ace81118f151452e5503408d70fb89f870",
+    "model.lock.json": "4e5f8f8a7bbd5f04cc9c41cff67a2c6aa4a6f81eb49f77fd5276fcf53d678f64",
+    "debian.lock.json": "9273dba83ee5d3787b5595bd225e6792988d9399f93c0ee601835fb3dcd4588d",
+    "worker.lock.json": "6d1bb159ae73816d1f545bd0b7afbcf8c66f4da57bb86705c57b8eda12112077",
+    "runtime-requirements.lock": "c30f7f9af40c5857f76094e44e0b1c5dcecbf9f937cad0a498c78aa844e7c73a",
+    "build.js": "66e1e808e15d3a56454f1c21eb7a25ddfe1bf68a739fe70847e13f127c05dde4",
+    "build-context.js": "8902146dfafea66c7e19312cd45b720e6a90362cea2152b36eb9fe865e74c328",
+    "build-source-snapshot.js": "c5297fc8b8f6503cab2e4d8d71a90795dd318ac37e78fcdd06c5bcaef537dcec",
+    "resolve-debian.py": "a5bd044a335d64aa2285372c50d3fdb2a99f5d0b5388c505f6346b1109b2a917"
+  },
+  "gpu_tested": false,
+  "runtime_evidence_granted": false
+}

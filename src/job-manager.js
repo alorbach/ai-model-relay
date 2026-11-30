@@ -13,6 +13,12 @@ const DEFAULT_MAX_RECENT = 50;
 const DEFAULT_MAX_ARTIFACT_BYTES = 256 * 1024 * 1024;
 const DEFAULT_CANCEL_GRACE_MS = 5000;
 
+function logObserverFailure() {
+	// Observer errors can contain job data or credentials. Log only a fixed
+	// diagnostic; trusted local wiring may use onChangeError for more detail.
+	try { console.warn('JobManager change observer failed.'); } catch {}
+}
+
 function clampPositiveInt(value, fallback) {
 	const parsed = Number.parseInt(String(value || ''), 10);
 	return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
@@ -206,6 +212,7 @@ class JobManager {
 		this.cancelGraceMs = clampPositiveInt(options.cancelGraceMs, DEFAULT_CANCEL_GRACE_MS);
 		this.now = typeof options.now === 'function' ? options.now : () => Date.now();
 		this.onChange = typeof options.onChange === 'function' ? options.onChange : () => {};
+		this.onChangeError = typeof options.onChangeError === 'function' ? options.onChangeError : logObserverFailure;
 		this.running = new Map();
 		this.queue = [];
 		this.recent = [];
@@ -672,7 +679,17 @@ class JobManager {
 	}
 
 	emitChange() {
-		this.onChange(this.snapshot());
+		const snapshot = this.snapshot();
+		// Observers run after state changes. Their failures cannot undo admission
+		// or interrupt start/finish/quarantine and strand a reserved GPU job.
+		try { Promise.resolve(this.onChange(snapshot)).catch(error => this._reportChangeError(error)); }
+		catch (error) { this._reportChangeError(error); }
+	}
+
+	_reportChangeError(error) {
+		// Diagnostics are also observers, never part of the scheduling contract.
+		try { Promise.resolve(this.onChangeError(error)).catch(logObserverFailure); }
+		catch { logObserverFailure(); }
 	}
 }
 

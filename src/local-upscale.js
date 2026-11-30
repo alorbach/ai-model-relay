@@ -24,6 +24,7 @@ const {
 } = require('./cuda-torch-venv');
 const { resolveCommand } = require('./local-cli');
 const security = require('./security');
+const { createRestrictedUseAcknowledgement } = require('./upscale-image-consent');
 
 const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_4X_OUTPUT_BYTES = 256 * 1024 * 1024;
@@ -529,7 +530,8 @@ async function setup(options = {}) {
 	if (!expected || checksum !== expected || (expectedBytes && bytes !== expectedBytes)) return setupFailure('local_upscale_checksum_mismatch', 'The downloaded model weight did not match the pinned SHA-256 and byte size.');
 	const saved = persist({ ...config,
 		...(legacyKey ? { [`${legacyKey}_root`]: root, [`${legacyKey}_model_path`]: modelPath, [`${legacyKey}_weight_sha256`]: checksum } : {}),
-		model_records: { ...(config.model_records || {}), [profile.id]: { root, model_path: modelPath, weight_sha256: checksum } },
+		model_records: { ...(config.model_records || {}), [profile.id]: { root, model_path: modelPath, weight_sha256: checksum,
+			...(profile.installation_acknowledgement_required ? { restricted_use_acknowledgement: createRestrictedUseAcknowledgement(profile.id, options.accept_restricted) } : {}) } },
 	});
 	return { success: true, engine: profile.engine, settings: saved, model: { id: profile.id, label: profile.label, state: 'installed', manifest_valid: true, checkout_valid: true, upscale_capabilities: publicUpscaleCapabilities(profile, { state: 'installed', installed: true, manifest_valid: true, checkout_valid: true }) }, details: { python: venvPython, python_version: pythonVersion, index_url: DEFAULT_TORCH_INDEX, log: collectedLog(), torch: afterPackages.torch } };
 }

@@ -9,7 +9,18 @@ const { pipeline } = require('stream/promises');
 const MAX_INPUT_BYTES = 20 * 1024 ** 2;
 const MAX_OUTPUT_BYTES = 8 * 1024 ** 2;
 const MAX_DURATION_SECONDS = 600;
+const MAX_LEGACY_SETTINGS_BYTES = 256 * 1024;
 const failed = (code, confirmed = true) => ({ success: false, code, termination_confirmed: confirmed });
+
+// A separate contract for the existing base64 API. Model paths and provider are
+// fixed by the operator's image, never accepted from a transcription payload.
+function validateLegacyAsrSettings(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['language', 'reference_text'].includes(key))) return null;
+  const language = value.language || null, reference_text = value.reference_text || '';
+  if (language !== null && (typeof language !== 'string' || !/^[a-zA-Z]{2,32}(?:-[a-zA-Z]{2,8})?$/.test(language))) return null;
+  if (typeof reference_text !== 'string' || reference_text.length > 65536 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(reference_text)) return null;
+  return { language, reference_text };
+}
 
 function validateAsrSettings(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['language'].includes(key))) return null;
@@ -45,41 +56,51 @@ function createAsrSandbox(options = {}) {
   const executable = options.dockerExecutable || '', image = options.imageId || '';
   const platform = options.platform || process.platform, spawnProcess = options.spawn || spawn;
   const timeoutMs = options.timeoutMs ?? 900000;
+  const stopGraceMs = 1000;
   let occupied = false, quarantined = false;
   const configured = () => options.enabled === true && ['linux', 'win32'].includes(platform) && typeof executable === 'string' && path.isAbsolute(executable) && /^sha256:[a-f0-9]{64}$/.test(image) && Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 1800000;
-  function cli(args, { input, signal, duration = 10000, limit = 65536 } = {}) {
+  function cli(args, { input, prefix, signal, duration = 10000, limit = 65536 } = {}) {
     return new Promise(resolve => {
-      let child, timer, done = false, closing = false, bytes = 0, errors = 0, parts = [], feed = Promise.resolve();
-      const settle = (code, reason = '') => {
+      let child, timer, stopTimer, reason = '', closed = false, done = false, closing = false, bytes = 0, errors = 0, parts = [], feed = Promise.resolve();
+      const settle = (code, confirmed = true) => {
         if (done) return; done = true;
-        clearTimeout(timer); signal?.removeEventListener('abort', abort);
-        if (reason) {
-          try { child?.kill('SIGKILL'); } catch {}
-          child?.stdout?.destroy(); child?.stdin?.destroy(); input?.destroy();
-        }
-        resolve({ ok: code === 0 && !reason, reason, stdout: Buffer.concat(parts) });
+        clearTimeout(timer); clearTimeout(stopTimer); signal?.removeEventListener('abort', abort);
+        if (!confirmed) quarantined = true;
+        resolve({ ok: code === 0 && !reason && confirmed, reason, stdout: Buffer.concat(parts), termination_confirmed: confirmed });
       };
-      const abort = () => settle(-1, 'cancelled');
+      const stop = why => {
+        if (done) return; reason ||= why;
+        if (!stopTimer) stopTimer = setTimeout(() => settle(-1, !child || closed), stopGraceMs);
+        try { child?.kill('SIGKILL'); } catch {}
+        child?.stdout?.destroy(); child?.stdin?.destroy(); input?.destroy();
+        if (!child) settle(-1);
+      };
+      const abort = () => stop('cancelled');
       try {
         child = spawnProcess(executable, ['--host', platform === 'win32' ? 'npipe:////./pipe/dockerDesktopLinuxEngine' : 'unix:///var/run/docker.sock', ...args], { shell: false, windowsHide: true, env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent', DOCKER_CONFIG: '/nonexistent', ...(platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}) }, stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
-        timer = setTimeout(() => settle(-1, 'timeout'), duration);
-        child.once('error', () => settle(-1, 'cli_error'));
+        timer = setTimeout(() => stop('timeout'), duration);
+        child.once('error', () => stop('cli_error'));
         if (input) {
           let count = 0;
-          const bound = new Transform({ transform(chunk, enc, cb) {
+          const bound = new Transform({ construct(cb) {
+            // Bounded settings framing travels on stdin, never in inspectable
+            // Docker configuration. Only media counts against MAX_INPUT_BYTES.
+            if (prefix) this.push(prefix);
+            cb();
+          }, transform(chunk, enc, cb) {
             // Readable string chunks are decoded by Transform before this call;
             // count the resulting bytes, including multibyte UTF-8 input.
             const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, enc);
             count += bytes.length;
             cb(count > MAX_INPUT_BYTES ? new Error('input_limit') : null, bytes);
           } });
-          feed = pipeline(input, bound, child.stdin).catch(() => { settle(-1, count > MAX_INPUT_BYTES ? 'input_limit' : 'input_error'); });
+          feed = pipeline(input, bound, child.stdin).catch(() => { stop(count > MAX_INPUT_BYTES ? 'input_limit' : 'input_error'); });
         }
-        child.stdout.on('data', chunk => { bytes += chunk.length; if (bytes > limit) settle(-1, 'output_limit'); else if (!done) parts.push(Buffer.from(chunk)); });
-        child.stderr.on('data', chunk => { errors += chunk.length; if (errors > 1024 * 1024) settle(-1, 'output_limit'); });
-        child.once('close', code => { if (closing || done) return; closing = true; feed.then(() => settle(code)); });
+        child.stdout.on('data', chunk => { bytes += chunk.length; if (bytes > limit) stop('output_limit'); else if (!done) parts.push(Buffer.from(chunk)); });
+        child.stderr.on('data', chunk => { errors += chunk.length; if (errors > 1024 * 1024) stop('output_limit'); });
+        child.once('close', code => { closed = true; if (closing || done) return; closing = true; feed.then(() => settle(code)); });
         signal?.addEventListener('abort', abort, { once: true }); if (signal?.aborted) abort();
-      } catch { settle(-1, 'cli_error'); }
+      } catch { stop('cli_error'); }
     });
   }
   async function remove(name) {
@@ -91,8 +112,16 @@ function createAsrSandbox(options = {}) {
   return {
     availability() { return { operational: false, connected: false, verified: false, configured: configured(), quarantined, host_mounts: false, gpu_memory_isolated: false, max_input_bytes: MAX_INPUT_BYTES, max_output_bytes: MAX_OUTPUT_BYTES, max_duration_seconds: MAX_DURATION_SECONDS }; },
     async run(payload, session = {}, input) {
-      const settings = validateAsrSettings(payload);
+      const settings = options.legacyContract === true ? validateLegacyAsrSettings(payload) : validateAsrSettings(payload);
       if (!settings) { input?.destroy?.(); return failed('asr_payload_invalid'); }
+      let prefix;
+      if (options.legacyContract === true) {
+        const json = Buffer.from(JSON.stringify(settings), 'utf8');
+        if (json.length > MAX_LEGACY_SETTINGS_BYTES) { input?.destroy?.(); return failed('asr_payload_invalid'); }
+        const header = Buffer.alloc(4);
+        header.writeUInt32BE(json.length);
+        prefix = Buffer.concat([header, json]);
+      }
       if (!configured() || quarantined) { input?.destroy?.(); return failed('asr_operator_configuration_required', !quarantined); }
       if (occupied || session.signal?.aborted) { input?.destroy?.(); return failed(occupied ? 'asr_busy' : 'asr_cancelled'); }
       if (!(input instanceof Readable)) return failed('asr_stream_invalid');
@@ -101,9 +130,11 @@ function createAsrSandbox(options = {}) {
       let attempted = false, result = failed('asr_sandbox_failed');
       try {
         attempted = true;
-        const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', '--memory', '6g', '--memory-swap', '6g', '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${MAX_INPUT_BYTES}:${MAX_INPUT_BYTES}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777', '--env', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility', '--env', 'HF_HUB_OFFLINE=1', '--env', 'TRANSFORMERS_OFFLINE=1', '--env', 'OMP_NUM_THREADS=2', '--env', 'HOME=/tmp', '--env', `RELAY_ASR_SETTINGS=${JSON.stringify(settings)}`, '--entrypoint', '/usr/bin/python3', image, '/opt/relay/asr.py'], { signal: session.signal });
+        const memory = options.legacyContract === true ? '16g' : '6g';
+        const settingsEnv = options.legacyContract === true ? [] : ['--env', `RELAY_ASR_SETTINGS=${JSON.stringify(settings)}`];
+        const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', '--memory', memory, '--memory-swap', memory, '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${MAX_INPUT_BYTES}:${MAX_INPUT_BYTES}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777', '--env', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility', '--env', 'HF_HUB_OFFLINE=1', '--env', 'TRANSFORMERS_OFFLINE=1', '--env', 'OMP_NUM_THREADS=2', '--env', 'HOME=/tmp', ...settingsEnv, '--entrypoint', '/usr/bin/python3', image, options.legacyContract === true ? '/opt/relay/legacy_asr.py' : '/opt/relay/asr.py'], { signal: session.signal });
         if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString())) throw new Error('create_failed');
-        const execution = await cli(['container', 'start', '--attach', '--interactive', name], { signal: session.signal, input, duration: timeoutMs, limit: MAX_OUTPUT_BYTES });
+        const execution = await cli(['container', 'start', '--attach', '--interactive', name], { signal: session.signal, input, prefix, duration: timeoutMs, limit: MAX_OUTPUT_BYTES });
         if (!execution.ok) result = failed(`asr_${execution.reason || 'failed'}`);
         else {
           const inspected = await cli(['container', 'inspect', '--format', '{{json .State}}', name], { signal: session.signal });
@@ -114,11 +145,12 @@ function createAsrSandbox(options = {}) {
       } catch { result = failed('asr_sandbox_failed'); }
       finally {
         input.destroy();
-        if (attempted && !await remove(name)) { quarantined = true; result = failed('asr_termination_unconfirmed', false); }
+        const removed = !attempted || await remove(name);
+        if (!removed || quarantined) { quarantined = true; result = failed('asr_termination_unconfirmed', false); }
         occupied = quarantined;
       }
       return result;
     },
   };
 }
-module.exports = { createAsrSandbox, validateAsrSettings, parseResult, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, MAX_DURATION_SECONDS };
+module.exports = { createAsrSandbox, validateAsrSettings, validateLegacyAsrSettings, parseResult, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, MAX_DURATION_SECONDS, MAX_LEGACY_SETTINGS_BYTES };

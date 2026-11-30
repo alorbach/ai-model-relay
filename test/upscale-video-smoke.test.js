@@ -1,7 +1,7 @@
 'use strict';
 
-// Explicitly opt-in: this consumes the existing research image and local GPU.
-// No pulls, bind mounts, host Python, downloads or production flags are used.
+// Archived direct-worker research harness. GPU execution through this path is
+// blocked: its worker calls and private JobManager bypass the shared queue.
 const assert = require('assert');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
@@ -71,8 +71,10 @@ async function coordinatorSmoke(config, bytes) {
 
 async function main() {
   if (process.env.RELAY_UPSCALE_SMOKE !== '1') {
-    console.log('Upscale real-container smoke skipped (set RELAY_UPSCALE_SMOKE=1).'); return;
+    console.log('Upscale direct-worker smoke skipped; real acceptance requires the existing shared production queue.'); return;
   }
+  throw new Error('Direct GPU smoke is disabled: use the existing Relay HTTP shared queue for video acceptance; this archived harness is not release evidence.');
+  /* Retain the research procedure below for inspection, never execution. */
   const docker = process.env.RELAY_UPSCALE_SMOKE_DOCKER;
   assert.ok(docker && require('path').isAbsolute(docker), 'Set the absolute Docker executable path');
   const host = process.platform === 'win32' ? 'npipe:////./pipe/dockerDesktopLinuxEngine' : 'unix:///var/run/docker.sock';

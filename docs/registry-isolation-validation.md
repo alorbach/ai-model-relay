@@ -1,10 +1,18 @@
 # Registry-only installation: implementation gate
 
-Status: **not implemented or validated**. The HTTP Remotion runner must remain
-unavailable. A reachable Docker Desktop Linux engine does not demonstrate that
+Status: **experimental Unix-socket implementation; CPU direct-egress subset
+tested, full acceptance incomplete**. See `remotion-unix-socket-acceptance.md`.
+The HTTP Remotion runner remains unavailable. A reachable Docker Desktop Linux engine does not demonstrate that
 an npm installation is confined to the npm registry.
 
 ## Required design
+
+The new alternative removes the installer's external network interfaces entirely
+with `--network none`. A read-only job-owned Unix-socket volume reaches only the
+fixed-origin gateway through a loopback bridge. The fresh renderer receives no
+socket mount. This design's CPU observations are documented separately; the
+older shared internal-bridge protocol below remains historical and must not be
+used as evidence for the changed topology.
 
 Use a disposable, per-job Docker `--internal` network for the installer. It
 must contain no service other than the installer and a dedicated gateway. The

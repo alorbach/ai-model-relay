@@ -1,0 +1,73 @@
+'use strict';
+const assert = require('assert');
+const { createLegacyAsrSandbox } = require('../src/asr-legacy-sandbox');
+const { validateLegacyAsrSettings } = require('../src/asr-sandbox');
+const image = `sha256:${'a'.repeat(64)}`;
+const models = [
+  { id: 'whisper-small', provider: 'faster-whisper' },
+  { id: 'qwen3-asr-0.6b', provider: 'qwen-asr' },
+  { id: 'aligner', provider: 'qwen-aligner' },
+];
+const env = { AI_MODEL_RELAY_ASR_LEGACY_SANDBOX_ENABLED: '1',
+  AI_MODEL_RELAY_ASR_DOCKER: process.execPath,
+  AI_MODEL_RELAY_ASR_LEGACY_IMAGES: JSON.stringify(Object.fromEntries(models.map(model => [model.id, {
+    image_id: image, validated_image: image, provider: model.provider, cuda_verified: true,
+    word_timestamps_verified: true, cancellation_verified: true,
+  }]))),
+};
+const payload = { audio_base64: Buffer.from('media').toString('base64'), audio_format: 'mp3', language: 'de-DE' };
+const config = { models };
+(async () => {
+  const seen = [], created = [];
+  let result = { success: true, termination_confirmed: true, text: 'Hallo', duration: 2,
+    language: 'de', words: [{ word: 'Hallo', start: 0, end: 1 }] };
+  const sandbox = createLegacyAsrSandbox({ env, createWorker(options) {
+    created.push(options);
+    return { async run(settings, session, input) {
+      const chunks = [];
+      for await (const chunk of input) chunks.push(chunk);
+      seen.push({ settings, session, bytes: Buffer.concat(chunks) });
+      return result;
+    } };
+  } });
+  assert.strictEqual(createLegacyAsrSandbox({ env: {} }).enabled(), false);
+  for (const model of models) {
+    const actual = await sandbox.transcribe({ ...payload, model: `local-asr:${model.id}`, lyrics: 'Hallo' }, config, { requestId: 'a' });
+    assert.strictEqual(actual.success, true);
+    assert.strictEqual(actual.response.model, `local-asr:${model.id}`);
+    assert.strictEqual(actual.response.provider_details.asr_provider, model.provider);
+    assert.strictEqual(actual.response.duration_seconds, 2);
+    assert.strictEqual(seen.at(-1).settings.reference_text, model.provider === 'qwen-aligner' ? 'Hallo' : '');
+    assert.strictEqual(seen.at(-1).bytes.toString(), 'media');
+    assert.strictEqual(created.at(-1).legacyContract, true);
+  }
+  assert.strictEqual((await sandbox.transcribe({ ...payload, model: 'local-asr:unknown' }, config)).code, 'asr_model_unavailable');
+  assert.strictEqual((await sandbox.transcribe({ ...payload, model: 'local-asr:aligner' }, config)).code, 'qwen_aligner_reference_text_missing');
+  for (const audio_base64 of ['', '!!!!', 'YWJj=', 'a'.repeat(4 * 1024 * 1024) + '!']) {
+    assert.strictEqual((await sandbox.transcribe({ ...payload, audio_base64 }, config)).code, 'asr_audio_invalid');
+  }
+  const missing = createLegacyAsrSandbox({ env: { ...env, AI_MODEL_RELAY_ASR_LEGACY_IMAGES: '{}' }, createWorker() { throw new Error('must not run'); } });
+  assert.strictEqual((await missing.transcribe(payload, config)).code, 'asr_sandbox_model_not_validated');
+  const unverified = JSON.parse(env.AI_MODEL_RELAY_ASR_LEGACY_IMAGES);
+  unverified['whisper-small'].validated_image = `sha256:${'b'.repeat(64)}`;
+  const wrong = createLegacyAsrSandbox({ env: { ...env, AI_MODEL_RELAY_ASR_LEGACY_IMAGES: JSON.stringify(unverified) } });
+  assert.strictEqual((await wrong.transcribe(payload, config)).code, 'asr_sandbox_model_not_validated');
+  result = { success: false, code: 'asr_timeout', termination_confirmed: true };
+  assert.strictEqual((await sandbox.transcribe(payload, config)).code, 'asr_timeout');
+  result = { success: true, termination_confirmed: true, text: '', words: [], duration: 1, language: 'de' };
+  const empty = await sandbox.transcribe(payload, config);
+  assert.strictEqual(empty.success, false);
+  assert.strictEqual(empty.code, 'asr_transcription_missing_timestamps');
+  assert.strictEqual(empty.category, 'output_detection');
+  assert.strictEqual(empty.termination_confirmed, true);
+  assert.strictEqual(empty.response, undefined);
+  result = { success: true, text: 'must not publish', termination_confirmed: false };
+  assert.strictEqual((await sandbox.transcribe(payload, config)).termination_confirmed, false);
+  const count = seen.length;
+  assert.strictEqual((await sandbox.transcribe({ ...payload, model: 'local-asr:qwen3-asr-0.6b' }, config)).termination_confirmed, false);
+  assert.strictEqual(seen.length, count);
+  for (const invalid of [{ language: '../path' }, { reference_text: 'x'.repeat(65537) }, { model: 'evil' }, { allow_download: true }]) {
+    assert.strictEqual(validateLegacyAsrSettings(invalid), null);
+  }
+  console.log('legacy ASR sandbox tests passed');
+})().catch(error => { console.error(error); process.exitCode = 1; });

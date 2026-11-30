@@ -7,8 +7,10 @@ const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
 const WORKER = require('./upscale-image-worker');
 const { validateImagePng } = require('./upscale-image-integrity');
+const { PROFILES } = require('./upscale-image-models');
+const { hasRestrictedUseAcknowledgement, savedRestrictedUseAcknowledgement } = require('./upscale-image-consent');
 const IMAGE_ID = 'sha256:a38632ca301d717677eecff746d5b07a026a50857e580831b91552d95d37456d';
-const WORKER_SHA256 = '88ab0eef3fb1dfd938ff49d96f26089411a3541ad39dcc0460195ca0f97afa9b';
+const WORKER_SHA256 = '0f3bac470524c3fd8222f7aa12f31430d63f606d34f509c575256228fc30c1c2';
 const workerVerified = crypto.createHash('sha256').update(WORKER).digest('hex') === WORKER_SHA256;
 const LIMITS = Object.freeze({ input_bytes: 64 * 1024 ** 2, output_bytes: 256 * 1024 ** 2,
   source_pixels: 24 * 1024 ** 2, source_dimension: 8192, output_pixels: 64 * 1024 ** 2,
@@ -20,7 +22,8 @@ const failure = (code, confirmed = true) => ({ success: false, category: 'config
 function validateImageUpscalePayload(payload) {
   if (!payload || typeof payload !== 'object' || !Buffer.isBuffer(payload.source_bytes) || !payload.source_bytes.length || payload.source_bytes.length > LIMITS.input_bytes) return null;
   const scale = Number(payload.scale);
-  if (![2, 4].includes(scale) || payload.model !== MODELS[scale] || payload.output_policy !== `retain_native_x${scale}` || !['image/png', 'image/jpeg', 'image/webp'].includes(payload.source_mime_type)) return null;
+  const profile = PROFILES[payload.model];
+  if (!profile || !profile.checksum || scale !== profile.scale || payload.output_policy !== `retain_native_x${scale}` || !['image/png', 'image/jpeg', 'image/webp'].includes(payload.source_mime_type)) return null;
   const copy = (value, keys, max, allowZero = false) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
     const result = {};
@@ -36,7 +39,7 @@ function validateImageUpscalePayload(payload) {
   const target = copy(payload.target_print, ['width', 'height'], LIMITS.output_dimension);
   const output = copy(payload.output_print, ['width', 'height'], LIMITS.output_dimension);
   if (!crop || !target || !output || crop.right <= crop.left || crop.bottom <= crop.top || crop.width !== crop.right - crop.left || crop.height !== crop.bottom - crop.top || output.width !== crop.width * scale || output.height !== crop.height * scale || output.width < target.width || output.height < target.height || output.width * output.height > LIMITS.output_pixels) return null;
-  return { model: MODELS[scale], scale, source_mime_type: payload.source_mime_type, source_bytes: payload.source_bytes.length,
+  return { model: profile.id, scale, source_mime_type: payload.source_mime_type, source_bytes: payload.source_bytes.length,
     crop_pixels: crop, target_print: target, output_print: output, output_policy: payload.output_policy };
 }
 
@@ -49,7 +52,7 @@ async function parseImageResult(bytes, settings, signal) {
   const data = bytes.subarray(size + 4), output = metadata?.output, provenance = metadata?.provenance;
   // Decoder work occurs in the sandbox. Check transport, PNG header, expected
   // dimensions and provenance here before making the bytes available to callers.
-  if (data.length < 33 || data.length > LIMITS.output_bytes || !data.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) || data.readUInt32BE(8) !== 13 || data.toString('ascii', 12, 16) !== 'IHDR' || data.readUInt32BE(16) !== settings.output_print.width || data.readUInt32BE(20) !== settings.output_print.height || data[24] !== 8 || data[25] !== 2 || !metadata.success || output?.width !== settings.output_print.width || output?.height !== settings.output_print.height || output?.byte_size !== data.length || output?.mime_type !== 'image/png' || output?.checksum !== crypto.createHash('sha256').update(data).digest('hex') || provenance?.model_id !== settings.model || provenance?.native_scale !== settings.scale || provenance?.weight_checksum !== WEIGHTS[settings.scale] || provenance?.downsampler !== 'none' || provenance?.precision !== 'fp16' || provenance?.tile !== 128 || typeof provenance?.cuda_device !== 'string' || !provenance.cuda_device) return null;
+  if (data.length < 33 || data.length > LIMITS.output_bytes || !data.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) || data.readUInt32BE(8) !== 13 || data.toString('ascii', 12, 16) !== 'IHDR' || data.readUInt32BE(16) !== settings.output_print.width || data.readUInt32BE(20) !== settings.output_print.height || data[24] !== 8 || data[25] !== 2 || !metadata.success || output?.width !== settings.output_print.width || output?.height !== settings.output_print.height || output?.byte_size !== data.length || output?.mime_type !== 'image/png' || output?.checksum !== crypto.createHash('sha256').update(data).digest('hex') || provenance?.model_id !== settings.model || provenance?.native_scale !== settings.scale || provenance?.weight_checksum !== PROFILES[settings.model]?.checksum || provenance?.downsampler !== 'none' || provenance?.precision !== 'fp16' || provenance?.tile !== 128 || typeof provenance?.cuda_device !== 'string' || !provenance.cuda_device) return null;
   if (!await validateImagePng(data, settings.output_print, signal)) return null;
   return { output: { width: output.width, height: output.height, mime_type: 'image/png', byte_size: data.length, checksum: output.checksum }, provenance, data };
 }
@@ -105,10 +108,12 @@ function createUpscaleImageSandbox(options = {}) {
     availability() { return { enabled: options.enabled === true, operational: false, connected: false,
       execution_configured: configured() && !quarantined, quarantined, image_id: IMAGE_ID, worker_sha256: WORKER_SHA256,
       cuda_only: true, cpu_fallback: false, gpu_memory_isolated: false, user_configured_host_mounts: false,
-      network: 'none_with_loopback', scales: [2, 4], models: { ...MODELS }, limits: { ...LIMITS } }; },
+      network: 'none_with_loopback', scales: [2, 4], models: { ...MODELS }, model_profiles: Object.values(PROFILES).map(profile => ({ model: profile.id, native_scale: profile.scale, image_verified: profile.image_verified, blocked_reason: profile.blocked_reason, academic_only: profile.academic_only })), limits: { ...LIMITS } }; },
     async run(payload, session = {}) {
       const settings = validateImageUpscalePayload(payload);
       if (!settings) return failure('local_upscale_contract_invalid');
+      if (!PROFILES[settings.model].image_verified) return failure('local_upscale_sandbox_model_unavailable');
+      if (PROFILES[settings.model].academic_only && !hasRestrictedUseAcknowledgement(settings.model, savedRestrictedUseAcknowledgement(settings.model))) return failure('local_upscale_restriction_acknowledgement_required');
       if (!configured() || quarantined) return failure(quarantined ? 'local_upscale_termination_unconfirmed' : 'local_upscale_sandbox_disabled', !quarantined);
       if (occupied || session.signal?.aborted) return failure(occupied ? 'local_upscale_busy' : 'local_upscale_cancelled');
       occupied = true;
@@ -150,4 +155,4 @@ function createUpscaleImageSandbox(options = {}) {
   };
 }
 
-module.exports = { createUpscaleImageSandbox, validateImageUpscalePayload, parseImageResult, IMAGE_ID, WORKER_SHA256, MODELS, WEIGHTS, LIMITS };
+module.exports = { createUpscaleImageSandbox, validateImageUpscalePayload, parseImageResult, IMAGE_ID, WORKER_SHA256, MODELS, PROFILES, WEIGHTS, LIMITS };

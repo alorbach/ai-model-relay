@@ -17,6 +17,7 @@ const {
 } = require('./cuda-torch-venv');
 const security = require('./security');
 const { beginLocalModelDebugLog } = require('./temp-debug-logs');
+const legacySandbox = require('./asr-legacy-sandbox').createLegacyAsrSandbox();
 
 const MODEL_PREFIX = 'local-asr';
 const LEGACY_AUDIO_MODEL_PREFIX = 'codex-local:audio';
@@ -1189,6 +1190,9 @@ async function ensureCudaRuntime(config = settings(), pythonPath, session = {}, 
 }
 
 async function transcribe(payload, session = {}) {
+	// Branch before host probes, model resolution, installers and decoders.
+	// An opted-in request never falls back to a host runtime after failure.
+	if (legacySandbox.enabled()) return legacySandbox.transcribe(payload, settings(), session);
 	const audioBase64 = String(payload.audio_base64 || '');
 	if (!audioBase64 || audioBase64.length > MAX_AUDIO_BASE64_LENGTH) {
 		return { success: false, category: 'validation', message: 'Audio payload is missing or too large.' };
@@ -1638,6 +1642,11 @@ async function alignQwen(payload, audioBytes, selected, config, hardware, sessio
 
 function models(options = {}) {
 	const config = settings();
+	if (legacySandbox.enabled()) return {
+		success: true, models: modelIds(config),
+		labels: Object.fromEntries(transcriptionModels(config).map((entry) => [fullModelId(entry.id), entry.label])),
+		...legacySandbox.describe(config),
+	};
 	const hardware = runtimeForOptions(config, options);
 	const details = {};
 	for (const entry of enabledModels(config)) {
@@ -1677,6 +1686,12 @@ function models(options = {}) {
 
 function capabilities(options = {}) {
 	const config = settings();
+	if (legacySandbox.enabled()) {
+		const modelPayload = models(options);
+		return { enabled: true, ready: null, runtime_checked: false, runtime_cached: false,
+			selected_device: 'cuda', selected_compute_type: null, models: modelPayload.models,
+			...legacySandbox.describe(config) };
+	}
 	const hardware = runtimeForOptions(config, options);
 	const auto = selectModel(MODEL_PREFIX, config, hardware);
 	const modelPayload = models({ ...options, hardware });

@@ -21,11 +21,87 @@ the Dockerfile checks both before offline/no-dependency installation.
 The parent image supplies the unchanged pinned Real-ESRGAN code and x2/x4 weights.
 
 The exact fixed worker string is SHA-256
-`88ab0eef3fb1dfd938ff49d96f26089411a3541ad39dcc0460195ca0f97afa9b`.
+`0f3bac470524c3fd8222f7aa12f31430d63f606d34f509c575256228fc30c1c2`.
 The adapter checks this literal pin before it can execute. `python -c` receives
 only this repository-controlled string; all request data goes through a bounded
 binary stdin frame, with no user data interpolated into code or command arguments.
 No host Python, host image decoder, bind mount, image pull or host fallback exists.
+
+The worker changed during the multi-model preparation below. Historical CUDA
+acceptance JSON names the previous worker, so it does **not** satisfy the current
+worker gate. No production settings were changed and no GPU test was run for
+this revision.
+
+## Multi-model candidate preparation (not activated)
+
+`src/upscale-image-models.js` enumerates all eight existing image IDs without
+consulting host installation records. Seven have fixed checkpoint hashes. DRCT
+classical x2 remains blocked with `operator_weight_required`: no canonical
+checkpoint hash is available in the existing installation manifest, and a
+request cannot supply one. The original two Real-ESRGAN models remain the only
+profiles allowed by the compiled runtime image gate. Every other model returns
+`local_upscale_sandbox_model_unavailable` for direct sandbox calls before
+spawning work. HTTP requests for these explicitly unmigrated profiles retain
+the existing host route, including when the global sandbox gate is enabled;
+their original bytes are not consumed by this adapter. Unknown model IDs remain
+rejected. Once a profile is marked migrated, missing evidence, unavailable
+execution, missing consent or a sandbox error can never send it to the host.
+
+APISR migration additionally requires a saved explicit acknowledgement of its
+academic/experimental GPL-3 restriction. Successful APISR Setup with
+`accept_restricted: true` saves a model-specific, versioned acknowledgement and
+timestamp in that model's record. Legacy installations receive no inferred
+acknowledgement. Merely setting `academic_only`, providing a request flag or
+installing a different model cannot grant consent. Future migrated APISR HTTP
+admission checks the saved record before upload and again before queue admission;
+the sandbox driver independently checks it before execution. An old restrictions
+version, wrong model, missing/invalid timestamp or absent explicit acceptance
+fails closed. No APISR acknowledgement or production setting was created by this
+implementation.
+
+`sandbox/upscale/Dockerfile.image-models` builds a separate candidate from the
+reviewed image above, adding SwinIR x2, DRCT x4, HAT-S x2/x4 and APISR x2 sources
+and checkpoints. `image-model-artifacts.json` pins every downloaded source,
+original license, wheel and checkpoint by URL, byte count and SHA-256. The DRCT
+source is `drct/archs/DRCT_arch.py` with its upstream case preserved. Acquisition
+occurs only at build time; runtime has no network or host mount. The candidate
+is not selected by the Relay and mutable tags cannot satisfy the runtime gate.
+
+The completed GPU-free candidate build produced
+`sha256:6fce9fe891af75b93a5db4eef8cb92f23901b0fd7814ed5abdb5b7b8d489b073`.
+All five added profiles passed strict CPU checkpoint loading against their exact
+architectures; the original two checkpoints are inherited unchanged. See
+`upscale-image-model-build-evidence.json`. This is build/CPU evidence only;
+the runtime image pin deliberately remains the original reviewed image.
+
+`image-model-runner.py` contains direct strict-state-dictionary adapters for the
+five added profiles. It verifies the fixed checkpoint before `weights_only`
+loading, requires CUDA, and uses bounded 128-pixel tiles with a 16-pixel context
+border and window padding. Tile results move to CPU RAM before assembly rather
+than retaining the complete enlarged tensor on the GPU. Model outputs must be
+finite and exactly native scale. APISR retains its academic-only restriction.
+No fp32/CPU inference fallback is provided. Full-image quality, tile seams,
+padding equivalence, VRAM use and real CUDA compatibility remain unproved.
+
+Architecture imports are checked during build. A separate CPU-only strict
+checkpoint/architecture check writes `/opt/provision/image-model-cpu-evidence.json`
+inside the image; it performs no inference and initializes no CUDA. An
+incompatible checkpoint is recorded as unavailable, never accepted by a relaxed
+state-dictionary load. CPU compatibility alone cannot authorize execution.
+
+To reproduce the candidate build without GPU access:
+
+```powershell
+docker image tag sha256:a38632ca301d717677eecff746d5b07a026a50857e580831b91552d95d37456d relay-upscale-image-reviewed:a38632ca301d717677eecff746d5b07a026a50857e580831b91552d95d37456d
+$base = docker image inspect relay-upscale-image-reviewed:a38632ca301d717677eecff746d5b07a026a50857e580831b91552d95d37456d --format '{{.Id}}'
+if ($LASTEXITCODE -ne 0 -or $base -ne 'sha256:a38632ca301d717677eecff746d5b07a026a50857e580831b91552d95d37456d') { throw 'Base mismatch' }
+docker build --pull=false --platform linux/amd64 -f sandbox/upscale/Dockerfile.image-models -t relay-upscale-image-models:candidate-20261130 sandbox/upscale
+```
+
+Before any new profile can be migrated, review and pin its completed image,
+resolve every incompatible checkpoint, then obtain per-model CUDA, image
+integrity, cancellation and ownership evidence through the shared production
+GPU queue. Updating `image_verified` or a Docker tag alone is not acceptance.
 
 ## Preserved image contract and gaps
 
@@ -40,7 +116,7 @@ The adapter adds sandbox/termination markers and `publication_approved: false`.
 | Contract | Current sandbox scope |
 | --- | --- |
 | Real-ESRGAN x2plus / x4plus | Both exact existing model IDs and native output policies; CUDA only |
-| SwinIR, DRCT x2/x4, HAT-S x2/x4, APISR | Unavailable; rejected explicitly, with no host fallback |
+| SwinIR, DRCT x2/x4, HAT-S x2/x4, APISR | Unmigrated: direct sandbox execution is blocked; HTTP retains the existing host route |
 | Input formats | Static PNG/JPEG/WebP accepted by Pillow with MIME sniffing and full verify/load |
 | Input integrity evidence | Real PNG/RGBA positive cases and corrupt-PNG/MIME-mismatch negative cases; isolated real HTTP PNG/JPEG/WebP x2/x4 positive cases also pass |
 | Crop | Raw source coordinates, no EXIF transpose; converted to RGB like the original runner |
@@ -109,10 +185,23 @@ establish print-sized quality or resource behavior.
 when supplied, otherwise it reads `AI_MODEL_RELAY_IMAGE_UPSCALE_*` settings.
 With the defaults, `handle()` returns false without reading or modifying the
 request. Explicit `enforceSandbox: true` claims the synchronous image
-submit/cancel contract: unsupported models, unavailable CUDA, missing evidence
-and invalid settings fail closed, so they cannot fall through to host execution.
+submit/cancel contract for migrated profiles: unknown models, unavailable CUDA,
+missing evidence and invalid settings fail closed. Known unmigrated profiles
+retain legacy submission, artifacts and cancellation. For migrated profiles,
+there is no error path back to host execution.
 `enabled: true` is a separate execution gate. Both gates must be operator-owned
 and must never come from an HTTP request.
+
+Capabilities describe this transition explicitly: the compatibility field
+`host_fallback: false` is scoped by
+`host_fallback_scope: "after_sandbox_admission"`, and the explicit
+`host_fallback_after_sandbox_admission: false` states the same invariant.
+`transition_host_for_unmigrated_models: true` and the exact `unmigrated_models`
+ID list disclose the retained host path. These fields do not claim that all
+image execution is isolated during the transition. The actual-server integration
+test covers an enforced request for unmigrated SwinIR reaching the legacy
+backend with unchanged source bytes and crop metadata, its legacy artifact,
+and cancellation of an active legacy request, without starting the sandbox.
 
 The adapter accepts the existing binary POST to `/v1/relay/jobs/upscale` with
 `X-Alorbach-Request-Id`, `X-Alorbach-Job-Token`, `X-Alorbach-Request-Hash` and

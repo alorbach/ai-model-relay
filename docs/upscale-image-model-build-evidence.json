@@ -1,0 +1,31 @@
+{
+  "date": "2026-11-30",
+  "image_id": "sha256:6fce9fe891af75b93a5db4eef8cb92f23901b0fd7814ed5abdb5b7b8d489b073",
+  "base_image_id": "sha256:a38632ca301d717677eecff746d5b07a026a50857e580831b91552d95d37456d",
+  "worker_sha256": "0f3bac470524c3fd8222f7aa12f31430d63f606d34f509c575256228fc30c1c2",
+  "build_succeeded": true,
+  "download_integrity_verified": true,
+  "architecture_imports_verified": true,
+  "cpu_strict_checkpoint_compatible": [
+    "model-relay:local-upscale:swinir-classical-x2",
+    "model-relay:local-upscale:drct-classical-x4",
+    "model-relay:local-upscale:hat-s-classical-x2",
+    "model-relay:local-upscale:hat-s-classical-x4",
+    "model-relay:local-upscale:apisr-anime-x2"
+  ],
+  "inherited_models": [
+    "model-relay:local-upscale:realesrgan-x2plus",
+    "model-relay:local-upscale:realesrgan-x4plus"
+  ],
+  "blocked_models": {
+    "model-relay:local-upscale:drct-classical-x2": "operator_weight_required"
+  },
+  "gpu_access_during_build": false,
+  "cuda_inference_verified": false,
+  "image_integrity_verified_for_new_models": false,
+  "owner_binding_verified_for_new_image": false,
+  "cancellation_verified_for_new_image": false,
+  "runtime_image_pin_changed": false,
+  "production_settings_changed": false,
+  "activated": false
+}

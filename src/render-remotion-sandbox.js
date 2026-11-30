@@ -9,6 +9,7 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{1
 const IMAGE = /^sha256:[a-f0-9]{64}$/;
 const MAX_INPUT = 64 * 1024 ** 2;
 const MAX_OUTPUT = 1024 ** 3;
+const MAX_TRANSFER = 1024 ** 3 + 30000 * 2048 + 128;
 const failed = (code, termination_confirmed = true) => ({ success: false, code, termination_confirmed });
 function validateRemotionSettings(value, maxConcurrency = 2) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['upload_id', 'composition_id', 'props', 'codec', 'concurrency', 'width', 'height', 'fps', 'frames'].includes(key))) return null;
@@ -49,7 +50,7 @@ function createRemotionSandbox(options = {}) {
   const configured = options.enabled === true && path.isAbsolute(executable) && IMAGE.test(image) && ['linux', 'win32'].includes(platform) && Number.isSafeInteger(timeout) && timeout > 0 && timeout <= 86400000 && Number.isInteger(maxConcurrency) && maxConcurrency >= 1 && maxConcurrency <= 4 && [stopGraceMs, streamDrainMs].every(value => Number.isSafeInteger(value) && value > 0 && value <= 5000);
   let occupied = false, quarantined = false, probe = null;
 
-  function cli(args, { signal, input, output, limit = 65536, duration = 10000 } = {}) {
+  function cli(args, { signal, input, inputLimit = MAX_INPUT, output, limit = 65536, duration = 10000 } = {}) {
     return new Promise(resolve => {
       let child, timer, stopTimer, drainTimer, sink, inputBound, outputBound;
       let closed = false, exitCode = -1, done = false, stopping = false, watching = false, transfersSettled = false, reason = '', bytes = 0, stderrBytes = 0;
@@ -102,7 +103,7 @@ function createRemotionSandbox(options = {}) {
         child.once('close', finish);
         child.stderr.on('data', part => { stderrBytes += part.length; if (stderrBytes > 1024 ** 2) stop('log_limit'); });
         if (input) {
-          inputBound = new Transform({ transform(part, encoding, next) { this.total = (this.total || 0) + part.length; next(this.total > MAX_INPUT ? new Error('input_limit') : null, part); } });
+          inputBound = new Transform({ transform(part, encoding, next) { this.total = (this.total || 0) + part.length; next(this.total > inputLimit ? new Error('input_limit') : null, part); } });
           inputTransfer = pipeline(input, inputBound, child.stdin);
           inputTransfer.catch(() => stop('input_error'));
         }
@@ -134,7 +135,7 @@ function createRemotionSandbox(options = {}) {
       const args = ['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', '--cpu-shares', '128', '--memory', '5g', '--memory-swap', '5g', '--pids-limit', '256', '--shm-size', '128m', '--ulimit', 'core=0', '--ulimit', 'fsize=1073741824:1073741824', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,size=4g,mode=1777', '--env', `RELAY_REMOTION_MODE=${mode}`, '--env', `RELAY_REMOTION_SETTINGS=${JSON.stringify(settings || {})}`, '--entrypoint', '/usr/bin/python3', image, '/opt/relay/bootstrap.py'];
       const created = await cli(args);
       if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString())) throw new Error('create-failed');
-      const started = await cli(['container', 'start', '--attach', '--interactive', name], { signal: session.signal, input, output, limit: mode === 'probe' ? 2048 : MAX_OUTPUT, duration: mode === 'probe' ? Math.min(timeout, 60000) : timeout });
+      const started = await cli(['container', 'start', '--attach', '--interactive', name], { signal: session.signal, input, inputLimit: mode === 'installed' ? MAX_TRANSFER : MAX_INPUT, output, limit: mode === 'probe' ? 2048 : MAX_OUTPUT, duration: mode === 'probe' ? Math.min(timeout, 60000) : timeout });
       if (!started.ok) { result = failed(`remotion_${['cancelled', 'timeout', 'output_limit', 'input_error'].includes(started.reason) ? started.reason : 'sandbox_failed'}`); throw new Error('start-failed'); }
       const inspected = await cli(['container', 'inspect', '--format', '{{json .State}}', name]);
       let state; try { state = JSON.parse(inspected.stdout.toString()); } catch {}
@@ -181,6 +182,16 @@ function createRemotionSandbox(options = {}) {
       if (!input?.[Symbol.asyncIterator] || !output?.write || !output?.destroy) { input?.destroy?.(); return failed('remotion_stream_invalid'); }
       occupied = true;
       try { return await execute('render', settings, session, input, output); }
+      finally { occupied = false; }
+    },
+    async runInstalledDevelopmentStream(payload, session = {}, input, output) {
+      const settings = validateRemotionSettings(payload, maxConcurrency);
+      if (!settings) { input?.destroy?.(); return failed('remotion_payload_invalid'); }
+      if (!configured || quarantined) { input?.destroy?.(); return failed('remotion_operator_configuration_required', !quarantined); }
+      if (occupied || session.signal?.aborted) { input?.destroy?.(); return failed(occupied ? 'remotion_busy' : 'remotion_cancelled'); }
+      if (!input?.[Symbol.asyncIterator] || !output?.write || !output?.destroy) { input?.destroy?.(); return failed('remotion_stream_invalid'); }
+      occupied = true;
+      try { return await execute('installed', settings, session, input, output); }
       finally { occupied = false; }
     },
   };

@@ -1,10 +1,37 @@
 # Remotion sandbox: disabled development scaffold
 
-The requested registry-restricted installation stage is **not implemented**.
-There is no public Remotion render route. `createRemotionSandbox().availability()`
-always reports `operational: false`; `runStream()` always refuses work with
-`remotion_registry_installation_unavailable`, even after a successful GPU probe.
-This is an intermediate implementation, not an operational backend.
+The registry installation, regular-file project transfer and fresh offline
+renderer now have an experimental integration. The Unix-socket transport passed
+the CPU direct-egress/installation/cleanup subset documented in
+`remotion-unix-socket-acceptance.md`. Full controlled TLS/DNS/redirect/recovery
+acceptance remains incomplete, and hardware WebGL acceptance is still
+unsuccessful, and independent media verification is missing. All public
+availability therefore remains `operational: false`; no configuration or HTTP
+field enables rendering. This is an intermediate implementation.
+
+`src/render-remotion-routes.js` provides paired-token/canonical-Origin protected
+`GET /v1/relay/jobs/render/remotion/capabilities`. The corresponding POST returns
+503 `remotion_acceptance_required` without consuming an unactionable project
+body. Query tokens and Authorization alternatives are rejected. There are no
+publicly admitted Remotion jobs, artifact downloads or restart-recovery claims.
+OPTIONS needs no token but requires a canonical already-paired Origin; allowed
+methods are limited to POST on the submission path and GET on capabilities,
+plus OPTIONS, and headers to Content-Type/X-Alorbach-Bridge-Token. Unsupported
+methods, headers and nonempty preflight bodies are rejected. Shutdown waits for
+worker cleanup and rejects with `REMOTION_SHUTDOWN_UNCONFIRMED` if any worker
+termination or renderer/installer quarantine remains unconfirmed.
+`src/server.js` registers the module with its shared production JobManager.
+The normal Node `server.close(callback)` callback and `close` event confirm only
+HTTP listener/connection closure; they do not establish worker termination or
+storage-lock release. Await `server.waitForCleanup()` after a bare close to
+observe the retained asynchronous cleanup result. This additive method starts
+or joins render-worker/storage cleanup without closing the HTTP listener.
+`prepareShutdown()` also closes HTTP admission/connections, and
+`closeRenderUploads()` remains a Promise-based cleanup entrypoint. All three
+return the same idempotent worker/storage cleanup promise. Every worker closer
+is awaited; failures reject and remain observable even after a bare close.
+The server records cleanup failures and retains upload-store locks when worker
+termination is unconfirmed. No running service is changed by editing this code.
 
 ## Implemented boundary
 
@@ -35,7 +62,7 @@ or expanded sizes. The ZIP is at most 64 MiB, expanded data 256 MiB, one member
 64 MiB, and entries 2048. Required root files are `package.json`,
 `package-lock.json` (v3), and `src/index.tsx`; assets may live under `public/`.
 
-The development bootstrap requires the exact SHA256 of the image's trusted
+The older offline development bootstrap requires the exact SHA256 of the image's trusted
 package lock. That immutable image cache is copied into this job's private tmpfs,
 then `npm ci --offline --ignore-scripts --no-audit --no-fund` runs without npmrc
 files or credentials. Dependencies must resolve to HTTPS registry.npmjs.org
@@ -46,6 +73,37 @@ rebuild. The cache identity is the lock bytes plus the selected immutable image.
 **Offline installation does not satisfy the requested registry-enabled install
 phase.** It exists only as `runOfflineDevelopmentStream()` for controlled future
 smoke validation. Do not wire that method into HTTP as a workaround.
+
+The new registry pipeline uses `transport: 'unix'` in
+`src/remotion-registry-sandbox.js`. The installer runs with `--network none`,
+`--runtime runc`, no GPU, and a read-only, uniquely generated Docker-volume
+mount containing only the fixed registry socket. A trusted Python bridge binds
+loopback 127.0.0.1:8080 and forwards to that one socket. The separate gateway
+container owns the writable socket volume and a single external bridge
+interface; its HTTP server listens only on the Unix socket. It uses the
+existing fixed-origin TLS downloader, strict validated tarball path allowlist,
+request/header/size/time bounds and no upstream redirects. It receives no
+project bytes, scripts, tokens or credentials. No host bind mount, published
+port, Docker socket, arbitrary proxy destination or general CONNECT is used.
+
+`prepareRemotionProject()` derives paths and the original lock SHA256 from
+`{package_json, package_lock}` text supplied by the trusted coordinator. The
+installer independently hashes its actual extracted ZIP lock and rejects a
+mismatch before running npm. npm receives a fresh private cache directory named
+by that source hash; caches are ephemeral and not shared between owners/jobs.
+There is no persistent cache-hit or restart-recovery implementation. Lifecycle
+scripts remain disabled for root projects and dependencies. Packages requiring
+install/postinstall/native-download scripts are unsupported until the separate
+restrictive execution environment has passed real acceptance; accepted user
+intent for such scripts does not constitute that evidence.
+
+Installed files cross bounded streams without host extraction. The importer
+accepts only regular-file records, rejects links/collisions/traversal, and bounds
+files, bytes and directories. It requires a complete footer and EOF before
+starting Node/Chromium. `src/remotion-development-pipeline.js` authorizes that
+EOF only after installer, gateway and socket-volume cleanup is confirmed. The
+fresh renderer has no socket volume and uses `--network none`. Failure cancels
+both stages, and any missing termination confirmation propagates as unsafe.
 
 ## Hardware verification
 
@@ -79,6 +137,25 @@ References: [Remotion GL options](https://www.remotion.dev/docs/gl-options),
 [openBrowser and Chromium flags](https://www.remotion.dev/docs/renderer/open-browser),
 [selectComposition](https://www.remotion.dev/docs/renderer/select-composition).
 
+The existing image already sets `NVIDIA_DRIVER_CAPABILITIES=graphics,utility,compute`.
+NVIDIA documents `graphics` for OpenGL/Vulkan driver access and the default as
+`compute,utility`; adding the already-present flag cannot establish a fix.
+CUDA/nvidia-smi visibility is separate from Chromium EGL/WebGL support. NVIDIA's
+WSL guide describes the Windows-host CUDA mapping and explicitly excludes
+installing a Linux display driver inside WSL. No driver install, runtime change
+or restart is performed here. References:
+[driver capabilities](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html),
+[CUDA on WSL](https://docs.nvidia.com/cuda/wsl-user-guide/index.html).
+
+The route module's local `enqueueGpuProbe({origin,token})` and
+`enqueueDevelopmentRender(...)` require explicit development configuration and
+reserve the **same supplied JobManager GPU lane** as other production workers.
+HTTP never invokes these methods. Future targeted hardware acceptance must use
+that owning manager, wait behind current GPU jobs, record exact image/browser,
+ANGLE/NVIDIA feature status and pixel readback, and retain the software rejection
+guard. A separate test process with its own manager does not reserve production
+GPU capacity. No new real GPU experiment was run for the socket integration.
+
 ## Future integration contract
 
 Payload fields are `upload_id` (UUID v4), `composition_id`, JSON-object `props`
@@ -101,15 +178,17 @@ publish this runner's bytes directly. All source execution remains untrusted.
 
 ## Remaining work and validation
 
-The next required component is a separate installation phase with technically
-enforced registry-only egress: for example an isolated Docker internal network
-and a trusted fixed-destination registry proxy, followed by a fresh
-`--network none` rendering stage. A proxy environment variable or lockfile
-allowlist alone is insufficient. The installer must disable project lifecycle
-scripts, receive no secrets or explicit host bind mounts, bound downloads/cache size, and
-retain exact lock/image cache ownership across concurrent requests. It must
-prove cleanup before releasing resources. The current runner does not implement
-or claim that component.
+The new Unix-socket topology now has real CPU evidence for its read-only socket
+connection, no external installer interfaces/routes, controlled host delivery,
+TCP/UDP/DNS/metadata/IPv6 attempts, valid/invalid integrity, handoff and
+cancel/timeout cleanup. The precise observations and limits are recorded in
+`remotion-unix-socket-acceptance.md`. The previous bridge-based network report
+does not validate this changed topology. Controlled TLS/DNS,
+redirect and corrupt-package tests and successful real hardware WebGL are also
+required. Independent clean-container full video decoding, private artifact
+publication, HTTP admission/idempotency and owner-bound upload leases remain
+future work. Development output explicitly has `content_verified: false` and
+`publication_approved: false` and must never be published directly.
 
 After implementation, add HTTP integration and test actual hardware WebGL
 rendering, software-renderer rejection, dependency fetch/cache miss/hit/isolation,
@@ -121,7 +200,13 @@ Current isolated checks:
 
 ```powershell
 node test/remotion-sandbox.test.js
+node test/remotion-registry.test.js
+node test/remotion-registry-sandbox.test.js
+node test/remotion-pipeline.test.js
+node test/remotion-routes.test.js
 python -B test/remotion-project.test.py
+python -B test/remotion-registry.test.py
+python -B test/remotion-transfer.test.py
 ```
 
 The Node suite covers payload/props bounds, software GPU evidence rejection,

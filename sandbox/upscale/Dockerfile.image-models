@@ -1,0 +1,12 @@
+# Candidate only: no runtime pin until build and queue-owned acceptance pass.
+# Build procedure verifies this local base tag against its exact config ID.
+FROM relay-upscale-image-reviewed:a38632ca301d717677eecff746d5b07a026a50857e580831b91552d95d37456d
+USER 0:0
+COPY image-model-artifacts.json image-model-fetch.py /opt/provision/
+RUN python /opt/provision/image-model-fetch.py && python -m pip install --no-index --no-deps --disable-pip-version-check /opt/relay/image-models/einops-0.8.1-py3-none-any.whl && python -m pip check
+COPY image-model-runner.py /opt/relay/image-model-runner.py
+COPY image-model-check.py /opt/provision/image-model-check.py
+COPY image-layers.py /opt/relay/image-models/image_layers.py
+# Import/compile only, never instantiate a network or initialize CUDA at build.
+RUN python -c "import sys; sys.path.insert(0, '/opt/relay/image-models'); import swinir,hat,drct,apisr" && python /opt/provision/image-model-check.py && chmod -R a=rX /opt/relay/image-models /opt/relay/image-model-runner.py
+USER 10001:10001

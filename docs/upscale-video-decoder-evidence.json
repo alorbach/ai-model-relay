@@ -1,0 +1,332 @@
+{
+  "state": "passed",
+  "image_id": "sha256:cbb9b88f23033f05a8160db466a79841983095bad98468ba4dbab9eabb06a330",
+  "gpu_requested": false,
+  "fixture_program_sha256": "b72bb8e912d5b0e7c0118dfbb29f148002aaae61357bb72679e4bd875beb18ba",
+  "production_activation": false,
+  "container_name": "relay-video-cpu-acceptance-39690d36-f6a1-49eb-8adc-eb9e8e2490a3",
+  "cli": [
+    {
+      "operation": "image inspect",
+      "pid": 57524,
+      "exit_code": 0,
+      "signal": null,
+      "error_code": null,
+      "stdout_bytes": 72,
+      "stderr_bytes": 0
+    },
+    {
+      "operation": "container create",
+      "pid": 57428,
+      "exit_code": 0,
+      "signal": null,
+      "error_code": null,
+      "stdout_bytes": 65,
+      "stderr_bytes": 0
+    },
+    {
+      "operation": "container start",
+      "pid": 114040,
+      "exit_code": 0,
+      "signal": null,
+      "error_code": null,
+      "stdout_bytes": 4704,
+      "stderr_bytes": 0
+    },
+    {
+      "operation": "container inspect",
+      "pid": 115340,
+      "exit_code": 0,
+      "signal": null,
+      "error_code": null,
+      "stdout_bytes": 224,
+      "stderr_bytes": 0
+    },
+    {
+      "operation": "container rm",
+      "pid": 92220,
+      "exit_code": 0,
+      "signal": null,
+      "error_code": null,
+      "stdout_bytes": 64,
+      "stderr_bytes": 0
+    },
+    {
+      "operation": "container ls",
+      "pid": 121452,
+      "exit_code": 0,
+      "signal": null,
+      "error_code": null,
+      "stdout_bytes": 0,
+      "stderr_bytes": 0
+    }
+  ],
+  "create_args": [
+    "container",
+    "create",
+    "--interactive",
+    "--name",
+    "relay-video-cpu-acceptance-39690d36-f6a1-49eb-8adc-eb9e8e2490a3",
+    "--pull",
+    "never",
+    "--runtime",
+    "runc",
+    "--network",
+    "none",
+    "--read-only",
+    "--user",
+    "10001:10001",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges=true",
+    "--cpus",
+    "2",
+    "--memory",
+    "1g",
+    "--memory-swap",
+    "1g",
+    "--pids-limit",
+    "64",
+    "--ulimit",
+    "core=0",
+    "--ulimit",
+    "fsize=134217728:134217728",
+    "--log-driver",
+    "none",
+    "--tmpfs",
+    "/tmp:rw,nosuid,nodev,noexec,size=256m,mode=1777",
+    "--env",
+    "NVIDIA_VISIBLE_DEVICES=void",
+    "--env",
+    "OMP_NUM_THREADS=1",
+    "--env",
+    "OPENBLAS_NUM_THREADS=1",
+    "--entrypoint",
+    "/usr/local/bin/python",
+    "sha256:cbb9b88f23033f05a8160db466a79841983095bad98468ba4dbab9eabb06a330",
+    "-I",
+    "-c",
+    "\"\"\"Own synthetic media only; executed inside the pinned CPU-only container.\"\"\"\nimport glob\nimport hashlib\nimport json\nimport os\nfrom pathlib import Path\nimport struct\nimport subprocess\nimport sys\nimport tempfile\nfrom fractions import Fraction\n\nimport av\nimport numpy as np\n\nassert sys.platform == 'linux' and os.getuid() == 10001\nassert os.environ.get('NVIDIA_VISIBLE_DEVICES') == 'void'\nassert not glob.glob('/dev/nvidia*')\nverifier = sys.stdin.read()\n\n\ndef fixture(path, size=32, codec='ffv1', extra_video=False, audio_count=0,\n            audio_rate=48000, late=False):\n    with av.open(str(path), 'w', format='matroska') as output:\n        videos = []\n        for _ in range(2 if extra_video else 1):\n            stream = output.add_stream(codec, rate=25)\n            stream.width = stream.height = size\n            stream.pix_fmt = 'yuv420p'\n            stream.time_base = stream.codec_context.time_base = Fraction(1, 1000)\n            stream.codec_context.thread_count = 1\n            if codec == 'libx264':\n                stream.options = {'preset': 'ultrafast', 'tune': 'zerolatency', 'bf': '0'}\n            videos.append(stream)\n        audios = []\n        for _ in range(audio_count):\n            sound = output.add_stream('pcm_s16le', rate=audio_rate)\n            sound.layout = 'mono'\n            audios.append(sound)\n        for index in range(3):\n            pts = index * 40 + (60000 if late else 0)\n            for stream in videos:\n                frame = av.VideoFrame.from_ndarray(np.full((size, size, 3), 64 + index * 32, dtype=np.uint8), format='bgr24')\n                frame.pts, frame.time_base = pts, Fraction(1, 1000)\n                for packet in stream.encode(frame):\n                    packet.duration = 40\n                    output.mux(packet)\n            for sound in audios:\n                data = ((np.arange(audio_rate * 40 // 1000) * 997 + index) % 32767).astype(np.int16)[None, :]\n                frame = av.AudioFrame.from_ndarray(data, format='s16', layout='mono')\n                frame.sample_rate = audio_rate\n                frame.pts, frame.time_base = pts * audio_rate // 1000, Fraction(1, audio_rate)\n                for packet in sound.encode(frame):\n                    output.mux(packet)\n        for stream in videos + audios:\n            for packet in stream.encode():\n                packet.duration = 40 if stream in videos else packet.duration\n                output.mux(packet)\n    return path.read_bytes()\n\n\ncases = []\nwith tempfile.TemporaryDirectory(dir='/tmp') as root:\n    root = Path(root)\n    script = root / 'verifier.py'\n    script.write_text(verifier)\n    for name, options, mutation, expected in [\n        ('valid-silent', {}, None, True),\n        ('valid-pcm', {'audio_count': 1}, None, True),\n        ('valid-silent-4x', {}, None, True),\n        ('valid-pcm-4x', {'audio_count': 1}, None, True),\n        ('corrupt-source', {}, 'corrupt', False),\n        ('truncated-source', {}, 'truncate', False),\n        ('extra-video-stream', {'extra_video': True}, None, False),\n        ('extra-audio-stream', {'audio_count': 2}, None, False),\n        ('unsupported-audio-rate', {'audio_count': 1, 'audio_rate': 96000}, None, False),\n        ('dimension-over-limit', {'size': 514}, None, False),\n        ('timeline-over-limit', {'late': True}, None, False),\n        ('corrupt-output', {}, 'bad-output', False),\n    ]:\n        record = {'case': name, 'expected_accept': expected}\n        try:\n            scale = 4 if name.endswith('-4x') else 2\n            source = fixture(root / 'source.mkv', **options)\n            target = fixture(root / 'target.mkv', size=32 * scale, codec='libx264', audio_count=1 if name.startswith('valid-pcm') else 0)\n            if mutation == 'corrupt':\n                source = b'not matroska'\n            elif mutation == 'truncate':\n                source = source[:16]\n            elif mutation == 'bad-output':\n                target = b'not matroska'\n            result = subprocess.run([sys.executable, '-I', str(script), str(scale)],\n                                    input=struct.pack('>I', len(source)) + source + target,\n                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10,\n                                    env={'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent',\n                                         'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1'})\n            accepted = result.returncode == 0 and result.stdout == b'RELAY_UPSCALE_VIDEO_OK\\n'\n            rejected = result.returncode == 1 and result.stdout == b'' and result.stderr == b'upscale_verification_failed\\n'\n            record.update(scale=scale, exit_code=result.returncode, stdout_bytes=len(result.stdout), stderr_bytes=len(result.stderr),\n                          source_bytes=len(source), output_bytes=len(target),\n                          source_sha256=hashlib.sha256(source).hexdigest(), output_sha256=hashlib.sha256(target).hexdigest(),\n                          passed=accepted if expected else rejected)\n        except Exception as error:\n            record.update(passed=False, error_class=type(error).__name__)\n        cases.append(record)\nreport = {'state': 'passed' if all(case['passed'] for case in cases) else 'failed_closed',\n          'scope': 'CPU synthetic real PyAV media decoding only; no CUDA or production shared queue evidence',\n          'no_nvidia_devices': True, 'pyav': av.__version__,\n          'ffmpeg': {key: list(value) for key, value in av.library_versions.items()},\n          'verifier_sha256': hashlib.sha256(verifier.encode()).hexdigest(), 'cases': cases}\nprint(json.dumps(report))\nsys.exit(0 if report['state'] == 'passed' else 1)\n"
+  ],
+  "decoder": {
+    "state": "passed",
+    "scope": "CPU synthetic real PyAV media decoding only; no CUDA or production shared queue evidence",
+    "no_nvidia_devices": true,
+    "pyav": "18.1.1",
+    "ffmpeg": {
+      "libavutil": [
+        60,
+        26,
+        103
+      ],
+      "libavcodec": [
+        62,
+        28,
+        103
+      ],
+      "libavformat": [
+        62,
+        12,
+        103
+      ],
+      "libavdevice": [
+        62,
+        3,
+        103
+      ],
+      "libavfilter": [
+        11,
+        14,
+        103
+      ],
+      "libswscale": [
+        9,
+        5,
+        103
+      ],
+      "libswresample": [
+        6,
+        3,
+        103
+      ]
+    },
+    "verifier_sha256": "efe4c650af6109ba28cfc87d5c1f32bd94376bc59416402432a983774617c4c5",
+    "cases": [
+      {
+        "case": "valid-silent",
+        "expected_accept": true,
+        "scale": 2,
+        "exit_code": 0,
+        "stdout_bytes": 23,
+        "stderr_bytes": 0,
+        "source_bytes": 923,
+        "output_bytes": 1341,
+        "source_sha256": "ab8adf2612c36b9dcd9e2b4c87b39a128460df29a2dddd0766dff47761089933",
+        "output_sha256": "1edd679a60f29a5eac425ff78f4a6107bc1557517468dcb74c2d3262f09e9c6a",
+        "passed": true
+      },
+      {
+        "case": "valid-pcm",
+        "expected_accept": true,
+        "scale": 2,
+        "exit_code": 0,
+        "stdout_bytes": 23,
+        "stderr_bytes": 0,
+        "source_bytes": 12595,
+        "output_bytes": 13013,
+        "source_sha256": "778fbebf0468d707144eb94bd339fa9dee6a0c13373e2c8933926c78b2ba6dfc",
+        "output_sha256": "46a84102e2b9389eeebe6e54d340ed0b44c82083822005c50b2ac4f9e43c1f9c",
+        "passed": true
+      },
+      {
+        "case": "valid-silent-4x",
+        "expected_accept": true,
+        "scale": 4,
+        "exit_code": 0,
+        "stdout_bytes": 23,
+        "stderr_bytes": 0,
+        "source_bytes": 923,
+        "output_bytes": 1490,
+        "source_sha256": "387faf6d3168633926a35ecba0f20ded7b633248c748941984bef821f4d1130e",
+        "output_sha256": "700c69c7b9f16e1b0228d9423bf6792ab5cbfc2909da80a5744d7a519d3f18c3",
+        "passed": true
+      },
+      {
+        "case": "valid-pcm-4x",
+        "expected_accept": true,
+        "scale": 4,
+        "exit_code": 0,
+        "stdout_bytes": 23,
+        "stderr_bytes": 0,
+        "source_bytes": 12595,
+        "output_bytes": 13162,
+        "source_sha256": "d2a8e7ed03eff4bf0ddce17d62723c790a0489077b8f83fbb52ac0c8a20fe761",
+        "output_sha256": "fe9cf0299292a74515358a5c4b21d4b7663c8f22e6dd6c20e1b152e7370a5552",
+        "passed": true
+      },
+      {
+        "case": "corrupt-source",
+        "expected_accept": false,
+        "scale": 2,
+        "exit_code": 1,
+        "stdout_bytes": 0,
+        "stderr_bytes": 28,
+        "source_bytes": 12,
+        "output_bytes": 1341,
+        "source_sha256": "db090afe5d0d12d3d431da3cf86907b4126043b62a81fad31ef67d5b8b085ae6",
+        "output_sha256": "08ba4440643f40911dc12a5b26fdea0ecbe7b5c0059bc97a71121f8b413db9f7",
+        "passed": true
+      },
+      {
+        "case": "truncated-source",
+        "expected_accept": false,
+        "scale": 2,
+        "exit_code": 1,
+        "stdout_bytes": 0,
+        "stderr_bytes": 28,
+        "source_bytes": 16,
+        "output_bytes": 1341,
+        "source_sha256": "0b09a07519fddd42d191f0381db30f6e816e69ce108100a8571910d8c776cad0",
+        "output_sha256": "415a710c9bab2be8caa1303f23733d0dd7591b7d93ffec26899b5440c6f1965a",
+        "passed": true
+      },
+      {
+        "case": "extra-video-stream",
+        "expected_accept": false,
+        "scale": 2,
+        "exit_code": 1,
+        "stdout_bytes": 0,
+        "stderr_bytes": 28,
+        "source_bytes": 1465,
+        "output_bytes": 1341,
+        "source_sha256": "4337983498f4419172d7dc56b2bb65faa3a94db554933c0fcb0be2ba96ab4f11",
+        "output_sha256": "c0551deee27d365918fc4e841889eaed1e025e4ff6420d5752b2198f6d010243",
+        "passed": true
+      },
+      {
+        "case": "extra-audio-stream",
+        "expected_accept": false,
+        "scale": 2,
+        "exit_code": 1,
+        "stdout_bytes": 0,
+        "stderr_bytes": 28,
+        "source_bytes": 24267,
+        "output_bytes": 1341,
+        "source_sha256": "b2b5423b91394c45cedefb20997489077b1925bd14b3e7affdcbaab3e873f00a",
+        "output_sha256": "665377b2f3078b906ba46b555b2eecd3d7317d6809bdb829a47233b3eca4b1a6",
+        "passed": true
+      },
+      {
+        "case": "unsupported-audio-rate",
+        "expected_accept": false,
+        "scale": 2,
+        "exit_code": 1,
+        "stdout_bytes": 0,
+        "stderr_bytes": 28,
+        "source_bytes": 24116,
+        "output_bytes": 1341,
+        "source_sha256": "f0e94a980093656ba541427e49b3cb6426ab0a969f9c392856b538ca41de9740",
+        "output_sha256": "0724f2d7beddcda6893366f0b716d96bc8b3d4be41f0f302acbbda1cf6eadd92",
+        "passed": true
+      },
+      {
+        "case": "dimension-over-limit",
+        "expected_accept": false,
+        "scale": 2,
+        "exit_code": 1,
+        "stdout_bytes": 0,
+        "stderr_bytes": 28,
+        "source_bytes": 2440,
+        "output_bytes": 1341,
+        "source_sha256": "0668eef5c7d7e57a1e71ec178c9f8ccbed0141208b8f7b5b302be09e469fe2f6",
+        "output_sha256": "558ef359eef0dc9243db88c5887c20886ffdc3b6291a945aa32fb6c8bc004ac1",
+        "passed": true
+      },
+      {
+        "case": "timeline-over-limit",
+        "expected_accept": false,
+        "scale": 2,
+        "exit_code": 1,
+        "stdout_bytes": 0,
+        "stderr_bytes": 28,
+        "source_bytes": 925,
+        "output_bytes": 1341,
+        "source_sha256": "90921d0a9ab819cff9d07ea73eb698dc9aeaff449b4a8c0fa5445a2bf300798a",
+        "output_sha256": "84c4aaaf015c98e3161d696181721e7bad74c996b0c469bf3641ecc7e13e6878",
+        "passed": true
+      },
+      {
+        "case": "corrupt-output",
+        "expected_accept": false,
+        "scale": 2,
+        "exit_code": 1,
+        "stdout_bytes": 0,
+        "stderr_bytes": 28,
+        "source_bytes": 923,
+        "output_bytes": 12,
+        "source_sha256": "dd256e398a2239c5151df5ee2866f1b5029820ef8d76b3726e9ccd222c1d52db",
+        "output_sha256": "db090afe5d0d12d3d431da3cf86907b4126043b62a81fad31ef67d5b8b085ae6",
+        "passed": true
+      }
+    ]
+  },
+  "container_state": {
+    "Status": "exited",
+    "Running": false,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 0,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-11-30T13:42:00.645249605Z",
+    "FinishedAt": "2026-11-30T13:42:01.877049003Z"
+  },
+  "tests_passed": true,
+  "removal_exit_code": 0,
+  "container_absence_confirmed": true,
+  "all_cli_exits_confirmed": true,
+  "observed_at": "2026-11-30T13:42:02.340Z"
+}

@@ -1324,8 +1324,37 @@ function createLocalAsrDriver(codex) {
 		kind: 'local-runtime',
 		job_types: ['transcribe'],
 		checkStatus: () => ({ success: true, message: 'Local ASR driver is available.', details: codex.asrStatus ? codex.asrStatus() : {} }),
+		canRunConfiguredSandbox: (payload = {}) => {
+			const caps = codex.asrStatus ? codex.asrStatus() : {};
+			if (caps.sandbox !== true || caps.enabled === false || caps.quarantined === true) return false;
+			const normalized = asrModelFromRelay(payload.model);
+			// Explicit local-asr provider selection also accepts the plain model
+			// slugs understood by the legacy adapter.
+			const requested = normalized.startsWith('local-asr:') || normalized === 'local-asr'
+				? normalized : `local-asr:${normalized}`;
+			const selected = requested === 'local-asr' || requested === 'local-asr:auto' ? caps.auto_model : requested;
+			const detail = selected && Object.hasOwn(caps.model_details || {}, selected) ? caps.model_details[selected] : null;
+			// Admission uses reviewed operator configuration, while ready:null and
+			// runtime_checked:false continue to describe unprobed runtime state.
+			return !!detail && detail.configured === true;
+		},
 		capabilities: () => {
 			const caps = codex.asrStatus ? codex.asrStatus() : {};
+			if (caps.sandbox === true) {
+				const configured = Object.values(caps.model_details || {}).some((model) => model && model.configured === true);
+				const diagnostic = caps.quarantined === true
+					? 'Local ASR sandbox is quarantined after unconfirmed termination. An operator must confirm container cleanup before recovery.'
+					: !configured
+						? 'Configure the Local ASR sandbox Docker executable and an immutable image with matching validation evidence for each selected model.'
+						: caps.runtime_checked !== true
+							? 'Local ASR sandbox images have operator-supplied validation evidence; runtime has not been checked. Verify the selected image and model through the shared GPU queue.'
+							: caps.ready === true ? '' : 'Local ASR sandbox runtime is unavailable. Check the selected model image and validation evidence.';
+				return { id: 'local-asr', label: 'Local ASR', kind: 'local-runtime',
+					enabled: caps.enabled !== false, ready: caps.quarantined === true ? false : (caps.ready ?? null),
+					runtime_checked: caps.runtime_checked === true, sandbox: true, configured,
+					quarantined: caps.quarantined === true, diagnostic, models: caps.models || [],
+				};
+			}
 			return {
 				id: 'local-asr',
 				label: 'Local ASR',
@@ -1344,6 +1373,8 @@ function createLocalAsrDriver(codex) {
 				legacy_id: id,
 				type: 'audio',
 				backend: 'local-asr',
+				...(caps.sandbox === true ? { ready: null, sandbox: true,
+					configured: !!((caps.model_details || {})[id === 'local-asr' ? caps.auto_model : id] || {}).configured } : {}),
 			}));
 		},
 		transcribe: (payload, session) => codex.transcribe({ ...payload, model: asrModelFromRelay(payload.model) }, session),
@@ -2146,7 +2177,9 @@ function createBackendRegistry(options = {}) {
 		const capabilities = capabilitiesFor(driver);
 		const supported = driver.supports ? driver.supports(jobType) : (capabilities.job_types || []).includes(jobType);
 		if (!supported || typeof driver[jobType] !== 'function') return { error: { success: false, category: 'configuration', code: 'backend_unsupported', message: `Selected provider does not support ${jobType}: ${selection.model || selection.provider}.`, details: { job_type: jobType, provider: driver.id, model: selection.model } } };
-		if (!capabilities.ready) return { error: { success: false, category: 'configuration', code: 'backend_unavailable', message: `Selected provider is unavailable: ${selection.model || selection.provider}. ${capabilities.diagnostic || 'Refresh provider detection or select another provider.'}`, details: { job_type: jobType, provider: driver.id, model: selection.model } } };
+		const available = driver.id === 'local-asr' && capabilities.sandbox === true
+			? driver.canRunConfiguredSandbox(payload) : capabilities.ready;
+		if (!available) return { error: { success: false, category: 'configuration', code: 'backend_unavailable', message: `Selected provider is unavailable: ${selection.model || selection.provider}. ${capabilities.diagnostic || 'Refresh provider detection or select another provider.'}`, details: { job_type: jobType, provider: driver.id, model: selection.model } } };
 		const modelEntries = (selection.model || jobType === 'images') && driver.models ? driver.models() : [];
 		const model = selection.model && Array.isArray(modelEntries)
 			? modelEntries.find((entry) => entry.id === selection.model || entry.legacy_id === selection.model)

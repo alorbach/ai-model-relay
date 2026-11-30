@@ -1,13 +1,15 @@
-"""Experimental installer entrypoint; no host extraction or renderer handoff."""
+"""Experimental installer entrypoint; bounded handoff, never host extraction."""
 import os
 from pathlib import Path
 import subprocess
 import sys
 import zipfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, '/opt/relay/sandbox/remotion')
 from project_zip import extract_project
 from installed_project import export_project
+from registry_bridge import start_bridge
 
 
 def reject_shrinkwrap(archive):
@@ -37,10 +39,19 @@ def main():
             output.write(chunk)
     reject_shrinkwrap(archive)
     extract_project(archive, '/tmp/project')
-    subprocess.run(['/usr/local/bin/node', '/opt/relay/sandbox/remotion-registry/install.cjs'],
-                   cwd='/tmp/project', check=True, timeout=500, stdout=subprocess.DEVNULL,
-                   env={'PATH': '/usr/local/bin:/usr/bin:/bin',
-                        'RELAY_REGISTRY_GATEWAY_ADDRESS': os.environ['RELAY_REGISTRY_GATEWAY_ADDRESS']})
+    bridge = start_bridge() if os.environ.get('RELAY_REGISTRY_TRANSPORT') == 'unix' else None
+    try:
+        subprocess.run(['/usr/local/bin/node', '/opt/relay/sandbox/remotion-registry/install.cjs'],
+                       cwd='/tmp/project', check=True, timeout=500, stdout=subprocess.DEVNULL,
+                       env={'PATH': '/usr/local/bin:/usr/bin:/bin',
+                            'RELAY_REGISTRY_TRANSPORT': os.environ.get('RELAY_REGISTRY_TRANSPORT', 'tcp'),
+                            **({'RELAY_REGISTRY_SOURCE_LOCK_SHA256': os.environ['RELAY_REGISTRY_SOURCE_LOCK_SHA256']}
+                               if 'RELAY_REGISTRY_SOURCE_LOCK_SHA256' in os.environ else {}),
+                            'RELAY_REGISTRY_GATEWAY_ADDRESS': os.environ['RELAY_REGISTRY_GATEWAY_ADDRESS']})
+    finally:
+        if bridge:
+            bridge.shutdown()
+            bridge.server_close()
     # Opaque regular-file records only; the host must never extract them.
     if os.environ.get('RELAY_REGISTRY_EXPORT') == '1':
         export_project('/tmp/project', sys.stdout.buffer)

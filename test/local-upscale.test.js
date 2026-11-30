@@ -232,6 +232,26 @@ const { CHECKOUT_MARKER, INSTALL, MODELS, createLocalUpscaleDriver, modelConfig,
 		assert.strictEqual(fs.readFileSync(x2Weight, 'utf8'), 'test-x2-weight');
 		assert.strictEqual(fs.readFileSync(path.join(x4Checkout, CHECKOUT_MARKER), 'utf8').trim(), INSTALL.realesrgan_x4.commit);
 
+		const { APISR_MODEL, hasRestrictedUseAcknowledgement } = require('../src/upscale-image-consent');
+		const apisrCheckout = path.join(directory, 'consent-apisr');
+		const apisrVenv = path.join(directory, 'consent-apisr-venv');
+		const apisrWeight = path.join(directory, 'consent-apisr.pth');
+		const apisrBytes = Buffer.from('pinned-test-apisr');
+		let apisrSaved;
+		const apisrOptions = {
+			model: APISR_MODEL, pythonCommand: process.execPath, gitCommand: 'git',
+			install: { apisr_x2: { ...INSTALL.apisr_x2, script: 'test_utils.py', weight_sha256: crypto.createHash('sha256').update(apisrBytes).digest('hex'), weight_bytes: apisrBytes.length } },
+			settings: { apisr_venv_path: apisrVenv, model_records: { [APISR_MODEL]: { root: apisrCheckout, model_path: apisrWeight } } },
+			runCommand: mockSetupCommands({ venv: apisrVenv, checkout: apisrCheckout, script: 'test_utils.py', commit: INSTALL.apisr_x2.commit }),
+			downloadFile: async (url, destination) => fs.writeFileSync(destination, apisrBytes),
+			saveSettings: next => { apisrSaved = next; return next; },
+		};
+		assert.strictEqual((await require('../src/local-upscale').setup(apisrOptions)).code, 'local_upscale_restriction_acknowledgement_required');
+		assert.strictEqual(apisrSaved, undefined, 'Legacy installation metadata cannot silently grant consent.');
+		assert.strictEqual((await require('../src/local-upscale').setup({ ...apisrOptions, accept_restricted: true })).success, true);
+		assert.strictEqual(hasRestrictedUseAcknowledgement(APISR_MODEL, apisrSaved.model_records[APISR_MODEL].restricted_use_acknowledgement), true);
+		assert.strictEqual(x4Saved.model_records[realesrganX4Id].restricted_use_acknowledgement, undefined, 'Ordinary model setup does not grant restricted-model consent.');
+
 		const failVenv = path.join(directory, 'fail-venv');
 		const failed = await require('../src/local-upscale').setup({
 			engine: 'swinir',

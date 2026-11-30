@@ -7,7 +7,7 @@ const { Readable } = require('stream');
 const { once } = require('events');
 const { prepareInstallation, registryPath, gatewayOrigin } = require('../sandbox/remotion-registry/lock.cjs');
 const { createRegistryGateway, forwardingDisabled } = require('../sandbox/remotion-registry/gateway.cjs');
-const { assertNoShrinkwrap } = require('../sandbox/remotion-registry/install.cjs');
+const { assertNoShrinkwrap, assertExpectedLockHash } = require('../sandbox/remotion-registry/install.cjs');
 const ADDRESS = '172.30.11.2', AUTHORITY = ADDRESS + ':8080';
 const PATH = '/test-package/-/test-package-1.2.3.tgz';
 const INTEGRITY = 'sha512-' + crypto.createHash('sha512').update('abc').digest('base64');
@@ -46,6 +46,12 @@ async function withGateway(options, operation) {
   assert.strictEqual(JSON.parse(prepared.lockText).packages['node_modules/test-package'].resolved,
     'http://' + AUTHORITY + PATH);
   assert.strictEqual(prepared.sourceLockSha256, crypto.createHash('sha256').update(original).digest('hex'));
+  assertExpectedLockHash(prepared.sourceLockSha256, prepared.sourceLockSha256);
+  assert.throws(() => assertExpectedLockHash(prepared.sourceLockSha256, 'f'.repeat(64)));
+  assert.throws(() => assertExpectedLockHash(prepared.sourceLockSha256, 'invalid'));
+  const local = prepareInstallation('{}', original, '127.0.0.1', { loopback: true });
+  assert.strictEqual(JSON.parse(local.lockText).packages['node_modules/test-package'].resolved, 'http://127.0.0.1:8080' + PATH);
+  assert.throws(() => prepareInstallation('{}', original, '127.0.0.2', { loopback: true }));
   const realLock = fs.readFileSync(require.resolve('../sandbox/remotion/package-lock.json'), 'utf8');
   const realPackage = fs.readFileSync(require.resolve('../sandbox/remotion/package.json'), 'utf8');
   assert(prepare(realLock, realPackage).paths.length > 20, 'Support the pinned Remotion dependency tree');
@@ -140,5 +146,11 @@ async function withGateway(options, operation) {
     { maxRequests: Infinity }, { timeoutMs: 60001 }, { address: '127.0.0.1' }]) {
     assert.throws(() => createRegistryGateway({ address: ADDRESS, paths: [PATH], ...change }));
   }
+  await withGateway({ address: '127.0.0.1', transport: 'unix', download }, async server => {
+    const result = await request(server, { headers: { Host: '127.0.0.1:8080' } });
+    assert.strictEqual(result.status, 200, 'Socket transport preserves fixed-origin tarball policy');
+    assert.strictEqual((await request(server, { headers: { Host: AUTHORITY } })).status, 400);
+    assert.strictEqual((await request(server, { target: 'http://evil.test/x', headers: { Host: '127.0.0.1:8080' } })).status, 400);
+  });
   console.log('Remotion registry lock rebase, integrity preservation, gateway parser and bounded transport tests passed.');
 })().catch(failure => { console.error(failure); process.exitCode = 1; });

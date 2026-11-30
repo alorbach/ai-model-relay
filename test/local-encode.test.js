@@ -44,7 +44,10 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 	assert.strictEqual(fs.existsSync(directory), false);
 	for (const reason of ['cancel', 'timeout', 'failed', 'output_limit']) {
 		const controller = new AbortController();
-		const worker = createLocalEncode({ executable: process.execPath, timeoutMs: 10, spawn: () => {
+		// Only the timeout case races the clock. Give event-driven failures room
+		// for stream delivery and the 64 MiB allocation on a busy test machine.
+		const timeoutMs = reason === 'timeout' ? 10 : 10000;
+		const worker = createLocalEncode({ executable: process.execPath, timeoutMs, spawn: () => {
 			const child = new EventEmitter(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
 			child.stdio = [null, child.stdout, child.stderr, new PassThrough()];
 			child.kill = () => setImmediate(() => child.emit('close', 1));

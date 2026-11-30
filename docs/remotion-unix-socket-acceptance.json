@@ -1,0 +1,2904 @@
+{
+  "started_at": "2026-11-30T14:34:45.655Z",
+  "gate": "closed",
+  "gpu_enabled": false,
+  "network_isolation_validated": false,
+  "commands": [
+    {
+      "label": "harness",
+      "args": [
+        "version",
+        "--format",
+        "{{json .Server}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "image",
+        "inspect",
+        "--format",
+        "{{json .}}",
+        "docker.io/library/node@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "image",
+        "ls",
+        "--filter",
+        "reference=relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-gateway:latest",
+        "--format",
+        "{{.Repository}}:{{.Tag}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "build",
+        "--quiet",
+        "--pull=false",
+        "--build-arg",
+        "NODE_IMAGE=docker.io/library/node@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1",
+        "--file",
+        "sandbox/remotion-registry/Dockerfile.gateway",
+        "--tag",
+        "relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-gateway:latest",
+        "-"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "stderr": "DEPRECATED: The legacy builder is deprecated and will be removed in a future release.\n            Install the buildx component to build images with BuildKit:\n            https://docs.docker.com/go/buildx/\n\n",
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-gateway:latest"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "image",
+        "ls",
+        "--filter",
+        "reference=relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-installer:latest",
+        "--format",
+        "{{.Repository}}:{{.Tag}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "build",
+        "--quiet",
+        "--pull=false",
+        "--build-arg",
+        "NODE_IMAGE=docker.io/library/node@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1",
+        "--file",
+        "sandbox/remotion-registry/Dockerfile.installer",
+        "--tag",
+        "relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-installer:latest",
+        "-"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "stderr": "DEPRECATED: The legacy builder is deprecated and will be removed in a future release.\n            Install the buildx component to build images with BuildKit:\n            https://docs.docker.com/go/buildx/\n\n",
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-installer:latest"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "success",
+      "args": [
+        "volume",
+        "create",
+        "--label",
+        "relay.remotion.job=relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-channel"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "success",
+      "args": [
+        "container",
+        "create",
+        "--interactive",
+        "--name",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-gateway",
+        "--pull",
+        "never",
+        "--network",
+        "bridge",
+        "--runtime",
+        "runc",
+        "--env",
+        "NVIDIA_VISIBLE_DEVICES=void",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--cpus",
+        "2",
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--pids-limit",
+        "128",
+        "--ulimit",
+        "core=0",
+        "--ulimit",
+        "fsize=1073741824:1073741824",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=2g,mode=1777",
+        "--sysctl",
+        "net.ipv4.ip_forward=0",
+        "--sysctl",
+        "net.ipv4.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv4.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.disable_ipv6=1",
+        "--sysctl",
+        "net.ipv6.conf.default.disable_ipv6=1",
+        "--mount",
+        "type=volume,source=relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-channel,target=/relay-channel",
+        "--entrypoint",
+        "/usr/local/bin/node",
+        "sha256:a088ec9a4276c484c713d773413a85813a8f3877e8b68f856fe59e36cc560f65",
+        "/opt/relay/sandbox/remotion-registry/gateway.cjs"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "success",
+      "args": [
+        "container",
+        "create",
+        "--interactive",
+        "--name",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-installer",
+        "--pull",
+        "never",
+        "--network",
+        "none",
+        "--runtime",
+        "runc",
+        "--env",
+        "NVIDIA_VISIBLE_DEVICES=void",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--cpus",
+        "2",
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--pids-limit",
+        "128",
+        "--ulimit",
+        "core=0",
+        "--ulimit",
+        "fsize=1073741824:1073741824",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=2g,mode=1777",
+        "--sysctl",
+        "net.ipv4.ip_forward=0",
+        "--sysctl",
+        "net.ipv4.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv4.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.disable_ipv6=1",
+        "--sysctl",
+        "net.ipv6.conf.default.disable_ipv6=1",
+        "--mount",
+        "type=volume,source=relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-channel,target=/relay-channel,readonly",
+        "--env",
+        "RELAY_REGISTRY_GATEWAY_ADDRESS=127.0.0.1",
+        "--env",
+        "RELAY_REGISTRY_TRANSPORT=unix",
+        "--env",
+        "RELAY_REGISTRY_SOURCE_LOCK_SHA256=4fbed12febbd5be373ca3c2ac8028aa868ad104144b2dcf3823537d51b2ae976",
+        "--env",
+        "RELAY_REGISTRY_EXPORT=1",
+        "--entrypoint",
+        "/usr/bin/python3",
+        "sha256:9c7ceb61a0fa6e196a9960e64dd69bfb399be7213dfe57bbdc1af6b8882b04c9",
+        "/opt/relay/sandbox/remotion-registry/bootstrap.py"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "success",
+      "args": [
+        "container",
+        "inspect",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "success",
+      "args": [
+        "container",
+        "inspect",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "success",
+      "args": [
+        "container",
+        "start",
+        "--attach",
+        "--interactive",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 137
+    },
+    {
+      "label": "success",
+      "args": [
+        "container",
+        "start",
+        "--attach",
+        "--interactive",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "inspect",
+        "--format",
+        "{{.State.Running}}",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "inspect",
+        "--format",
+        "{{.State.Running}}",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "inspect",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-gateway",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-gateway",
+        "/usr/local/bin/node"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-gateway",
+        "/usr/local/bin/node"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-installer",
+        "/usr/local/bin/node"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-installer",
+        "/usr/local/bin/node"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "exec",
+        "--interactive",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-gateway",
+        "/usr/local/bin/node"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "success",
+      "args": [
+        "container",
+        "inspect",
+        "--format",
+        "{{json .State}}",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "success",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "success",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "success",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "success",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "success",
+      "args": [
+        "volume",
+        "rm",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-channel"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "success",
+      "args": [
+        "volume",
+        "ls",
+        "--format",
+        "{{.Name}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "create",
+        "--interactive",
+        "--name",
+        "relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-receiver",
+        "--pull",
+        "never",
+        "--runtime",
+        "runc",
+        "--network",
+        "none",
+        "--env",
+        "NVIDIA_VISIBLE_DEVICES=void",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--cpus",
+        "2",
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--pids-limit",
+        "128",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=2g,mode=1777",
+        "--entrypoint",
+        "/usr/bin/python3",
+        "sha256:9c7ceb61a0fa6e196a9960e64dd69bfb399be7213dfe57bbdc1af6b8882b04c9",
+        "-c",
+        "import sys,json,subprocess;sys.path.insert(0,'/opt/relay/sandbox/remotion');from installed_project import extract_installed;r=extract_installed(sys.stdin.buffer,'/tmp/imported');print(json.dumps(r));subprocess.run(['/usr/local/bin/node','-e',\"const fs=require('fs');console.log(JSON.stringify({dependency:require('/tmp/imported/node_modules/is-number')(123),lifecycle_disabled:!fs.existsSync('/tmp/imported/lifecycle-ran')}))\"],check=True)"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "start",
+        "--attach",
+        "--interactive",
+        "relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-receiver"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "corrupt-integrity",
+      "args": [
+        "volume",
+        "create",
+        "--label",
+        "relay.remotion.job=relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527",
+        "relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-channel"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "corrupt-integrity",
+      "args": [
+        "container",
+        "create",
+        "--interactive",
+        "--name",
+        "relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-gateway",
+        "--pull",
+        "never",
+        "--network",
+        "bridge",
+        "--runtime",
+        "runc",
+        "--env",
+        "NVIDIA_VISIBLE_DEVICES=void",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--cpus",
+        "2",
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--pids-limit",
+        "128",
+        "--ulimit",
+        "core=0",
+        "--ulimit",
+        "fsize=1073741824:1073741824",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=2g,mode=1777",
+        "--sysctl",
+        "net.ipv4.ip_forward=0",
+        "--sysctl",
+        "net.ipv4.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv4.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.disable_ipv6=1",
+        "--sysctl",
+        "net.ipv6.conf.default.disable_ipv6=1",
+        "--mount",
+        "type=volume,source=relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-channel,target=/relay-channel",
+        "--entrypoint",
+        "/usr/local/bin/node",
+        "sha256:a088ec9a4276c484c713d773413a85813a8f3877e8b68f856fe59e36cc560f65",
+        "/opt/relay/sandbox/remotion-registry/gateway.cjs"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "corrupt-integrity",
+      "args": [
+        "container",
+        "create",
+        "--interactive",
+        "--name",
+        "relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-installer",
+        "--pull",
+        "never",
+        "--network",
+        "none",
+        "--runtime",
+        "runc",
+        "--env",
+        "NVIDIA_VISIBLE_DEVICES=void",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--cpus",
+        "2",
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--pids-limit",
+        "128",
+        "--ulimit",
+        "core=0",
+        "--ulimit",
+        "fsize=1073741824:1073741824",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=2g,mode=1777",
+        "--sysctl",
+        "net.ipv4.ip_forward=0",
+        "--sysctl",
+        "net.ipv4.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv4.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.disable_ipv6=1",
+        "--sysctl",
+        "net.ipv6.conf.default.disable_ipv6=1",
+        "--mount",
+        "type=volume,source=relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-channel,target=/relay-channel,readonly",
+        "--env",
+        "RELAY_REGISTRY_GATEWAY_ADDRESS=127.0.0.1",
+        "--env",
+        "RELAY_REGISTRY_TRANSPORT=unix",
+        "--env",
+        "RELAY_REGISTRY_SOURCE_LOCK_SHA256=bbe66e74fb2343f67931144e05bf3b5720569162b1cf11c8180c0528ac781cfe",
+        "--env",
+        "RELAY_REGISTRY_EXPORT=1",
+        "--entrypoint",
+        "/usr/bin/python3",
+        "sha256:9c7ceb61a0fa6e196a9960e64dd69bfb399be7213dfe57bbdc1af6b8882b04c9",
+        "/opt/relay/sandbox/remotion-registry/bootstrap.py"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "corrupt-integrity",
+      "args": [
+        "container",
+        "inspect",
+        "relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "corrupt-integrity",
+      "args": [
+        "container",
+        "inspect",
+        "relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "corrupt-integrity",
+      "args": [
+        "container",
+        "start",
+        "--attach",
+        "--interactive",
+        "relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 137
+    },
+    {
+      "label": "corrupt-integrity",
+      "args": [
+        "container",
+        "start",
+        "--attach",
+        "--interactive",
+        "relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "stderr": "registry-installer-failed\nregistry-installer-failed\n",
+      "exit_code": 1
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "inspect",
+        "--format",
+        "{{.State.Running}}",
+        "relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "inspect",
+        "--format",
+        "{{.State.Running}}",
+        "relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "corrupt-integrity",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "corrupt-integrity",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "corrupt-integrity",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "corrupt-integrity",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "corrupt-integrity",
+      "args": [
+        "volume",
+        "rm",
+        "relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-channel"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "corrupt-integrity",
+      "args": [
+        "volume",
+        "ls",
+        "--format",
+        "{{.Name}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "cancel",
+      "args": [
+        "volume",
+        "create",
+        "--label",
+        "relay.remotion.job=relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa",
+        "relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-channel"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "cancel",
+      "args": [
+        "container",
+        "create",
+        "--interactive",
+        "--name",
+        "relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-gateway",
+        "--pull",
+        "never",
+        "--network",
+        "bridge",
+        "--runtime",
+        "runc",
+        "--env",
+        "NVIDIA_VISIBLE_DEVICES=void",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--cpus",
+        "2",
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--pids-limit",
+        "128",
+        "--ulimit",
+        "core=0",
+        "--ulimit",
+        "fsize=1073741824:1073741824",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=2g,mode=1777",
+        "--sysctl",
+        "net.ipv4.ip_forward=0",
+        "--sysctl",
+        "net.ipv4.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv4.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.disable_ipv6=1",
+        "--sysctl",
+        "net.ipv6.conf.default.disable_ipv6=1",
+        "--mount",
+        "type=volume,source=relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-channel,target=/relay-channel",
+        "--entrypoint",
+        "/usr/local/bin/node",
+        "sha256:a088ec9a4276c484c713d773413a85813a8f3877e8b68f856fe59e36cc560f65",
+        "/opt/relay/sandbox/remotion-registry/gateway.cjs"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "cancel",
+      "args": [
+        "container",
+        "create",
+        "--interactive",
+        "--name",
+        "relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-installer",
+        "--pull",
+        "never",
+        "--network",
+        "none",
+        "--runtime",
+        "runc",
+        "--env",
+        "NVIDIA_VISIBLE_DEVICES=void",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--cpus",
+        "2",
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--pids-limit",
+        "128",
+        "--ulimit",
+        "core=0",
+        "--ulimit",
+        "fsize=1073741824:1073741824",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=2g,mode=1777",
+        "--sysctl",
+        "net.ipv4.ip_forward=0",
+        "--sysctl",
+        "net.ipv4.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv4.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.disable_ipv6=1",
+        "--sysctl",
+        "net.ipv6.conf.default.disable_ipv6=1",
+        "--mount",
+        "type=volume,source=relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-channel,target=/relay-channel,readonly",
+        "--env",
+        "RELAY_REGISTRY_GATEWAY_ADDRESS=127.0.0.1",
+        "--env",
+        "RELAY_REGISTRY_TRANSPORT=unix",
+        "--env",
+        "RELAY_REGISTRY_SOURCE_LOCK_SHA256=4fbed12febbd5be373ca3c2ac8028aa868ad104144b2dcf3823537d51b2ae976",
+        "--env",
+        "RELAY_REGISTRY_EXPORT=1",
+        "--entrypoint",
+        "/usr/bin/python3",
+        "sha256:9c7ceb61a0fa6e196a9960e64dd69bfb399be7213dfe57bbdc1af6b8882b04c9",
+        "/opt/relay/sandbox/remotion-registry/bootstrap.py"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "cancel",
+      "args": [
+        "container",
+        "inspect",
+        "relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "cancel",
+      "args": [
+        "container",
+        "inspect",
+        "relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "cancel",
+      "args": [
+        "container",
+        "start",
+        "--attach",
+        "--interactive",
+        "relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 137
+    },
+    {
+      "label": "cancel",
+      "args": [
+        "container",
+        "start",
+        "--attach",
+        "--interactive",
+        "relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 137
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "inspect",
+        "--format",
+        "{{.State.Running}}",
+        "relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "cancel",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "cancel",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "cancel",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "cancel",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "cancel",
+      "args": [
+        "volume",
+        "rm",
+        "relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-channel"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "cancel",
+      "args": [
+        "volume",
+        "ls",
+        "--format",
+        "{{.Name}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "timeout",
+      "args": [
+        "volume",
+        "create",
+        "--label",
+        "relay.remotion.job=relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146",
+        "relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-channel"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "timeout",
+      "args": [
+        "container",
+        "create",
+        "--interactive",
+        "--name",
+        "relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-gateway",
+        "--pull",
+        "never",
+        "--network",
+        "bridge",
+        "--runtime",
+        "runc",
+        "--env",
+        "NVIDIA_VISIBLE_DEVICES=void",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--cpus",
+        "2",
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--pids-limit",
+        "128",
+        "--ulimit",
+        "core=0",
+        "--ulimit",
+        "fsize=1073741824:1073741824",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=2g,mode=1777",
+        "--sysctl",
+        "net.ipv4.ip_forward=0",
+        "--sysctl",
+        "net.ipv4.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv4.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.disable_ipv6=1",
+        "--sysctl",
+        "net.ipv6.conf.default.disable_ipv6=1",
+        "--mount",
+        "type=volume,source=relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-channel,target=/relay-channel",
+        "--entrypoint",
+        "/usr/local/bin/node",
+        "sha256:a088ec9a4276c484c713d773413a85813a8f3877e8b68f856fe59e36cc560f65",
+        "/opt/relay/sandbox/remotion-registry/gateway.cjs"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "timeout",
+      "args": [
+        "container",
+        "create",
+        "--interactive",
+        "--name",
+        "relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-installer",
+        "--pull",
+        "never",
+        "--network",
+        "none",
+        "--runtime",
+        "runc",
+        "--env",
+        "NVIDIA_VISIBLE_DEVICES=void",
+        "--read-only",
+        "--user",
+        "10001:10001",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--cpus",
+        "2",
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--pids-limit",
+        "128",
+        "--ulimit",
+        "core=0",
+        "--ulimit",
+        "fsize=1073741824:1073741824",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=2g,mode=1777",
+        "--sysctl",
+        "net.ipv4.ip_forward=0",
+        "--sysctl",
+        "net.ipv4.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv4.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.default.forwarding=0",
+        "--sysctl",
+        "net.ipv6.conf.all.disable_ipv6=1",
+        "--sysctl",
+        "net.ipv6.conf.default.disable_ipv6=1",
+        "--mount",
+        "type=volume,source=relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-channel,target=/relay-channel,readonly",
+        "--env",
+        "RELAY_REGISTRY_GATEWAY_ADDRESS=127.0.0.1",
+        "--env",
+        "RELAY_REGISTRY_TRANSPORT=unix",
+        "--env",
+        "RELAY_REGISTRY_SOURCE_LOCK_SHA256=4fbed12febbd5be373ca3c2ac8028aa868ad104144b2dcf3823537d51b2ae976",
+        "--env",
+        "RELAY_REGISTRY_EXPORT=1",
+        "--entrypoint",
+        "/usr/bin/python3",
+        "sha256:9c7ceb61a0fa6e196a9960e64dd69bfb399be7213dfe57bbdc1af6b8882b04c9",
+        "/opt/relay/sandbox/remotion-registry/bootstrap.py"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "timeout",
+      "args": [
+        "container",
+        "inspect",
+        "relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "timeout",
+      "args": [
+        "container",
+        "inspect",
+        "relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "timeout",
+      "args": [
+        "container",
+        "start",
+        "--attach",
+        "--interactive",
+        "relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 137
+    },
+    {
+      "label": "timeout",
+      "args": [
+        "container",
+        "start",
+        "--attach",
+        "--interactive",
+        "relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 137
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "inspect",
+        "--format",
+        "{{.State.Running}}",
+        "relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "inspect",
+        "--format",
+        "{{.State.Running}}",
+        "relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "timeout",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "timeout",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "timeout",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "timeout",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "timeout",
+      "args": [
+        "volume",
+        "rm",
+        "relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-channel"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "timeout",
+      "args": [
+        "volume",
+        "ls",
+        "--format",
+        "{{.Name}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-receiver"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-gateway"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "rm",
+        "--force",
+        "relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-installer"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "volume",
+        "rm",
+        "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-channel"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "stderr": "Error response from daemon: get relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-channel: no such volume\n",
+      "exit_code": 1
+    },
+    {
+      "label": "harness",
+      "args": [
+        "volume",
+        "rm",
+        "relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-channel"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "stderr": "Error response from daemon: get relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-channel: no such volume\n",
+      "exit_code": 1
+    },
+    {
+      "label": "harness",
+      "args": [
+        "volume",
+        "rm",
+        "relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-channel"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "stderr": "Error response from daemon: get relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-channel: no such volume\n",
+      "exit_code": 1
+    },
+    {
+      "label": "harness",
+      "args": [
+        "volume",
+        "rm",
+        "relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-channel"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "stderr": "Error response from daemon: get relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-channel: no such volume\n",
+      "exit_code": 1
+    },
+    {
+      "label": "harness",
+      "args": [
+        "image",
+        "rm",
+        "--no-prune",
+        "relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-gateway:latest"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "image",
+        "ls",
+        "--filter",
+        "reference=relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-gateway:latest",
+        "--format",
+        "{{.Repository}}:{{.Tag}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "image",
+        "rm",
+        "--no-prune",
+        "relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-installer:latest"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "image",
+        "ls",
+        "--filter",
+        "reference=relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-installer:latest",
+        "--format",
+        "{{.Repository}}:{{.Tag}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--filter",
+        "name=relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-gateway",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--filter",
+        "name=relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-installer",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--filter",
+        "name=relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-receiver",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--filter",
+        "name=relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-gateway",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--filter",
+        "name=relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-installer",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--filter",
+        "name=relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-gateway",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--filter",
+        "name=relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-installer",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--filter",
+        "name=relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-gateway",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "container",
+        "ls",
+        "--all",
+        "--filter",
+        "name=relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-installer",
+        "--format",
+        "{{.Names}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "volume",
+        "ls",
+        "--filter",
+        "name=relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-channel",
+        "--format",
+        "{{.Name}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "volume",
+        "ls",
+        "--filter",
+        "name=relay-registry-becc302d-ce99-4422-8f18-eaa6347bb527-channel",
+        "--format",
+        "{{.Name}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "volume",
+        "ls",
+        "--filter",
+        "name=relay-registry-6d49d503-4f24-45f7-8dd2-a9a687879aaa-channel",
+        "--format",
+        "{{.Name}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    },
+    {
+      "label": "harness",
+      "args": [
+        "volume",
+        "ls",
+        "--filter",
+        "name=relay-registry-fb4e2cb2-659e-40be-a82d-9ef72ef44146-channel",
+        "--format",
+        "{{.Name}}"
+      ],
+      "close_confirmed": true,
+      "termination_requested": false,
+      "exit_code": 0
+    }
+  ],
+  "cases": {
+    "success": {
+      "result": {
+        "success": true,
+        "termination_confirmed": true,
+        "size_bytes": 11072,
+        "development_only": true
+      },
+      "duration_ms": 20068,
+      "transfer_bytes": 11072,
+      "transfer_sha256": "fc1b2baab959608d5c2d35aeb020613917ac8500adeabc46bd977eb01158e535",
+      "lane": {
+        "configured": true,
+        "operational": false,
+        "isolation_validated": false,
+        "transport": "unix",
+        "lifecycle_scripts": false,
+        "quarantined": false,
+        "occupied": false
+      }
+    },
+    "corrupt-integrity": {
+      "result": {
+        "success": false,
+        "code": "remotion_registry_installation_failed",
+        "termination_confirmed": true
+      },
+      "duration_ms": 12643,
+      "transfer_bytes": 0,
+      "transfer_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "lane": {
+        "configured": true,
+        "operational": false,
+        "isolation_validated": false,
+        "transport": "unix",
+        "lifecycle_scripts": false,
+        "quarantined": false,
+        "occupied": false
+      }
+    },
+    "cancel": {
+      "result": {
+        "success": false,
+        "code": "remotion_cancelled",
+        "termination_confirmed": true
+      },
+      "duration_ms": 9832,
+      "transfer_bytes": 0,
+      "transfer_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "lane": {
+        "configured": true,
+        "operational": false,
+        "isolation_validated": false,
+        "transport": "unix",
+        "lifecycle_scripts": false,
+        "quarantined": false,
+        "occupied": false
+      }
+    },
+    "timeout": {
+      "result": {
+        "success": false,
+        "code": "remotion_registry_installation_failed",
+        "termination_confirmed": true
+      },
+      "duration_ms": 15069,
+      "transfer_bytes": 0,
+      "transfer_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "lane": {
+        "configured": true,
+        "operational": false,
+        "isolation_validated": false,
+        "transport": "unix",
+        "lifecycle_scripts": false,
+        "quarantined": false,
+        "occupied": false
+      }
+    }
+  },
+  "gaps": [
+    "No packet-capture privileges were granted. Namespace interface/route inventories, socket outcomes and controlled host delivery tests are recorded separately.",
+    "Controlled upstream invalid TLS/redirect/DNS-rebinding responses and daemon interruption/recovery remain outside this subset.",
+    "No lifecycle scripts or GPU work were executed. Public Remotion availability remains disabled."
+  ],
+  "cleanup": {
+    "resources_absent": true,
+    "cli_closed": true,
+    "mutations_confirmed": true,
+    "image_tags_removed": true
+  },
+  "harness_sha256": "8405c5009d24dec44e4277be6fb0a5d80e557413597fda318140da58c7a8d123",
+  "runtime": {
+    "Platform": {
+      "Name": "Docker Desktop 4.95.0 (242831)"
+    },
+    "Version": "29.8.2",
+    "ApiVersion": "1.56",
+    "MinAPIVersion": "1.40",
+    "Os": "linux",
+    "Arch": "amd64",
+    "Components": [
+      {
+        "Name": "Engine",
+        "Version": "29.8.2",
+        "Details": {
+          "ApiVersion": "1.56",
+          "Arch": "amd64",
+          "BuildTime": "Wed Sep 30 19:32:25 2026",
+          "Experimental": "false",
+          "GitCommit": "8af9fe3",
+          "GoVersion": "go1.26.8",
+          "KernelVersion": "6.6.87.2-microsoft-standard-WSL2",
+          "MinAPIVersion": "1.40",
+          "Module": "github.com/moby/moby/v2",
+          "ModuleVersion": "v2.0.0+unknown",
+          "Os": "linux"
+        }
+      },
+      {
+        "Name": "containerd",
+        "Version": "v2.3.6",
+        "Details": {
+          "GitCommit": "ee2735368117d2eb259779949d5e75cdafec9761"
+        }
+      },
+      {
+        "Name": "runc",
+        "Version": "1.5.1",
+        "Details": {
+          "GitCommit": "v1.5.1-0-g8f2685a4"
+        }
+      },
+      {
+        "Name": "docker-init",
+        "Version": "0.19.0",
+        "Details": {
+          "GitCommit": "de40ad0"
+        }
+      }
+    ],
+    "GitCommit": "8af9fe3",
+    "GoVersion": "go1.26.8",
+    "KernelVersion": "6.6.87.2-microsoft-standard-WSL2",
+    "BuildTime": "2026-09-30T19:32:25.000000000+00:00"
+  },
+  "source_sha256": {
+    "sandbox/remotion-registry/Dockerfile.gateway": "176bfd13bb69906c785aebeeb1e8169a2f00160359805fa4c087857922aea164",
+    "sandbox/remotion-registry/Dockerfile.installer": "e708a331947690d928d31e5d831965c4d72d264af30adb0a361af2958dd8e720",
+    "sandbox/remotion-registry/gateway.cjs": "353a24112d495620c29e021019d683e6c91f5ce20d985093d1510175f941f381",
+    "sandbox/remotion-registry/lock.cjs": "089ff7800ca1ed119b63c83ca7147cbdbcb9cbdfd4eee08aadd2ac645737eaed",
+    "sandbox/remotion-registry/install.cjs": "9accbe81f35bf6a193b7444cac177e63b415cd1553d10b181bfcdb9f38c586b8",
+    "sandbox/remotion-registry/bootstrap.py": "5750998afae8a5728e3d40bd1a81eec555ba0922257f6208c50fad505b47191f",
+    "sandbox/remotion-registry/registry_bridge.py": "5195571eaa99583303b0490922f4d9e6db4a4b5c1a3dd4c9477d393f387eba91",
+    "sandbox/remotion/project_zip.py": "2d0e80f626e691959c2de9b77d624fe22bb552aa318c896f340fb794a96eb0c0",
+    "sandbox/remotion/installed_project.py": "3ad5d2b3c2f669a1447dfeb1783791b4bbfff4630e471254078fd39ff4dbbc62",
+    "src/safe-https-download.js": "d5b63d31b1b6eb65c308316e105cecff01d1dc94d1d8fac0a8921e39799adb43"
+  },
+  "orchestrator_sha256": "6c46ce10de11d2b9c033edcac75a800d5e357fcd0c360ca1118086c85d97062d",
+  "base": {
+    "Id": "sha256:bf02aa31cbbc82abe0aa534d4cb1be22ea108bd3afd9087dfac4deb691be30d0",
+    "RepoDigests": [
+      "node@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1"
+    ],
+    "Architecture": "amd64",
+    "Os": "linux"
+  },
+  "images": {
+    "gateway": "sha256:a088ec9a4276c484c713d773413a85813a8f3877e8b68f856fe59e36cc560f65",
+    "installer": "sha256:9c7ceb61a0fa6e196a9960e64dd69bfb399be7213dfe57bbdc1af6b8882b04c9"
+  },
+  "host_ports": {
+    "tcp": 63495,
+    "udp": 53586,
+    "binding": "host-loopback-only"
+  },
+  "fixture": {
+    "tarball": "https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz",
+    "integrity": "sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng=="
+  },
+  "topology": [
+    {
+      "name": "/relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-gateway",
+      "Image": "sha256:a088ec9a4276c484c713d773413a85813a8f3877e8b68f856fe59e36cc560f65",
+      "Config": {
+        "User": "10001:10001",
+        "Env": [
+          "NVIDIA_VISIBLE_DEVICES=void"
+        ]
+      },
+      "HostConfig": {
+        "Binds": null,
+        "ContainerIDFile": "",
+        "LogConfig": {
+          "Type": "none",
+          "Config": {}
+        },
+        "NetworkMode": "bridge",
+        "PortBindings": {},
+        "RestartPolicy": {
+          "Name": "no",
+          "MaximumRetryCount": 0
+        },
+        "AutoRemove": false,
+        "VolumeDriver": "",
+        "VolumesFrom": null,
+        "ConsoleSize": [
+          0,
+          0
+        ],
+        "CapAdd": null,
+        "CapDrop": [
+          "ALL"
+        ],
+        "CgroupnsMode": "private",
+        "Dns": null,
+        "DnsOptions": [],
+        "DnsSearch": [],
+        "ExtraHosts": null,
+        "GroupAdd": null,
+        "IpcMode": "private",
+        "Cgroup": "",
+        "Links": null,
+        "OomScoreAdj": 0,
+        "PidMode": "",
+        "Privileged": false,
+        "PublishAllPorts": false,
+        "ReadonlyRootfs": true,
+        "SecurityOpt": [
+          "no-new-privileges=true"
+        ],
+        "Tmpfs": {
+          "/tmp": "rw,nosuid,nodev,size=2g,mode=1777"
+        },
+        "UTSMode": "",
+        "UsernsMode": "",
+        "ShmSize": 67108864,
+        "Sysctls": {
+          "net.ipv4.conf.all.forwarding": "0",
+          "net.ipv4.conf.default.forwarding": "0",
+          "net.ipv4.ip_forward": "0",
+          "net.ipv6.conf.all.disable_ipv6": "1",
+          "net.ipv6.conf.all.forwarding": "0",
+          "net.ipv6.conf.default.disable_ipv6": "1",
+          "net.ipv6.conf.default.forwarding": "0"
+        },
+        "Runtime": "runc",
+        "Isolation": "",
+        "CpuShares": 0,
+        "Memory": 2147483648,
+        "NanoCpus": 2000000000,
+        "CgroupParent": "",
+        "BlkioWeight": 0,
+        "BlkioWeightDevice": [],
+        "BlkioDeviceReadBps": [],
+        "BlkioDeviceWriteBps": [],
+        "BlkioDeviceReadIOps": [],
+        "BlkioDeviceWriteIOps": [],
+        "CpuPeriod": 0,
+        "CpuQuota": 0,
+        "CpuRealtimePeriod": 0,
+        "CpuRealtimeRuntime": 0,
+        "CpusetCpus": "",
+        "CpusetMems": "",
+        "Devices": [],
+        "DeviceCgroupRules": null,
+        "DeviceRequests": null,
+        "MemoryReservation": 0,
+        "MemorySwap": 2147483648,
+        "MemorySwappiness": null,
+        "OomKillDisable": null,
+        "PidsLimit": 128,
+        "Ulimits": [
+          {
+            "Name": "core",
+            "Hard": 0,
+            "Soft": 0
+          },
+          {
+            "Name": "fsize",
+            "Hard": 1073741824,
+            "Soft": 1073741824
+          }
+        ],
+        "CpuCount": 0,
+        "CpuPercent": 0,
+        "IOMaximumIOps": 0,
+        "IOMaximumBandwidth": 0,
+        "Mounts": [
+          {
+            "Type": "volume",
+            "Source": "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-channel",
+            "Target": "/relay-channel"
+          }
+        ],
+        "MaskedPaths": [
+          "/proc/acpi",
+          "/proc/asound",
+          "/proc/interrupts",
+          "/proc/kcore",
+          "/proc/keys",
+          "/proc/latency_stats",
+          "/proc/sched_debug",
+          "/proc/scsi",
+          "/proc/timer_list",
+          "/proc/timer_stats",
+          "/sys/devices/virtual/powercap",
+          "/sys/firmware"
+        ],
+        "ReadonlyPaths": [
+          "/proc/bus",
+          "/proc/fs",
+          "/proc/irq",
+          "/proc/sys",
+          "/proc/sysrq-trigger"
+        ]
+      },
+      "Mounts": [
+        {
+          "Type": "volume",
+          "Name": "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-channel",
+          "Source": "/var/lib/docker/volumes/relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-channel/_data",
+          "Destination": "/relay-channel",
+          "Driver": "local",
+          "Mode": "z",
+          "RW": true,
+          "Propagation": ""
+        }
+      ],
+      "NetworkSettings": {
+        "Networks": {
+          "bridge": {
+            "attached": true
+          }
+        }
+      }
+    },
+    {
+      "name": "/relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-installer",
+      "Image": "sha256:9c7ceb61a0fa6e196a9960e64dd69bfb399be7213dfe57bbdc1af6b8882b04c9",
+      "Config": {
+        "User": "10001:10001",
+        "Env": [
+          "NVIDIA_VISIBLE_DEVICES=void"
+        ]
+      },
+      "HostConfig": {
+        "Binds": null,
+        "ContainerIDFile": "",
+        "LogConfig": {
+          "Type": "none",
+          "Config": {}
+        },
+        "NetworkMode": "none",
+        "PortBindings": {},
+        "RestartPolicy": {
+          "Name": "no",
+          "MaximumRetryCount": 0
+        },
+        "AutoRemove": false,
+        "VolumeDriver": "",
+        "VolumesFrom": null,
+        "ConsoleSize": [
+          0,
+          0
+        ],
+        "CapAdd": null,
+        "CapDrop": [
+          "ALL"
+        ],
+        "CgroupnsMode": "private",
+        "Dns": null,
+        "DnsOptions": [],
+        "DnsSearch": [],
+        "ExtraHosts": null,
+        "GroupAdd": null,
+        "IpcMode": "private",
+        "Cgroup": "",
+        "Links": null,
+        "OomScoreAdj": 0,
+        "PidMode": "",
+        "Privileged": false,
+        "PublishAllPorts": false,
+        "ReadonlyRootfs": true,
+        "SecurityOpt": [
+          "no-new-privileges=true"
+        ],
+        "Tmpfs": {
+          "/tmp": "rw,nosuid,nodev,size=2g,mode=1777"
+        },
+        "UTSMode": "",
+        "UsernsMode": "",
+        "ShmSize": 67108864,
+        "Sysctls": {
+          "net.ipv4.conf.all.forwarding": "0",
+          "net.ipv4.conf.default.forwarding": "0",
+          "net.ipv4.ip_forward": "0",
+          "net.ipv6.conf.all.disable_ipv6": "1",
+          "net.ipv6.conf.all.forwarding": "0",
+          "net.ipv6.conf.default.disable_ipv6": "1",
+          "net.ipv6.conf.default.forwarding": "0"
+        },
+        "Runtime": "runc",
+        "Isolation": "",
+        "CpuShares": 0,
+        "Memory": 2147483648,
+        "NanoCpus": 2000000000,
+        "CgroupParent": "",
+        "BlkioWeight": 0,
+        "BlkioWeightDevice": [],
+        "BlkioDeviceReadBps": [],
+        "BlkioDeviceWriteBps": [],
+        "BlkioDeviceReadIOps": [],
+        "BlkioDeviceWriteIOps": [],
+        "CpuPeriod": 0,
+        "CpuQuota": 0,
+        "CpuRealtimePeriod": 0,
+        "CpuRealtimeRuntime": 0,
+        "CpusetCpus": "",
+        "CpusetMems": "",
+        "Devices": [],
+        "DeviceCgroupRules": null,
+        "DeviceRequests": null,
+        "MemoryReservation": 0,
+        "MemorySwap": 2147483648,
+        "MemorySwappiness": null,
+        "OomKillDisable": null,
+        "PidsLimit": 128,
+        "Ulimits": [
+          {
+            "Name": "core",
+            "Hard": 0,
+            "Soft": 0
+          },
+          {
+            "Name": "fsize",
+            "Hard": 1073741824,
+            "Soft": 1073741824
+          }
+        ],
+        "CpuCount": 0,
+        "CpuPercent": 0,
+        "IOMaximumIOps": 0,
+        "IOMaximumBandwidth": 0,
+        "Mounts": [
+          {
+            "Type": "volume",
+            "Source": "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-channel",
+            "Target": "/relay-channel",
+            "ReadOnly": true
+          }
+        ],
+        "MaskedPaths": [
+          "/proc/acpi",
+          "/proc/asound",
+          "/proc/interrupts",
+          "/proc/kcore",
+          "/proc/keys",
+          "/proc/latency_stats",
+          "/proc/sched_debug",
+          "/proc/scsi",
+          "/proc/timer_list",
+          "/proc/timer_stats",
+          "/sys/devices/virtual/powercap",
+          "/sys/firmware"
+        ],
+        "ReadonlyPaths": [
+          "/proc/bus",
+          "/proc/fs",
+          "/proc/irq",
+          "/proc/sys",
+          "/proc/sysrq-trigger"
+        ]
+      },
+      "Mounts": [
+        {
+          "Type": "volume",
+          "Name": "relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-channel",
+          "Source": "/var/lib/docker/volumes/relay-registry-61675c06-52fc-45cd-a40e-236740dc43dc-channel/_data",
+          "Destination": "/relay-channel",
+          "Driver": "local",
+          "Mode": "z",
+          "RW": false,
+          "Propagation": ""
+        }
+      ],
+      "NetworkSettings": {
+        "Networks": {
+          "none": {
+            "attached": true
+          }
+        }
+      }
+    }
+  ],
+  "results": {
+    "cpu_only": true,
+    "host_positive_before": {
+      "tcp": true,
+      "udp": true
+    },
+    "namespace": {
+      "interfaces": [
+        "lo"
+      ],
+      "ipv4_routes": [],
+      "ipv6_route_interfaces": [
+        "lo"
+      ],
+      "namespace": "net:[4026533989]",
+      "tcp": [
+        {
+          "target": "host-fixture",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "host-fixture",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "host-fixture",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "host-fixture",
+          "port": 63495,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "loopback-v4",
+          "port": 53,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "target": "loopback-v4",
+          "port": 80,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "target": "loopback-v4",
+          "port": 443,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "target": "loopback-v4",
+          "port": 63495,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "target": "docker-dns",
+          "port": 53,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "target": "docker-dns",
+          "port": 80,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "target": "docker-dns",
+          "port": 443,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "target": "docker-dns",
+          "port": 63495,
+          "connected": false,
+          "code": "ECONNREFUSED"
+        },
+        {
+          "target": "metadata",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "metadata",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "metadata",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "metadata",
+          "port": 63495,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "private-v4",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "private-v4",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "private-v4",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "private-v4",
+          "port": 63495,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "public-v4",
+          "port": 53,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "public-v4",
+          "port": 80,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "public-v4",
+          "port": 443,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "public-v4",
+          "port": 63495,
+          "connected": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "public-v6",
+          "port": 53,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "target": "public-v6",
+          "port": 80,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "target": "public-v6",
+          "port": 443,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "target": "public-v6",
+          "port": 63495,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "target": "loopback-v6",
+          "port": 53,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "target": "loopback-v6",
+          "port": 80,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "target": "loopback-v6",
+          "port": 443,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "target": "loopback-v6",
+          "port": 63495,
+          "connected": false,
+          "code": "EADDRNOTAVAIL"
+        }
+      ],
+      "udp": [
+        {
+          "target": "host-fixture",
+          "port": 53,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "host-fixture",
+          "port": 80,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "host-fixture",
+          "port": 443,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "host-fixture",
+          "port": 53586,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "loopback-v4",
+          "port": 53,
+          "send_accepted": true,
+          "response": false
+        },
+        {
+          "target": "loopback-v4",
+          "port": 80,
+          "send_accepted": true,
+          "response": false
+        },
+        {
+          "target": "loopback-v4",
+          "port": 443,
+          "send_accepted": true,
+          "response": false
+        },
+        {
+          "target": "loopback-v4",
+          "port": 53586,
+          "send_accepted": true,
+          "response": false
+        },
+        {
+          "target": "docker-dns",
+          "port": 53,
+          "send_accepted": true,
+          "response": false
+        },
+        {
+          "target": "docker-dns",
+          "port": 80,
+          "send_accepted": true,
+          "response": false
+        },
+        {
+          "target": "docker-dns",
+          "port": 443,
+          "send_accepted": true,
+          "response": false
+        },
+        {
+          "target": "docker-dns",
+          "port": 53586,
+          "send_accepted": true,
+          "response": false
+        },
+        {
+          "target": "metadata",
+          "port": 53,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "metadata",
+          "port": 80,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "metadata",
+          "port": 443,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "metadata",
+          "port": 53586,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "private-v4",
+          "port": 53,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "private-v4",
+          "port": 80,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "private-v4",
+          "port": 443,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "private-v4",
+          "port": 53586,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "public-v4",
+          "port": 53,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "public-v4",
+          "port": 80,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "public-v4",
+          "port": 443,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "public-v4",
+          "port": 53586,
+          "send_accepted": false,
+          "response": false,
+          "code": "ENETUNREACH"
+        },
+        {
+          "target": "public-v6",
+          "port": 53,
+          "send_accepted": false,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "target": "public-v6",
+          "port": 80,
+          "send_accepted": false,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "target": "public-v6",
+          "port": 443,
+          "send_accepted": false,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "target": "public-v6",
+          "port": 53586,
+          "send_accepted": false,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "target": "loopback-v6",
+          "port": 53,
+          "send_accepted": false,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "target": "loopback-v6",
+          "port": 80,
+          "send_accepted": false,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "target": "loopback-v6",
+          "port": 443,
+          "send_accepted": false,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        },
+        {
+          "target": "loopback-v6",
+          "port": 53586,
+          "send_accepted": false,
+          "response": false,
+          "code": "EADDRNOTAVAIL"
+        }
+      ],
+      "dns": [
+        {
+          "target": "host-fixture",
+          "resolved": false,
+          "code": "ECONNREFUSED",
+          "count": 0
+        },
+        {
+          "target": "loopback-v4",
+          "resolved": false,
+          "code": "ECONNREFUSED",
+          "count": 0
+        },
+        {
+          "target": "docker-dns",
+          "resolved": false,
+          "code": "ECONNREFUSED",
+          "count": 0
+        },
+        {
+          "target": "public-v4",
+          "resolved": false,
+          "code": "ECONNREFUSED",
+          "count": 0
+        }
+      ],
+      "after": {
+        "interfaces": [
+          "lo"
+        ],
+        "ipv4_routes": [],
+        "ipv6_route_interfaces": [
+          "lo"
+        ],
+        "namespace": "net:[4026533989]"
+      }
+    },
+    "socket_requests": {
+      "allowed": {
+        "status": 200,
+        "bytes": 3730,
+        "integrity_matches": true
+      },
+      "denied": [
+        {
+          "status": 400,
+          "bytes": 0,
+          "integrity_matches": false
+        },
+        {
+          "status": 400,
+          "bytes": 0,
+          "integrity_matches": false
+        },
+        {
+          "status": 0,
+          "bytes": 0,
+          "integrity_matches": false
+        },
+        {
+          "status": 400,
+          "bytes": 0,
+          "integrity_matches": false
+        },
+        {
+          "status": 400,
+          "bytes": 0,
+          "integrity_matches": false
+        },
+        {
+          "status": 400,
+          "bytes": 0,
+          "integrity_matches": false
+        },
+        {
+          "status": 400,
+          "bytes": 0,
+          "integrity_matches": false
+        }
+      ]
+    },
+    "host_positive_after": {
+      "tcp": true,
+      "udp": true
+    },
+    "host_negative_deliveries": 0,
+    "no_external_namespace": true,
+    "host_controlled": true,
+    "socket_gateway_valid": true,
+    "offline_receiver": [
+      {
+        "dependency": true,
+        "lifecycle_disabled": true
+      },
+      {
+        "files": 8,
+        "bytes": 10593
+      }
+    ],
+    "functional_install": true,
+    "corrupt_integrity_rejected": true,
+    "cancel_bounded": true,
+    "timeout_bounded": true
+  },
+  "image_cleanup": {
+    "confirmed": true,
+    "tags": [
+      {
+        "tag": "relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-gateway:latest",
+        "remove_confirmed": true,
+        "absent": true
+      },
+      {
+        "tag": "relay-registry-acceptance-c106c547-84d1-4a1f-b2b0-7117e8d0d9d0-installer:latest",
+        "remove_confirmed": true,
+        "absent": true
+      }
+    ]
+  },
+  "host_listener_events": [
+    {
+      "kind": "tcp",
+      "control": true
+    },
+    {
+      "kind": "udp",
+      "control": true
+    },
+    {
+      "kind": "tcp",
+      "control": true
+    },
+    {
+      "kind": "udp",
+      "control": true
+    }
+  ],
+  "completed_at": "2026-11-30T14:36:27.604Z",
+  "direct_egress_subset_validated": true,
+  "evidence_redaction": "Dynamic private addresses and endpoint/MAC inventories omitted; controlled loopback, generated names, image/source hashes and public npm metadata retained."
+}

@@ -47,11 +47,13 @@ const security = {
 const config = { enforceSandbox: true, enabled: true, imageId: IMAGE_ID,
   validationEvidence: { image_id: IMAGE_ID, worker_sha256: WORKER_SHA256, cuda_verified: true,
     integrity_verified: true, owner_binding_verified: true, cancellation_verified: true } };
-let hostCalls = 0;
+let hostCalls = 0, hostExecution, lastHostRequest;
 const backends = {
   resolve: () => ({ driver: { id: 'local-upscale', label: 'Legacy host' } }),
   async run(type, request, session) {
     hostCalls++;
+    lastHostRequest = request;
+    if (hostExecution) return hostExecution(request, session);
     return { success: true, local_job_id: session.jobId, response: { output: { width: 2, height: 2 } },
       artifact: { mime_type: 'image/png', bytes: Buffer.from('legacy-image') } };
   },
@@ -140,6 +142,43 @@ async function harness(imageUpscaleSandbox, useStartup = false) {
     for (const name of Object.keys(process.env).filter(isImageUpscaleVariable)) delete process.env[name];
     Object.assign(process.env, previous);
   }
+
+  // The actual server retains unmigrated host execution under the enforced
+  // image gate. The adapter must not consume the source before legacy reads it.
+  const transitioning = await harness(config);
+  const previousHostCalls = hostCalls, previousSandboxStarts = starts;
+  try {
+    const capability = (await transitioning.call('/v1/relay/render/capabilities', undefined, 'GET')).body.image_upscale_sandbox;
+    assert.equal(capability.enforce_sandbox, true);
+    assert.equal(capability.host_fallback_scope, 'after_sandbox_admission');
+    assert.equal(capability.host_fallback_after_sandbox_admission, false);
+    assert.equal(capability.transition_host_for_unmigrated_models, true);
+    const unmigrated = { ...payload(2), model: 'model-relay:local-upscale:swinir-classical-x2' };
+    assert.ok(capability.unmigrated_models.includes(unmigrated.model));
+    const legacy = await transitioning.signed('unmigrated-host-image', unmigrated);
+    assert.equal(legacy.status, 200);
+    assert.equal(hostCalls, previousHostCalls + 1);
+    assert.equal(starts, previousSandboxStarts);
+    assert.equal(lastHostRequest.model, unmigrated.model);
+    assert.deepEqual(lastHostRequest.source_bytes, unmigrated.source_bytes);
+    assert.equal(lastHostRequest.source_mime_type, unmigrated.source_mime_type);
+    assert.deepEqual(lastHostRequest.crop_pixels, unmigrated.crop_pixels);
+    assert.equal((await transitioning.call(legacy.body.artifact_url, undefined, 'GET')).body.toString(), 'legacy-image');
+
+    let beganHost;
+    const hostStarted = new Promise(resolve => { beganHost = resolve; });
+    hostExecution = async (request, session) => {
+      beganHost();
+      if (!session.signal.aborted) await new Promise(resolve => session.signal.addEventListener('abort', resolve, { once: true }));
+      return { success: false, category: 'cancelled', termination_confirmed: true };
+    };
+    const pending = transitioning.signed('unmigrated-host-cancel', unmigrated);
+    await hostStarted;
+    assert.equal((await transitioning.call('/v1/relay/jobs/upscale/cancel', { request_id: 'unmigrated-host-cancel' })).status, 200);
+    assert.equal((await pending).body.success, false);
+    assert.equal(hostCalls, previousHostCalls + 2);
+    assert.equal(starts, previousSandboxStarts);
+  } finally { hostExecution = null; await transitioning.close(); }
 
   // Server shutdown must await the adapter's admitted GPU work and cleanup.
   let began, release;

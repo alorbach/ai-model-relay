@@ -19,6 +19,7 @@ OUTPUT_MAX = 256 * 1024 ** 2
 PIXELS_MAX = 64 * 1024 ** 2
 MODELS = {2: 'model-relay:local-upscale:realesrgan-x2plus',
           4: 'model-relay:local-upscale:realesrgan-x4plus'}
+PROFILES = json.loads('${JSON.stringify(require('./upscale-image-models').PROFILES)}')
 
 
 def require(value):
@@ -50,7 +51,8 @@ def main():
     require(type(job) is dict and set(job) == {'model', 'scale', 'source_mime_type', 'source_bytes',
         'crop_pixels', 'target_print', 'output_print', 'output_policy'})
     scale = job['scale']
-    require(type(scale) is int and scale in MODELS and job['model'] == MODELS[scale])
+    profile = PROFILES.get(job['model'])
+    require(profile and profile['checksum'] and type(scale) is int and scale == profile['scale'])
     require(job['output_policy'] == 'retain_native_x' + str(scale))
     size = job['source_bytes']
     require(type(size) is int and 0 < size <= INPUT_MAX)
@@ -84,15 +86,23 @@ def main():
     del raw
     import numpy as np
     sys.path.insert(0, '/opt/relay')
-    from experiment import runner_for
     import torch
     started = datetime.now(timezone.utc).isoformat()
     # RealESRGANer's tile progress belongs on stderr, never binary stdout.
     with contextlib.redirect_stdout(sys.stderr):
-        runner = runner_for(scale)
-        result, _ = runner.enhance(np.asarray(selected)[:, :, ::-1].copy(), outscale=scale)
+        if profile['engine'] == 'realesrgan':
+            from experiment import runner_for
+            runner = runner_for(scale)
+            result, _ = runner.enhance(np.asarray(selected)[:, :, ::-1].copy(), outscale=scale)
+            result = result[:, :, ::-1]
+        else:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location('image_model_runner', '/opt/relay/image-model-runner.py')
+            adapter = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(adapter)
+            result = adapter.enhance(selected, profile, scale)
     require(result.dtype == np.uint8 and result.shape == (height, width, 3))
-    final = Image.fromarray(result[:, :, ::-1], 'RGB')
+    final = Image.fromarray(result, 'RGB')
     encoded = io.BytesIO()
     final.save(encoded, 'PNG', optimize=True)
     data = encoded.getvalue()
@@ -107,9 +117,9 @@ def main():
     import upscale
     metadata = {'success': True, 'output': {'width': width, 'height': height,
         'mime_type': 'image/png', 'byte_size': len(data), 'checksum': hashlib.sha256(data).hexdigest()},
-        'provenance': {'model_id': MODELS[scale], 'model_version': 'pinned-offline-realesrgan',
-            'weight_checksum': upscale.WEIGHTS[scale][1], 'native_scale': scale,
-            'model_class': 'real_world', 'cuda_device': torch.cuda.get_device_name(0),
+        'provenance': {'model_id': profile['id'], 'model_version': 'pinned-offline-image',
+            'weight_checksum': profile['checksum'], 'native_scale': scale,
+            'model_class': profile['model_class'], 'cuda_device': torch.cuda.get_device_name(0),
             'precision': 'fp16', 'tile': 128, 'downsampler': 'none',
             'processing_started_at': started, 'processing_finished_at': datetime.now(timezone.utc).isoformat()}}
     header = json.dumps(metadata, separators=(',', ':')).encode('utf8')

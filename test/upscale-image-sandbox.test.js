@@ -3,10 +3,11 @@ const assert = require('assert');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const { PassThrough } = require('stream');
-const { createUpscaleImageSandbox, validateImageUpscalePayload, parseImageResult, IMAGE_ID, WEIGHTS } = require('../src/upscale-image-sandbox');
+const { createUpscaleImageSandbox, validateImageUpscalePayload, parseImageResult, IMAGE_ID, WEIGHTS, PROFILES } = require('../src/upscale-image-sandbox');
 const { png } = require('../scripts/upscale-image-acceptance');
 const { validateImagePng, crc32 } = require('../src/upscale-image-integrity');
 const zlib = require('zlib');
+const { APISR_MODEL, createRestrictedUseAcknowledgement, hasRestrictedUseAcknowledgement, imageModelAdmission } = require('../src/upscale-image-consent');
 const payload = { source_bytes: Buffer.from('source'), source_mime_type: 'image/png', model: 'model-relay:local-upscale:realesrgan-x2plus', scale: 2,
   output_policy: 'retain_native_x2', crop_pixels: { left: 2, top: 1, right: 5, bottom: 6, width: 3, height: 5 },
   target_print: { width: 5, height: 8 }, output_print: { width: 6, height: 10 } };
@@ -20,7 +21,34 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 (async () => {
   const settings = validateImageUpscalePayload(payload);
   assert.ok(settings); assert.ok(await parseImageResult(resultFrame(settings), settings));
-  for (const bad of [{ ...payload, model: 'model-relay:local-upscale:swinir-classical-x2' }, { ...payload, scale: 4 }, { ...payload, source_mime_type: 'image/svg+xml' }, { ...payload, source_bytes: Buffer.alloc(0) }, { ...payload, crop_pixels: { ...payload.crop_pixels, width: 4 } }, { ...payload, target_print: { width: 20, height: 1 } }, { ...payload, output_print: { width: 6, height: NaN } }, { ...payload, crop_pixels: { ...payload.crop_pixels, left: -1 } }]) assert.strictEqual(validateImageUpscalePayload(bad), null);
+  assert.strictEqual(Object.keys(PROFILES).length, 8);
+  const futureMigratedApisr = { ...PROFILES[APISR_MODEL], image_verified: true };
+  assert.strictEqual(imageModelAdmission(PROFILES[APISR_MODEL], null), 'legacy');
+  for (const absent of [null, true, { accept_restricted: true }, { academic_only: true }]) {
+    assert.strictEqual(imageModelAdmission(futureMigratedApisr, absent), 'acknowledgement_required');
+  }
+  assert.strictEqual(createRestrictedUseAcknowledgement(APISR_MODEL, false), null);
+  const consent = createRestrictedUseAcknowledgement(APISR_MODEL, true);
+  assert.strictEqual(imageModelAdmission(futureMigratedApisr, consent), 'sandbox');
+  for (const changed of [{ ...consent, model_id: 'another-model' }, { ...consent, restrictions_version: 'obsolete' }, { ...consent, accepted: false }, { ...consent, accepted_at: 'invalid' }, { ...consent, accepted_at: '2999-01-01T00:00:00Z' }]) {
+    assert.strictEqual(hasRestrictedUseAcknowledgement(APISR_MODEL, changed), false);
+  }
+  for (const profile of Object.values(PROFILES)) {
+    const candidate = { ...payload, model: profile.id, scale: profile.scale,
+      output_policy: `retain_native_x${profile.scale}`,
+      output_print: { width: 3 * profile.scale, height: 5 * profile.scale } };
+    const valid = validateImageUpscalePayload(candidate);
+    assert.strictEqual(!!valid, !!profile.checksum, profile.id);
+    if (valid && !profile.image_verified) {
+      let spawned = false;
+      const blocked = createUpscaleImageSandbox({ spawn: () => { spawned = true; } });
+      assert.strictEqual((await blocked.run(candidate)).code, 'local_upscale_sandbox_model_unavailable');
+      assert.strictEqual(spawned, false, 'Unverified image models must never launch host/container work.');
+      // Matching scale alone cannot admit another model's checkpoint provenance.
+      assert.strictEqual(await parseImageResult(resultFrame(valid), valid), null);
+    }
+  }
+  for (const bad of [{ ...payload, model: 'model-relay:local-upscale:drct-classical-x2' }, { ...payload, scale: 4 }, { ...payload, source_mime_type: 'image/svg+xml' }, { ...payload, source_bytes: Buffer.alloc(0) }, { ...payload, crop_pixels: { ...payload.crop_pixels, width: 4 } }, { ...payload, target_print: { width: 20, height: 1 } }, { ...payload, output_print: { width: 6, height: NaN } }, { ...payload, crop_pixels: { ...payload.crop_pixels, left: -1 } }]) assert.strictEqual(validateImageUpscalePayload(bad), null);
   const corrupted = resultFrame(settings); corrupted[corrupted.length - 1] ^= 1; assert.strictEqual(await parseImageResult(corrupted, settings), null);
   const mismatch = { ...settings, output_print: { width: 8, height: 10 } }; assert.strictEqual(await parseImageResult(resultFrame(settings), mismatch), null);
   const chunk = (type, data) => {

@@ -1,0 +1,14 @@
+*
+!Dockerfile
+!model.lock.json
+!debian.lock.json
+!worker.lock.json
+!runtime-requirements.lock
+!verify-assets.py
+!assets/
+!assets/model/
+!assets/model/**
+!assets/debs/
+!assets/debs/**
+!assets/code/
+!assets/code/**

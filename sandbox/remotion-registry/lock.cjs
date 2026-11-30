@@ -19,7 +19,8 @@ function registryPath(value) {
   if (!TARBALL.test(path) || path.split('/').some(part => part === '.' || part === '..')) invalid();
   return path;
 }
-function gatewayOrigin(address) {
+function gatewayOrigin(address, allowLoopback = false) {
+  if (allowLoopback && address === '127.0.0.1') return 'http://127.0.0.1:8080';
   if (net.isIP(address) !== 4 || !/^(?:10\.|192[.]168[.]|172[.](?:1[6-9]|2\d|3[01])[.])/.test(address)) invalid();
   return `http://${address}:8080`;
 }
@@ -42,9 +43,9 @@ function parseMetadata(text) {
   if (!object(value)) invalid();
   return value;
 }
-function prepareInstallation(packageText, lockText, address) {
+function prepareInstallation(packageText, lockText, address, { loopback = false } = {}) {
   const packageJson = parseMetadata(packageText), lock = parseMetadata(lockText);
-  const origin = gatewayOrigin(address);
+  const origin = gatewayOrigin(address, loopback);
   if (packageJson.workspaces !== undefined || packageJson.overrides !== undefined ||
       packageJson.bundledDependencies !== undefined || packageJson.bundleDependencies !== undefined ||
       lock.lockfileVersion !== 3 || !object(lock.packages) || !object(lock.packages['']) ||

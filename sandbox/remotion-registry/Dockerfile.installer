@@ -3,6 +3,6 @@ FROM ${NODE_IMAGE}
 RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/relay
 COPY sandbox/remotion/project_zip.py sandbox/remotion/installed_project.py ./sandbox/remotion/
-COPY sandbox/remotion-registry/lock.cjs sandbox/remotion-registry/install.cjs sandbox/remotion-registry/bootstrap.py ./sandbox/remotion-registry/
+COPY sandbox/remotion-registry/lock.cjs sandbox/remotion-registry/install.cjs sandbox/remotion-registry/bootstrap.py sandbox/remotion-registry/registry_bridge.py ./sandbox/remotion-registry/
 USER 10001:10001
 ENTRYPOINT ["/usr/bin/python3", "/opt/relay/sandbox/remotion-registry/bootstrap.py"]

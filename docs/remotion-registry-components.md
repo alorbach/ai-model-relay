@@ -3,6 +3,34 @@
 These components do not enable the Remotion HTTP backend. They have not passed
 the deployment acceptance protocol in `registry-isolation-validation.md`.
 
+## Unix-socket transport (CPU subset runtime-tested)
+
+Real direct-egress, npm integrity, bounded handoff and cancel/timeout cleanup
+observations are recorded in `remotion-unix-socket-acceptance.md`. This subset
+does not complete controlled TLS/DNS/redirect/recovery or GPU/media acceptance.
+
+Use `transport: 'unix'` for the new development integration. It replaces the
+shared internal bridge with a uniquely generated Docker volume holding only a
+Unix socket. The installer has `--network none`, no GPU, runc, and a read-only
+mount of that channel. `registry_bridge.py` exposes only a fixed loopback
+127.0.0.1:8080 to fixed Unix-socket relay. The gateway listens only on that
+socket and uses the existing exact tarball allowlist/fixed-origin HTTPS logic;
+it has one external bridge interface and no project/source access. The renderer
+gets neither the socket volume nor a network interface. Loopback remains
+available inside each no-network namespace. No host bind mount or published
+port is introduced.
+
+The installer compares the actual original project-lock SHA256 with the trusted
+coordinator's expected hash before invoking npm. Its private cache directory is
+keyed by that hash and deleted with the container. Lifecycle scripts remain
+disabled. Container/image/security/mount inventories are checked, gateway
+readiness precedes npm, and gateway/container/volume cleanup precedes renderer
+EOF. The regular-file receiver rejects an incomplete/trailing stream before
+running any project. These source checks and mocks are not proof of real-engine
+network isolation. See `render-remotion-sandbox.md` for API/queue integration
+and remaining acceptance blockers. The following original bridge transport is
+retained for its historical evidence harness only.
+
 `sandbox/remotion-registry/lock.cjs` validates package metadata and lockfile v3,
 rejects local, Git, aliased, bundled and foreign dependencies, requires canonical
 SHA-512 integrity, and rebases every supported tarball URL to one private IPv4
