@@ -24,6 +24,8 @@ pinned [D3D12 fixture](remotion-d3d12-experiment.md) in the same GPU lane. That
 fixture renders synthetic video and independently decodes it in a CPU worker.
 Media stays private to the probe. D3D12 admits only the pinned local image pair
 and measures available VRAM and utilization before allowing Chromium to start.
+If a valid sample shows insufficient capacity, the probe can recheck at
+one-second intervals within a five-second window while holding its queue slot.
 The capacity outcomes are `gpu_capacity_unverified` and
 `gpu_capacity_insufficient`. Its status records the shared Relay GPU queue and
 unverified host exclusivity. The separate standalone hardware test still

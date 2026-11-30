@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 const { runBounded, cleanupNamed, daemonMutationUncertain } = require('./remotion-d3d12-runtime');
 const { acquireMaintenanceLock } = require('./remotion-d3d12-lock');
 const { D3D12_QUEUE_EVIDENCE } = require('./remotion-probe-config');
@@ -38,6 +39,8 @@ const QUEUE_CPU_SHARES = 128;
 const QUEUE_MIN_FREE_MIB = 4096;
 const QUEUE_MAX_GPU_UTILIZATION = 25;
 const QUEUE_MEASUREMENT_MS = 3000;
+const QUEUE_CAPACITY_WAIT_MS = 5000;
+const QUEUE_RECHECK_MS = 1000;
 const hash = value => createHash('sha256').update(value).digest('hex');
 const TMPFS = '/tmp:rw,nosuid,nodev,size=2g,mode=1777';
 const IMAGE_ENV = ['PATH', 'NODE_VERSION', 'YARN_VERSION', 'HOME', 'XDG_CACHE_HOME', 'NVIDIA_DRIVER_CAPABILITIES'];
@@ -201,12 +204,12 @@ async function maintenanceSnapshot(docker, execute) {
   return snapshot;
 }
 
-async function queuedGpuSnapshot(execute) {
+async function queuedGpuSnapshot(execute, timeout) {
   const started = process.hrtime.bigint();
   const result = await execute(NVIDIA, ['--query-gpu=index,name,memory.total,memory.used,memory.free,utilization.gpu',
-    '--format=csv,noheader,nounits'], { timeout: QUEUE_MEASUREMENT_MS, stdoutLimit: 512 });
+    '--format=csv,noheader,nounits'], { timeout, closeGrace: 1000, stdoutLimit: 512 });
   const ageMs = Number(process.hrtime.bigint() - started) / 1e6;
-  assert.ok(result.ok && result.closed && ageMs <= QUEUE_MEASUREMENT_MS, 'NVIDIA GPU capacity measurement unavailable or stale');
+  assert.ok(result.ok && result.closed && ageMs <= timeout, 'NVIDIA GPU capacity measurement unavailable or stale');
   const rows = result.stdout.toString('utf8').trim().split(/\r?\n/);
   assert.equal(rows.length, 1, 'Expected one NVIDIA adapter for the fixed fixture');
   const [index, adapter, ...values] = rows[0].split(',').map(value => value.trim());
@@ -225,6 +228,25 @@ async function queuedGpuSnapshot(execute) {
   };
 }
 
+async function waitForQueuedGpuCapacity(execute, signal) {
+  const deadline = performance.now() + QUEUE_CAPACITY_WAIT_MS;
+  let capacity;
+  for (;;) {
+    signal?.throwIfAborted();
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) break;
+    capacity = await queuedGpuSnapshot(execute, Math.min(QUEUE_MEASUREMENT_MS, remaining));
+    if (capacity.sufficient) {
+      assert.ok(performance.now() <= deadline, 'NVIDIA GPU capacity measurement arrived after the admission deadline');
+      return capacity;
+    }
+    if (deadline - performance.now() <= QUEUE_RECHECK_MS) break;
+    await delay(QUEUE_RECHECK_MS, undefined, { signal });
+  }
+  assert.ok(capacity, 'NVIDIA GPU capacity admission deadline expired');
+  return capacity;
+}
+
 async function runExperiment(mode, { signal, createTar, executeCommand = runBounded, takeLock = acquireMaintenanceLock } = {}, scope) {
   assert.ok(['--cpu-only', '--driver-cpu-only', '--prepare-driver-image', '--hardware'].includes(mode));
   const gpu = mode === '--hardware';
@@ -235,6 +257,7 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
   const prefix = `relay-remotion-d3d12-${randomUUID()}`;
   const config = fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}-`));
   let maintenanceLock, tag;
+  let nvidiaCliClosed = true;
   const owned = new Map();
   const report = { started_at: new Date().toISOString(), mode, ...(queued ? D3D12_QUEUE_EVIDENCE : {}), image_id: IMAGE, deployment_gate: 'closed',
     probe_source_sha256: hash(source), commands: [], boundaries: {}, hardware_acceptance: false };
@@ -242,9 +265,14 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: os.tmpdir(), TMP: os.tmpdir() };
   // NVIDIA-SMI needs ProgramFiles to initialize NVML with this Windows driver.
   const nvidiaEnv = { ...env, ProgramFiles: PROGRAM_FILES };
-  const execute = (executable, args, options) => executeCommand(executable, args, {
-    env: executable === NVIDIA ? nvidiaEnv : env, signal, ...options,
-  });
+  const execute = async (executable, args, options) => {
+    if (executable !== NVIDIA) return executeCommand(executable, args, { env, signal, ...options });
+    const previousClosure = nvidiaCliClosed;
+    nvidiaCliClosed = false;
+    const result = await executeCommand(executable, args, { env: nvidiaEnv, signal, ...options });
+    nvidiaCliClosed = previousClosure && result.closed === true;
+    return result;
+  };
   async function docker(args, { required = true, clean = false, ...options } = {}) {
     const { ok, reason, closed, status, stdout, stderr } = await execute(DOCKER, ['--config', config, '--host', HOST, ...args],
       { ...options, ...(clean ? { signal: undefined } : {}) });
@@ -291,7 +319,7 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
     report.boundaries[role] = inspectBoundary(before, name, worker, withDevice, interactive, image, { queued });
     if (withDevice) {
       try {
-        if (queued) report.gpu_capacity = await queuedGpuSnapshot(execute);
+        if (queued) report.gpu_capacity = await waitForQueuedGpuCapacity(execute, signal);
         else report.maintenance = await maintenanceSnapshot(docker, execute);
       } catch (error) {
         report.failure_code = queued ? 'remotion_gpu_capacity_unverified' : 'remotion_gpu_coexistence_unverified';
@@ -377,6 +405,7 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
       containers_absent: pending.length === 0,
       driver_tag_disposition_verified: imagePending.length === 0,
       docker_cli_closed: report.commands.every(command => command.closed),
+      nvidia_cli_closed: nvidiaCliClosed,
       daemon_mutations_confirmed: report.commands.every(command => !command.daemon_mutation_uncertain),
       config_removed: false,
     };

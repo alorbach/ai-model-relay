@@ -168,15 +168,15 @@ test('Windows PowerShell correctly identifies packaged and source Relay processe
   assert.deepEqual(JSON.parse(result.stdout.toString('utf8')), { relay_candidates: 2, default_port_listeners: 1 });
 });
 
-function fakeEngine({ foreignMount = false, foreignCollision = false, unverifiedImage = false, interrupt, gpuStatus, gpuOutput } = {}) {
-  const containers = new Map(), started = [], released = [], events = [];
+function fakeEngine({ foreignMount = false, foreignCollision = false, unverifiedImage = false, interrupt, gpuStatus, gpuOutput, lateGpuSample = false } = {}) {
+  const containers = new Map(), started = [], released = [], events = [], capacityTimeouts = [];
   const outsideId = 'f'.repeat(64);
   const media = Buffer.alloc(40, 31);
   const reply = (value, { encoding = 'utf8', ...status } = {}) => ({ ok: true, closed: true, status: 0,
     stdout: Buffer.from(typeof value === 'string' ? value : JSON.stringify(value), encoding), stderr: '', ...status });
   const ownerLabel = 'io.alorbach.relay.remotion-d3d12-owner';
   return {
-    started, released, containers, events,
+    started, released, containers, events, capacityTimeouts,
     async takeLock(owner, file) {
       assert.match(owner, /^relay-remotion-d3d12-[0-9a-f-]{36}$/);
       assert.equal(file, undefined, 'The fixture must use the machine-wide lock path.');
@@ -193,9 +193,13 @@ function fakeEngine({ foreignMount = false, foreignCollision = false, unverified
       if (executable.endsWith('nvidia-smi.exe')) {
         if (args[0] === '--query-gpu=index,name,memory.total,memory.used,memory.free,utilization.gpu') {
           assert.equal(args[1], '--format=csv,noheader,nounits');
-          assert.equal(options.timeout, 3000);
+          assert.ok(options.timeout > 0 && options.timeout <= 3000);
+          assert.equal(options.closeGrace, 1000);
+          const sample = Array.isArray(gpuOutput) ? gpuOutput[Math.min(capacityTimeouts.length, gpuOutput.length - 1)] : gpuOutput;
+          capacityTimeouts.push(options.timeout);
           events.push('gpu-capacity');
-          return reply(gpuOutput ?? '0, NVIDIA GeForce RTX 3060, 12288, 8000, 4096, 25', gpuStatus);
+          if (lateGpuSample) await delay(options.timeout + 50);
+          return reply(sample ?? '0, NVIDIA GeForce RTX 3060, 12288, 8000, 4096, 25', gpuStatus);
         }
         return reply(args[0].startsWith('--query-compute') ? '' : 'NVIDIA GeForce RTX 3060, 0');
       }
@@ -277,11 +281,16 @@ function fakeEngine({ foreignMount = false, foreignCollision = false, unverified
   };
 }
 
-async function queuedFixture(engine) {
+async function queuedFixture(engine, onCapacity) {
   const server = createServer({
     operatorRemotionGpuProbe: 'd3d12', backgroundRefresh: false, backends: {}, statusCache: {},
     remotionD3D12ProbeDependencies: {
       ...engine,
+      async executeCommand(executable, args, options) {
+        const result = await engine.executeCommand(executable, args, options);
+        if (executable.endsWith('nvidia-smi.exe')) onCapacity?.(server);
+        return result;
+      },
       async takeLock(...args) {
         assert.ok([...server.jobManager.running.values()].some(job => job.resource === 'gpu' && job.model === 'remotion-d3d12-128-v1'));
         return engine.takeLock(...args);
@@ -295,7 +304,8 @@ async function queuedFixture(engine) {
     });
     server.listen(0, '127.0.0.1');
     await listening;
-    for (let attempt = 0; attempt < 200; attempt++) {
+    const deadline = performance.now() + 8000;
+    while (performance.now() < deadline) {
       const status = server.operatorRemotionProbeStatus();
       if (status.termination_confirmed !== null) {
         if (status.termination_confirmed) await server.prepareShutdown();
@@ -345,27 +355,100 @@ test('queued fixture uses fresh NVIDIA capacity without enumerating foreign work
   assert.equal(engine.containers.size, 0);
 });
 
-test('queued fixture rejects unavailable capacity, high load and insufficient VRAM', { skip: process.platform !== 'win32' }, async () => {
+test('queued fixture retries a short load peak while keeping the GPU queue reserved', { skip: process.platform !== 'win32' }, async () => {
+  const engine = fakeEngine({ gpuOutput: [
+    '0, NVIDIA GeForce RTX 3060, 12288, 8000, 4096, 26',
+    '0, NVIDIA GeForce RTX 3060, 12288, 8000, 4096, 25',
+  ] });
+  let nextJob;
+  const { status } = await queuedFixture(engine, server => {
+    if (nextJob) return;
+    nextJob = server.jobManager.enqueue({ resource: 'gpu' }, () => {
+      assert.equal(engine.containers.size, 0);
+      assert.deepEqual(engine.released, [true]);
+      return { success: true, termination_confirmed: true };
+    });
+    assert.ok(server.jobManager.queue.some(job => job.id === nextJob.id));
+  });
+  assert.equal((await nextJob.promise).success, true);
+  assert.equal(status.outcome, 'passed');
+  assert.deepEqual(engine.events, ['gpu-inspect', 'gpu-capacity', 'gpu-capacity', 'gpu-start']);
+});
+
+test('queued fixture stops after the bounded capacity window if load or VRAM remain insufficient', { skip: process.platform !== 'win32' }, async () => {
+  await Promise.all(['0, NVIDIA GeForce RTX 3060, 12288, 8100, 4095, 25',
+    '0, NVIDIA GeForce RTX 3060, 12288, 8000, 4096, 26'].map(async gpuOutput => {
+    const engine = fakeEngine({ gpuOutput });
+    const { status } = await queuedFixture(engine);
+    assert.equal(status.outcome, 'gpu_capacity_insufficient');
+    assert.ok(engine.capacityTimeouts.length > 1 && engine.capacityTimeouts.length <= 5);
+    assert.ok(engine.capacityTimeouts.at(-1) < 3000, 'Late measurements are bounded by the remaining capacity window.');
+    assert.deepEqual(engine.started, ['cpu', 'driver-cpu']);
+    assert.deepEqual(engine.released, [true]);
+    assert.equal(engine.containers.size, 0);
+  }));
+});
+
+test('queued fixture rejects unavailable or invalid capacity without retrying', { skip: process.platform !== 'win32' }, async () => {
   const cases = [
-    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 8100, 4095, 25', outcome: 'gpu_capacity_insufficient' },
-    { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 8000, 4096, 26', outcome: 'gpu_capacity_insufficient' },
     { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 10, [N/A], 6', outcome: 'gpu_capacity_unverified' },
     { gpuOutput: '0, NVIDIA GeForce RTX 3060, 100, 8000, 4096, 25', outcome: 'gpu_capacity_unverified' },
     { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 50, 9000, 101', outcome: 'gpu_capacity_unverified' },
     { gpuOutput: '0, NVIDIA GeForce RTX 4090, 12288, 50, 9000, 0', outcome: 'gpu_capacity_unverified' },
     { gpuOutput: '1, NVIDIA GeForce RTX 3060, 12288, 50, 9000, 0', outcome: 'gpu_capacity_unverified' },
     { gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 5, 9000, 0\n1, NVIDIA GeForce RTX 3060, 12288, 5, 9000, 0', outcome: 'gpu_capacity_unverified' },
-    { gpuStatus: { ok: false, closed: false }, outcome: 'gpu_capacity_unverified' },
+    { gpuStatus: { ok: false, status: 1 }, outcome: 'gpu_capacity_unverified' },
     { unverifiedImage: true, outcome: 'image_unverified' },
   ];
   for (const entry of cases) {
     const engine = fakeEngine(entry);
     const { status } = await queuedFixture(engine);
     assert.equal(status.outcome, entry.outcome);
+    assert.equal(engine.capacityTimeouts.length, entry.unverifiedImage ? 0 : 1);
     assert.deepEqual(engine.started, entry.unverifiedImage ? [] : ['cpu', 'driver-cpu']);
     assert.deepEqual(engine.released, [true]);
     assert.equal(engine.containers.size, 0);
   }
+});
+
+test('queued fixture rejects a sufficient GPU sample that arrives after its measurement deadline', { skip: process.platform !== 'win32' }, async () => {
+  const engine = fakeEngine({ lateGpuSample: true });
+  const { status } = await queuedFixture(engine);
+  assert.equal(status.outcome, 'gpu_capacity_unverified');
+  assert.deepEqual(engine.events, ['gpu-inspect', 'gpu-capacity']);
+  assert.deepEqual(engine.started, ['cpu', 'driver-cpu']);
+  assert.deepEqual(engine.released, [true]);
+  assert.equal(engine.containers.size, 0);
+});
+
+test('queued fixture aborts capacity retry on shutdown and cleans up before releasing', { skip: process.platform !== 'win32' }, async () => {
+  const engine = fakeEngine({ gpuOutput: '0, NVIDIA GeForce RTX 3060, 12288, 8000, 4096, 26' });
+  let shutdown;
+  const { status } = await queuedFixture(engine, server => {
+    shutdown = delay(100).then(() => server.prepareShutdown());
+  });
+  await shutdown;
+  assert.equal(status.outcome, 'cancelled');
+  assert.deepEqual(engine.events, ['gpu-inspect', 'gpu-capacity']);
+  assert.deepEqual(engine.started, ['cpu', 'driver-cpu']);
+  assert.deepEqual(engine.released, [true]);
+  assert.equal(engine.containers.size, 0);
+});
+
+test('queued fixture quarantines an unconfirmed NVIDIA-SMI exit even after removing its containers', { skip: process.platform !== 'win32' }, async () => {
+  const engine = fakeEngine({ gpuStatus: { ok: false, closed: false, status: null, reason: 'timeout' } });
+  const { status, server } = await queuedFixture(engine);
+  const shutdown = assert.rejects(server.prepareShutdown(), { code: 'REMOTION_OPERATOR_GPU_SHUTDOWN_UNCONFIRMED' });
+  assert.equal(status.outcome, 'quarantined');
+  assert.equal(status.termination_confirmed, false);
+  assert.deepEqual(engine.events, ['gpu-inspect', 'gpu-capacity']);
+  assert.deepEqual(engine.started, ['cpu', 'driver-cpu']);
+  assert.equal(engine.containers.size, 0);
+  assert.deepEqual(engine.released, [false]);
+  const [reservation] = server.jobManager.running.values();
+  assert.equal(reservation.resource, 'gpu');
+  assert.equal(reservation.status, 'quarantined');
+  await shutdown;
 });
 
 test('queued fixture keeps the shared slot after an unconfirmed Docker mutation', { skip: process.platform !== 'win32' }, async () => {
