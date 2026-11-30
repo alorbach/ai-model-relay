@@ -9,7 +9,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { runBounded, cleanupNamed, daemonMutationUncertain } = require('./remotion-d3d12-runtime');
 const { acquireMaintenanceLock } = require('./remotion-d3d12-lock');
-const { D3D12_QUEUE_EVIDENCE, D3D12_CAPACITY_TIMING } = require('./remotion-probe-config');
+const { D3D12_QUEUE_EVIDENCE, D3D12_CAPACITY_TIMING, projectD3D12RendererCheck } = require('./remotion-probe-config');
 
 const IMAGE = 'sha256:90103e6dcd76f1540bc29df037e66cf28bdff97e2bd6556446a405b5dcbd60c3';
 const ADAPTER = 'NVIDIA GeForce RTX 3060';
@@ -26,7 +26,7 @@ const DOCKER = path.win32.join(PROGRAM_FILES, 'Docker', 'Docker', 'resources', '
 const HOST = 'npipe:////./pipe/dockerDesktopLinuxEngine';
 const DXG = '/dev/dxg';
 const SOURCE = path.resolve(__dirname, '../sandbox/remotion-d3d12/probe.cjs');
-const WORKER_SHA = 'f753355b016d455a9aced6950a9b076b382bb3401ca9e121f6ea707b348c3ea5';
+const WORKER_SHA = '010d18008fdf4e929be9bbdbcd3f8f93ff17490406ce1df3ee434c96e9c6bc68';
 const DRIVER_IMAGE = 'sha256:a466b32897ab54bdd3af50b0d962fdbbdfe5f0728ab8da096ed7dcf9b5ecfeb4';
 const SYSTEM = 'C:\\Windows\\System32';
 const WSL = path.join(SYSTEM, 'wsl.exe');
@@ -355,6 +355,7 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
         throw new Error('Insufficient reported VRAM or high NVIDIA utilization');
       }
       assert.ok(maintenanceLock?.held, 'maintenance lock helper exited before worker start');
+      report.renderer_check = { stage: 'docker_worker', outcome: 'error' };
     }
     const original = (await docker(['container', 'start', '--attach', ...(interactive ? ['--interactive'] : []), id], { input, timeout })).stdout;
     const inspectionAfter = await inspect(id);
@@ -408,6 +409,7 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
     if (gpu) {
       const { media, ...checks } = await runWorker('gpu', 'probe()', true, undefined, 180000, DRIVER_IMAGE);
       report.gpu = checks;
+      report.renderer_check = projectD3D12RendererCheck(checks.renderer_check);
       if (checks.accepted !== true) {
         report.failure_code = 'remotion_gpu_unavailable';
         throw new Error(checks.failure || 'hardware-webgl-required');
@@ -468,6 +470,7 @@ async function runQueuedD3D12Probe(image, session, { executeCommand, takeLock } 
   return {
     ...D3D12_QUEUE_EVIDENCE,
     capacity_check: report.capacity_check,
+    renderer_check: report.renderer_check,
     success: report.hardware_acceptance,
     code: report.failure_code,
     termination_confirmed: Object.values(report.cleanup).every(Boolean),

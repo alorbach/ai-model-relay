@@ -1,7 +1,7 @@
 'use strict';
 
 const { JobManager } = require('./job-manager');
-const { D3D12_QUEUE_EVIDENCE, D3D12_CAPACITY_REASONS, D3D12_CAPACITY_TIMING } = require('./remotion-probe-config');
+const { D3D12_QUEUE_EVIDENCE, D3D12_CAPACITY_REASONS, D3D12_CAPACITY_TIMING, projectD3D12RendererCheck } = require('./remotion-probe-config');
 
 // Internal fixtures only. Adding another acceptance test requires a code change.
 // The trusted runner implements this fixture; there is no command/path/upload API.
@@ -122,9 +122,11 @@ function createStartupRemotionProbe({ jobManager, enabled, d3d12 = false, imageI
 	let status = Object.freeze({ ...base, outcome: enabled ? 'waiting_for_startup' : 'disabled', termination_confirmed: null });
 	let attempt, handle, closing = false, began = false;
 	let capacityCheck = null;
+	let rendererCheck = null;
 	const deadline = new AbortController();
 	const record = (outcome, termination_confirmed, elapsed_ms) => {
-		status = Object.freeze({ ...base, outcome, termination_confirmed, elapsed_ms, ...(capacityCheck ? { capacity_check: capacityCheck } : {}) });
+		status = Object.freeze({ ...base, outcome, termination_confirmed, elapsed_ms,
+			...(capacityCheck ? { capacity_check: capacityCheck } : {}), ...(rendererCheck ? { renderer_check: rendererCheck } : {}) });
 		try { report?.(status); } catch { /* Diagnostics do not own the reservation. */ }
 		return status;
 	};
@@ -151,7 +153,10 @@ function createStartupRemotionProbe({ jobManager, enabled, d3d12 = false, imageI
 				try {
 					const result = await Promise.race([runProbe(imageId, session), expired]);
 					const confirmed = result?.termination_confirmed === true;
-					if (d3d12) capacityCheck = d3d12CapacityEvidence(result?.capacity_check);
+					if (d3d12) {
+						capacityCheck = d3d12CapacityEvidence(result?.capacity_check);
+						rendererCheck = projectD3D12RendererCheck(result?.renderer_check);
+					}
 					return {
 						success: confirmed && result?.success === true && !signal.aborted,
 						termination_confirmed: confirmed,

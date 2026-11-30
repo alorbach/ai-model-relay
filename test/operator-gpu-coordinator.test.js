@@ -159,13 +159,17 @@ const coordinator = (jobManager, runFixture = () => done) => new OperatorGpuCoor
 		assert.strictEqual(job.requireTerminationConfirmation, true);
 		assert.throws(() => coordinator(manager).submit(TEST), { code: 'operator_gpu_busy' });
 		resolve({ success: false, code: 'remotion_gpu_capacity_unverified', termination_confirmed: true,
-			capacity_check: { reason: 'parse', samples: 1, elapsed_ms: 20, raw_output: 'private file and adapter data' } });
+			capacity_check: { reason: 'parse', samples: 1, elapsed_ms: 20, raw_output: 'private file and adapter data' },
+			renderer_check: { stage: 'pre_render', outcome: 'error', raw_output: 'private URL',
+				before: { step: 'cdp_command_line', cdp: 'other_nvidia', flags: 'host-only raw flags' } } });
 		const evidence = await attempt;
 		assert.strictEqual(evidence.test, 'remotion-d3d12-webgl');
 		assert.strictEqual(evidence.outcome, 'gpu_capacity_unverified');
 		assert.strictEqual(evidence.execution_scope, 'relay_queue_shared_gpu');
 		assert.strictEqual(evidence.host_exclusivity, 'unverified');
 		assert.deepStrictEqual(evidence.capacity_check, { reason: 'parse', samples: 1, elapsed_ms: 20 });
+		assert.deepStrictEqual(evidence.renderer_check, { stage: 'pre_render', outcome: 'error',
+			before: { step: 'cdp_command_line', cdp: 'other_nvidia' } });
 		assert.strictEqual(evidence.publication_approved, false);
 		assert.strictEqual(manager.running.size, 0);
 		await probe.close();

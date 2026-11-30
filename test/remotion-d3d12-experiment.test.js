@@ -16,7 +16,7 @@ const { JobManager } = require('../src/job-manager');
 const { createServer } = require('../src/server');
 const { runBounded, cleanupNamed } = require('../src/remotion-d3d12-runtime');
 const { acquireMaintenanceLock } = require('../src/remotion-d3d12-lock');
-const { accepted, verifyPixels, IMAGE, DRIVER_PINS } = require('../sandbox/remotion-d3d12/probe.cjs');
+const { accepted, verifyBrowser, verifyPixels, IMAGE, DRIVER_PINS } = require('../sandbox/remotion-d3d12/probe.cjs');
 
 test('hardware acceptance requires NVIDIA D3D12 in both WebGL contexts and browser CDP', () => {
   const hardware = 'ANGLE (Microsoft Corporation, D3D12 (NVIDIA GeForce RTX 3060), OpenGL 4.5)';
@@ -33,6 +33,50 @@ test('hardware acceptance requires NVIDIA D3D12 in both WebGL contexts and brows
   assert.equal(accepted({ ...probe, features: { ...probe.features, webgl2: 'disabled_software' } }), false);
   assert.equal(accepted({ ...probe, flags: [...probe.flags, '--enable-unsafe-swiftshader'] }), false);
   assert.equal(accepted({ ...probe, flags: [...probe.flags, '--use-angle=swiftshader'] }), false);
+});
+
+test('browser diagnostics capture CDP before WebGL and identify an interrupted observation stage', async () => {
+  const events = [];
+  const flags = ['--use-gl=angle', '--use-angle=gl-egl', '--ozone-platform=headless', '--disable-software-rasterizer',
+    '--user-data-dir=/private/file'];
+  const browser = {
+    connection: {
+      async send(method) {
+        events.push(method);
+        if (method === 'SystemInfo.getInfo') {
+          return { value: { gpu: { auxAttributes: { glRenderer: 'ANGLE (Mesa llvmpipe, /private/file)' },
+            featureStatus: { webgl: 'enabled', webgl2: 'disabled_software' } } } };
+        }
+        return { value: { arguments: flags } };
+      },
+    },
+    async newPage() {
+      events.push('open');
+      return {
+        async evaluate() {
+          events.push('webgl');
+          return { webgl: 'unidentified /private/file', webgl2: null, gl1: true, gl2: false, pixel: null };
+        },
+        async close() { events.push('close'); },
+      };
+    },
+  };
+  const diagnostics = {};
+  const browserEvidence = await verifyBrowser(browser, diagnostics);
+  assert.equal(accepted(browserEvidence), false);
+  assert.deepEqual(events, ['SystemInfo.getInfo', 'Browser.getBrowserCommandLine', 'open', 'webgl', 'close']);
+  assert.deepEqual(diagnostics, { step: 'complete', cdp: 'llvmpipe', webgl_feature: 'enabled', webgl2_feature: 'software',
+    flags: 'expected', webgl: 'other', webgl2: 'context_unavailable', readback: 'unavailable' });
+
+  const interrupted = {};
+  const before = browser.connection.send;
+  browser.connection.send = method => {
+    if (method === 'Browser.getBrowserCommandLine') throw new Error('test-only private details');
+    return before(method);
+  };
+  browser.newPage = () => assert.fail('WebGL must not be reported when its prerequisite failed');
+  await assert.rejects(verifyBrowser(browser, interrupted), /test-only/);
+  assert.deepEqual(interrupted, { step: 'cdp_command_line', cdp: 'llvmpipe', webgl_feature: 'enabled', webgl2_feature: 'software' });
 });
 
 test('GPU command adds only the fixed read-write device and no host mounts', () => {
@@ -168,7 +212,8 @@ test('Windows PowerShell correctly identifies packaged and source Relay processe
   assert.deepEqual(JSON.parse(result.stdout.toString('utf8')), { relay_candidates: 2, default_port_listeners: 1 });
 });
 
-function fakeEngine({ foreignMount = false, foreignCollision = false, unverifiedImage = false, interrupt, gpuStatus, gpuOutput, lateGpuSample = false } = {}) {
+function fakeEngine({ foreignMount = false, foreignCollision = false, unverifiedImage = false, interrupt, gpuStatus, gpuOutput,
+  lateGpuSample = false, gpuChecks } = {}) {
   const containers = new Map(), started = [], released = [], events = [], capacityTimeouts = [];
   const outsideId = 'f'.repeat(64);
   const media = Buffer.alloc(40, 31);
@@ -260,7 +305,7 @@ function fakeEngine({ foreignMount = false, foreignCollision = false, unverified
         }
         record.State = { Status: 'exited', ExitCode: 0, Running: false, OOMKilled: false };
         if (record.Name.endsWith('-driver-cpu')) return reply(DRIVER_PINS);
-        if (role === 'gpu') return reply({ accepted: true, media: media.toString('base64') });
+        if (role === 'gpu') return reply(gpuChecks ?? { accepted: true, media: media.toString('base64') });
         if (role === 'verify') {
           assert.deepEqual(options.input, media);
           return reply({ sha256: createHash('sha256').update(media).digest('hex'), frames: 30 });
@@ -377,6 +422,27 @@ test('queued fixture retries a short load peak while keeping the GPU queue reser
   assert.equal(status.capacity_check.reason, 'sufficient');
   assert.equal(status.capacity_check.samples, 2);
   assert.deepEqual(engine.events, ['gpu-inspect', 'gpu-capacity', 'gpu-capacity', 'gpu-start']);
+});
+
+test('queued fixture projects only categorized renderer evidence on hardware refusal', { skip: process.platform !== 'win32' }, async () => {
+  const privateValue = 'https://private.invalid/local-file-and-device-id';
+  const engine = fakeEngine({ gpuChecks: {
+    accepted: false, failure: privateValue,
+    renderer_check: { stage: 'pre_render', outcome: 'rejected', raw_output: privateValue,
+      before: { step: 'complete', cdp: 'llvmpipe', webgl: privateValue, webgl2: 'context_unavailable',
+        flags: 'expected', readback: 'unavailable', hardware_address: privateValue },
+      after: { step: privateValue, cdp: 'nvidia_d3d12' } },
+  } });
+  const { status } = await queuedFixture(engine);
+  assert.equal(status.outcome, 'hardware_unavailable');
+  assert.equal(status.termination_confirmed, true);
+  assert.equal(status.publication_approved, false);
+  assert.deepEqual(status.renderer_check, { stage: 'pre_render', outcome: 'rejected', before: { step: 'complete',
+    cdp: 'llvmpipe', webgl2: 'context_unavailable', flags: 'expected', readback: 'unavailable' } });
+  assert.ok(!JSON.stringify(status).includes(privateValue));
+  assert.deepEqual(engine.started, ['cpu', 'driver-cpu', 'gpu']);
+  assert.deepEqual(engine.released, [true]);
+  assert.equal(engine.containers.size, 0);
 });
 
 test('queued fixture stops after the bounded capacity window if load or VRAM remain insufficient', { skip: process.platform !== 'win32' }, async () => {

@@ -25,6 +25,23 @@ function hardwareRenderer(value) {
     !/swiftshader|llvmpipe|softpipe|software|lavapipe|microsoft basic|\bwarp\b|\bsubzero\b/i.test(value);
 }
 
+function rendererCategory(value) {
+  if (typeof value !== 'string' || !value || value.length > 512) return 'unavailable';
+  if (hardwareRenderer(value)) return 'nvidia_d3d12';
+  if (/swiftshader|\bsubzero\b/i.test(value)) return 'swiftshader';
+  if (/llvmpipe/i.test(value)) return 'llvmpipe';
+  if (/softpipe|software|lavapipe|microsoft basic|\bwarp\b/i.test(value)) return 'software';
+  if (/\b(?:d3d12|direct3d12)\b/i.test(value)) return 'other_d3d12';
+  return /nvidia/i.test(value) ? 'other_nvidia' : 'other';
+}
+
+function featureCategory(value) {
+  if (typeof value !== 'string' || !value || value.length > 64) return 'unavailable';
+  if (value === 'enabled') return 'enabled';
+  if (/software/i.test(value)) return 'software';
+  return /^(disabled|unavailable)(_|$)/.test(value) ? 'disabled' : 'other';
+}
+
 function workerBoundary(gpu, driverImage = gpu) {
   assert.equal(process.getuid(), 10001);
   assert.equal(process.getgid(), 10001);
@@ -52,14 +69,26 @@ function workerBoundary(gpu, driverImage = gpu) {
   return DRIVER_PINS;
 }
 
-async function verifyBrowser(browser) {
+async function verifyBrowser(browser, diagnostics) {
+  diagnostics.step = 'cdp_gpu';
   const info = (await browser.connection.send('SystemInfo.getInfo')).value?.gpu;
-  const args = (await browser.connection.send('Browser.getBrowserCommandLine')).value?.arguments || [];
-  const flags = args.filter(arg => /^--(?:use-gl|use-angle|ozone-platform|enable-gpu|disable-software-rasterizer|enable-unsafe-swiftshader|no-sandbox)(?:=|$)/.test(arg));
+  const cdp = info?.auxAttributes?.glRenderer || null;
+  const features = info?.featureStatus || null;
+  diagnostics.cdp = rendererCategory(cdp);
+  diagnostics.webgl_feature = featureCategory(features?.webgl);
+  diagnostics.webgl2_feature = featureCategory(features?.webgl2);
+  diagnostics.step = 'cdp_command_line';
+  const args = (await browser.connection.send('Browser.getBrowserCommandLine')).value?.arguments;
+  const flags = Array.isArray(args) ? args.filter(arg => typeof arg === 'string' &&
+    /^--(?:use-gl|use-angle|ozone-platform|enable-gpu|disable-software-rasterizer|enable-unsafe-swiftshader|no-sandbox)(?:=|$)/.test(arg)) : [];
+  diagnostics.flags = !Array.isArray(args) ? 'unavailable' : hardwareFlags(flags) ? 'expected' : 'unexpected';
+  diagnostics.step = 'page_open';
   const page = await browser.newPage({ context: () => null, logLevel: 'error', indent: false,
     pageIndex: 0, onBrowserLog: null, onLog: () => {} });
+  let webgl;
   try {
-    const webgl = await page.evaluate(() => {
+    diagnostics.step = 'webgl';
+    webgl = await page.evaluate(() => {
       const settings = { failIfMajorPerformanceCaveat: true };
       const gl1 = document.createElement('canvas').getContext('webgl', settings);
       const gl2 = document.createElement('canvas').getContext('webgl2', settings);
@@ -67,26 +96,38 @@ async function verifyBrowser(browser) {
         const extension = gl?.getExtension('WEBGL_debug_renderer_info');
         return extension ? gl.getParameter(extension.UNMASKED_RENDERER_WEBGL) : null;
       };
-      if (!gl2) return { webgl: renderer(gl1), webgl2: null, pixel: null };
+      if (!gl2) return { webgl: renderer(gl1), webgl2: null, gl1: !!gl1, gl2: false, pixel: null };
       gl2.clearColor(1, 0, 0, 1);
       gl2.clear(gl2.COLOR_BUFFER_BIT);
       const pixel = new Uint8Array(4);
       gl2.readPixels(0, 0, 1, 1, gl2.RGBA, gl2.UNSIGNED_BYTE, pixel);
-      return { webgl: renderer(gl1), webgl2: renderer(gl2), pixel: gl2.getError() === gl2.NO_ERROR ? [...pixel] : null };
+      return { webgl: renderer(gl1), webgl2: renderer(gl2), gl1: !!gl1, gl2: true, pixel: gl2.getError() === gl2.NO_ERROR ? [...pixel] : null };
     });
-    return { ...webgl, cdp: info?.auxAttributes?.glRenderer || null, features: info?.featureStatus || null, flags };
+    diagnostics.webgl = webgl.gl1 ? rendererCategory(webgl.webgl) : 'context_unavailable';
+    diagnostics.webgl2 = webgl.gl2 ? rendererCategory(webgl.webgl2) : 'context_unavailable';
+    diagnostics.readback = !Array.isArray(webgl.pixel) ? 'unavailable' : readbackPassed(webgl.pixel) ? 'passed' : 'mismatch';
+    diagnostics.step = 'page_close';
   } finally {
     await page.close();
   }
+  diagnostics.step = 'complete';
+  return { ...webgl, cdp, features, flags };
+}
+
+function hardwareFlags(flags) {
+  return ['--use-gl=angle', '--use-angle=gl-egl', '--ozone-platform=headless', '--disable-software-rasterizer'].every(flag => flags.includes(flag)) &&
+    flags.filter(flag => /^--use-(gl|angle)=/.test(flag)).length === 2 &&
+    !flags.some(flag => flag.startsWith('--enable-unsafe-swiftshader'));
+}
+
+function readbackPassed(pixel) {
+  return JSON.stringify(pixel) === '[255,0,0,255]';
 }
 
 function accepted(value) {
   return [value.webgl, value.webgl2, value.cdp].every(hardwareRenderer) &&
     value.features?.webgl === 'enabled' && value.features?.webgl2 === 'enabled' &&
-    JSON.stringify(value.pixel) === '[255,0,0,255]' &&
-    ['--use-gl=angle', '--use-angle=gl-egl', '--ozone-platform=headless', '--disable-software-rasterizer'].every(flag => value.flags.includes(flag)) &&
-    value.flags.filter(flag => /^--use-(gl|angle)=/.test(flag)).length === 2 &&
-    !value.flags.some(flag => flag.startsWith('--enable-unsafe-swiftshader'));
+    readbackPassed(value.pixel) && hardwareFlags(value.flags);
 }
 
 const fixture = `
@@ -110,22 +151,28 @@ registerRoot(() => <Composition id="D3D12Fixture" component={Scene} width={128} 
 `;
 
 async function probe() {
-  const libraries = workerBoundary(true);
-  const load = createRequire('/opt/relay/package.json');
-  const { openBrowser, selectComposition, renderMedia } = load('@remotion/renderer');
-  const { bundle } = load('@remotion/bundler');
-  const { CHROMIUM, chromiumOptions } = load('./gpu.cjs');
-  const report = { libraries, fixture_sha256: hash(fixture), accepted: false };
+  const diagnostics = { stage: 'worker_boundary', outcome: 'error' };
+  const report = { fixture_sha256: hash(fixture), accepted: false, renderer_check: diagnostics };
   let browser;
-  let stage = 'open-browser';
   try {
+    const libraries = workerBoundary(true);
+    report.libraries = libraries;
+    diagnostics.stage = 'load_browser';
+    const load = createRequire('/opt/relay/package.json');
+    const { openBrowser, selectComposition, renderMedia } = load('@remotion/renderer');
+    const { bundle } = load('@remotion/bundler');
+    const { CHROMIUM, chromiumOptions } = load('./gpu.cjs');
+    diagnostics.stage = 'open_browser';
     browser = await openBrowser('chrome', { browserExecutable: CHROMIUM, chromeMode: 'chrome-for-testing', logLevel: 'error',
       chromiumOptions: { ...chromiumOptions, flags: { ...chromiumOptions.flags, 'ozone-platform': 'headless', 'enable-gpu': true } } });
-    stage = 'pre-render-webgl';
-    report.before = await verifyBrowser(browser);
-    if (!accepted(report.before)) return { ...report, failure: 'hardware-webgl-required' };
+    diagnostics.stage = 'pre_render';
+    diagnostics.before = {};
+    if (!accepted(await verifyBrowser(browser, diagnostics.before))) {
+      diagnostics.outcome = 'rejected';
+      throw new Error('hardware-webgl-required');
+    }
 
-    stage = 'render';
+    diagnostics.stage = 'render';
     fs.mkdirSync('/tmp/fixture/public', { recursive: true });
     fs.symlinkSync('/opt/relay/node_modules', '/tmp/fixture/node_modules');
     fs.writeFileSync('/tmp/fixture/index.tsx', fixture);
@@ -136,19 +183,36 @@ async function probe() {
     await renderMedia({ composition, serveUrl, puppeteerInstance: browser, outputLocation: '/tmp/fixture.mp4',
       codec: 'h264', pixelFormat: 'yuv420p', concurrency: 1, offthreadVideoThreads: 1, logLevel: 'error', timeoutInMilliseconds: 30000 });
 
-    stage = 'post-render-webgl';
-    report.after = await verifyBrowser(browser);
-    assert.ok(accepted(report.after));
+    diagnostics.stage = 'post_render';
+    diagnostics.after = {};
+    if (!accepted(await verifyBrowser(browser, diagnostics.after))) {
+      diagnostics.outcome = 'rejected';
+      throw new Error('hardware-webgl-required');
+    }
+    diagnostics.stage = 'verify_worker_output';
     assert.deepEqual(workerBoundary(true), libraries);
     const size = fs.statSync('/tmp/fixture.mp4').size;
     assert.ok(size >= 32 && size <= MAX_VIDEO);
     const bytes = fs.readFileSync('/tmp/fixture.mp4');
-    return { ...report, accepted: true, media: bytes.toString('base64') };
-  } catch (error) {
-    return { ...report, failure: stage, diagnostic: String(error.message).slice(0, 1500) };
-  } finally {
-    if (browser) await browser.close({ silent: true });
+    report.media = bytes.toString('base64');
+    report.accepted = true;
+    diagnostics.stage = 'complete';
+    diagnostics.outcome = 'passed';
+  } catch {
+    report.failure = diagnostics.outcome === 'rejected' ? 'hardware-webgl-required' : diagnostics.stage;
   }
+  if (browser) {
+    try {
+      await browser.close({ silent: true });
+    } catch {
+      diagnostics.stage = 'close_browser';
+      diagnostics.outcome = 'error';
+      delete report.media;
+      report.accepted = false;
+      report.failure = diagnostics.stage;
+    }
+  }
+  return report;
 }
 
 function verifyVideo() {
@@ -195,4 +259,4 @@ function verifyPixels(rgb) {
   return samples;
 }
 
-module.exports = { IMAGE, ADAPTER, DRIVER_FILES, DRIVER_PINS, MAX_VIDEO, accepted, hardwareRenderer, workerBoundary, probe, verifyVideo, verifyPixels };
+module.exports = { IMAGE, ADAPTER, DRIVER_FILES, DRIVER_PINS, MAX_VIDEO, accepted, hardwareRenderer, workerBoundary, probe, verifyBrowser, verifyVideo, verifyPixels };
