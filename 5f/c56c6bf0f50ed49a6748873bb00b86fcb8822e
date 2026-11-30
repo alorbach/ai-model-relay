@@ -1,0 +1,24 @@
+test/packaged-server.test.js
+  s_a693de8e77e04c::t_c51fe56bacf0b5 9,50,56-57,64
+  s_a693de8e77e04c::t_54ed0a9dafa5e8 1-8,10-49,51-55,58-63,65-70
+.github/workflows/release.yml
+  s_a693de8e77e04c::t_54ed0a9dafa5e8 98-100
+package.json
+  s_a693de8e77e04c::t_54ed0a9dafa5e8 16,34-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5fc56c6bf0f50ed49a6748873bb00b86fcb8822e",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
