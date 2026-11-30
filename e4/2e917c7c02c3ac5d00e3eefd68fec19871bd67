@@ -1,0 +1,52 @@
+docs/remotion-operator-probe-image.json
+  s_a693de8e77e04c::t_c4d2681b89dd52 1-22
+test/remotion-server-integration.test.js
+  s_a693de8e77e04c::t_3f2906b053706e 9-10,47,51,57-60,63,65-70,76-77,82-83,87,105,158-159,161-179,181-197,254-255,259,269-271
+  s_a693de8e77e04c::t_c4d2681b89dd52 180
+  s_a693de8e77e04c::t_be2e930d2f6832 198-224
+  s_a693de8e77e04c::t_40e01cb782cf6b 71-75,78-81,160
+src/operator-gpu-coordinator.js
+  s_a693de8e77e04c::t_07e655dcaf8b8c 51,99,102-103,105-112,116,118-120,122,124-144,151-152,154-185
+  s_a693de8e77e04c::t_be2e930d2f6832 31-33,121,145-148
+  s_a693de8e77e04c::t_6980cafce2911a 100-101,104,113-115,117,123,149-150,153,188
+  s_a693de8e77e04c::t_c4d2681b89dd52 16-18
+  s_b114b2d4d5a26d::t_ce7dc492ce8172 186-187
+src/server.js
+  s_a693de8e77e04c::t_6980cafce2911a 20,1824-1825
+  s_a693de8e77e04c::t_29a1dbc945ab1a 19,1822-1823,1826-1833,1870,1877,1910,1922-1923
+test/operator-gpu-coordinator.test.js
+  s_a693de8e77e04c::t_efdfbc7e1a31cc 5,146-190
+scripts/prepare-remotion-operator-probe-image.js
+  s_a693de8e77e04c::t_7423ba514a9fb6 1-92
+docs/remotion-operator-probe.md
+  s_a693de8e77e04c::t_be2e930d2f6832 1-42
+src/render-remotion-sandbox.js
+  s_a693de8e77e04c::t_db9b6caf781c1a 41-43,52-60,65-66,167-168,171-174
+  s_a693de8e77e04c::t_40e01cb782cf6b 44-51,61-64
+  s_a693de8e77e04c::t_5b8877968b0463 79,102-103,113,115,154-156,161-163,169,175-176,181,186,205-217
+  s_a693de8e77e04c::t_1fa94141160309 218-219
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e42e917c7c02c3ac5d00e3eefd68fec19871bd67",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    },
+    "s_b114b2d4d5a26d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b2293769-1e46-4a73-af73-2061d2dd1817",
+        "model": "unknown"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
