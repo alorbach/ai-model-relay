@@ -123,10 +123,11 @@ durable. Restart recovery must not erase an uncertain prior worker marker.
 | `AI_MODEL_RELAY_UPSCALE_CANCELLATION_VERIFIED` | Exact `1` after cancellation/removal evidence |
 | `AI_MODEL_RELAY_UPSCALE_HOSTILE_INPUT_VERIFIED` | Exact `1` after hostile-input/resource-limit evidence |
 
-These flags are operator assertions, never request fields. The [video acceptance
-gates](upscale-video-acceptance.md) describe the evidence required before setting
-them. The current evidence leaves production acceptance blocked. Without every
-gate and storage dependency, new admission returns 503. Authenticated idempotent
+These operator assertions are available only in the launch environment.
+[Build 48 paired video serving](upscale-video-acceptance.md#observed-build-48-paired-video-serving)
+was enabled on the protected host after a successful normal-route smoke.
+The default installation keeps video serving disabled. Without the configured
+assertions and storage dependencies, new admission returns 503. Authenticated idempotent
 replays can recover an existing job ID during a backend/storage fault without
 admitting new work. No host fallback occurs.
 

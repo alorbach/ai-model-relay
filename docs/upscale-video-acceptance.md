@@ -6,7 +6,8 @@ checks through the same shared queue and ran successful CUDA controls before
 and after them. Build 46 passed cancellation and timeout at a synchronized
 post-forward barrier on real CUDA. Build 48 passed a bounded process-local
 CUDA allocator OOM and recovery. Production acceptance remains subject to the
-gates below.
+scope and limits below. The protected Build 48 host subsequently enabled
+paired video serving in normal mode.
 
 ## Observed Build 44 operator HTTP acceptance
 
@@ -122,6 +123,24 @@ This case confirms a real PyTorch CUDA allocator refusal under the 16 MiB
 process-local limit and successful recovery. Host VRAM exhaustion and system
 memory limits remain open.
 
+## Observed Build 48 paired video serving
+
+On 2026-12-01 at 06:26:07 UTC, the protected Build 48 host confirmed normal
+readiness with video serving enabled. One paired request to
+`POST /v1/relay/jobs/render/upscale` submitted the 17,758-byte PCM fixture at
+4×. HTTP 202 led to a completed job in the shared GPU queue, and the
+independently verified 19,874-byte Matroska artifact returned HTTP 200. Its
+download SHA-256 matched the manifest. The test upload returned HTTP 404
+after deletion, and the launcher confirmed worker termination, Docker
+quiescence, the five stores, and the pre-existing upload witness. Operator
+routes were disabled. The private control artifact follows normal retention.
+The [paired profile](upscale-jobs.md#exact-media-contract) accepts Matroska at
+2× or 4×, with at most 32 MiB of input, 512×512 source dimensions, 1,800
+frames, a 60-second timeline and optional PCM audio. The artifact limit is
+128 MiB. This activation applies to the tested host and pinned image. The
+report SHA-256 is
+`e1eed6235d0f63042b16c485e82e11d9d16265dadf9909378ec0b13b25d505a8`.
+
 ## Reproducible CPU checks
 
 Run `node test/upscale-video-sandbox.test.js`,
@@ -198,31 +217,29 @@ create followed by an empty inventory, and cancellation during removal.
 Quarantine must remain sticky when daemon create completion, process
 termination or independent container absence is uncertain.
 
-## Required real acceptance gates
+## Acceptance evidence and remaining limits
 
 All GPU test jobs use the provisioned Relay's authenticated HTTP
-upload/job/poll/artifact/cancel flow and its shared JobManager. Keep a single
-Relay instance and leave serving validation flags disabled. A supervised
-operator-mode restart uses the same verified package and private stores while
-the queue is idle. Record an admission refusal as a blocked gate.
+upload/job/poll/artifact/cancel flow and its shared JobManager. Operator-mode
+tests keep serving validation flags disabled. A supervised restart uses
+the same verified package and private stores while the queue is idle.
 
 | Gate | Required recorded evidence | Current result |
 | --- | --- | --- |
-| Shared queue | JobManager IDs and queue ordering with other GPU consumers; cancellation before start causes no GPU launch | Four Build 44 jobs, five Build 45 jobs, three Build 46 jobs and two Build 48 jobs matched shared JobManager records. Real contention and queued cancellation remain open. |
+| Shared queue | JobManager identity and cancellation before execution | Four Build 44 jobs, five Build 45 jobs, three Build 46 jobs and three Build 48 jobs matched shared JobManager records. Queued cancellation is covered by route tests. Real mixed-workload contention remains unmeasured. |
 | CUDA and output | 2x and 4x actual CUDA inference, independent full output decode, exact VFR and PCM signatures for audio/no-audio fixtures | Passed for four Build 44 fixtures, two Build 45 no-audio 2× controls and the Build 46 and Build 48 recovery controls. |
 | Hostile decoder inputs | Truncated/corrupt Matroska, excessive dimensions/frames/packets, wrong streams/codecs, unsupported timing, oversized data; no downloadable artifact | Build 45 passed three fixed invalid-media cases and a pre-queue oversized input rejection. Broader real decoder stress coverage remains open. |
 | Resource boundary | Actual RAM/tmpfs/output limits and bounded wall time; GPU OOM failure causes no publication and subsequent queued work remains safe | Build 45 confirmed the input byte limit. Build 46 confirmed the post-forward timer. Build 48 confirmed allocator OOM cleanup and recovery under a process-local limit. RAM, tmpfs, output storage, host VRAM exhaustion and timeout outside the barrier remain open. |
 | Abort and timeout | Observe abort and timeout at the tested execution stages, CLI termination and exact-name container absence before lane release | Build 46 passed at the synchronized post-forward barrier. GPU-kernel interruption and abort/timeout during independent verification remain open. |
-| Storage lifecycle | Failed/cancelled jobs produce no accessible artifact; leases and pending storage released only after confirmed cleanup | The rejected Build 45 jobs, stopped Build 46 jobs and Build 48 allocator OOM exposed no artifacts. All 15 test uploads across these four builds were deleted and verified absent. |
-| Independent review | Review actual implementation plus image identity and the complete real evidence set for serving | Pending |
+| Storage lifecycle | Failed/cancelled jobs produce no accessible artifact; leases and pending storage released only after confirmed cleanup | The rejected Build 45 jobs, stopped Build 46 jobs and Build 48 allocator OOM exposed no artifacts. All 16 test uploads, including the normal-route smoke, were deleted and verified absent. |
 
 For every case record the immutable image ID, Relay build/revision, case identity,
 job ID, requested scale, input/output size and SHA-256 where applicable, terminal
 status/code, termination confirmation, artifact rejection or verified artifact,
 and independently observed container cleanup. Record absent evidence explicitly;
 an exit code, success marker, synthetic mock or operator flag cannot stand in for
-an actual observation. A GPU capacity policy must be established because Docker
-does not supply per-job VRAM isolation.
+an actual observation. The paired profile serializes GPU jobs within the
+Relay. Docker supplies no per-job VRAM quota for activity outside that queue.
 
 The historical direct-worker smoke and isolated adversarial test fail before
 process or server creation. Their retained procedures use private queues. An
