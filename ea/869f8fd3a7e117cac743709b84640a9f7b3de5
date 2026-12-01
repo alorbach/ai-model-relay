@@ -1,0 +1,20 @@
+docs/upscale-video-acceptance.md
+  s_a693de8e77e04c::t_2f5a807824695d 188,284
+  s_a693de8e77e04c::t_9a04322d4e438d 6-8,66-95,175-179,183-184,186-187,189,239-241,273-283,288-290
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ea869f8fd3a7e117cac743709b84640a9f7b3de5",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
