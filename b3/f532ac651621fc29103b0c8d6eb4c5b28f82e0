@@ -1,0 +1,25 @@
+src/upscale-image-routes.js
+  s_a693de8e77e04c::t_2fcde2f5f02523 7,213
+test/upscale-image-server.test.js
+  s_a693de8e77e04c::t_652813a2480913 133-134,141,163
+test/upscale-image-routes.test.js
+  s_a693de8e77e04c::t_652813a2480913 8,126-143
+src/upscale-image-models.js
+  s_a693de8e77e04c::t_2fcde2f5f02523 29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b3f532ac651621fc29103b0c8d6eb4c5b28f82e0",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
