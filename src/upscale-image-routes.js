@@ -4,8 +4,10 @@ const crypto = require('crypto');
 const { JobManager } = require('./job-manager');
 const { createUpscaleImageSandbox, validateImageUpscalePayload, IMAGE_ID, WORKER_SHA256, MODELS, PROFILES, LIMITS } = require('./upscale-image-sandbox');
 const { imageModelAdmission, savedRestrictedUseAcknowledgement } = require('./upscale-image-consent');
+const { OPERATOR_IMAGE_UPSCALE_PATH, createOperatorImageUpscaleContext } = require('./upscale-image-e2e');
 const SUBMIT = '/v1/relay/jobs/upscale', CANCEL = SUBMIT + '/cancel';
 const ARTIFACT = /^\/v1\/relay\/jobs\/([^/]+)\/artifact$/;
+const OPERATOR_ARTIFACT = new RegExp(`^${OPERATOR_IMAGE_UPSCALE_PATH}/([^/]+)/artifact$`);
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 function imageUpscaleConfigFromEnv(env = process.env) {
   return { enforceSandbox: env.AI_MODEL_RELAY_IMAGE_UPSCALE_ENFORCE_SANDBOX === '1',
@@ -20,8 +22,12 @@ function decodePayload(value) {
     const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')); return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
   } catch { return null; }
 }
-function createUpscaleImageRoutes({ config = {}, jobManager, security, requirePairing, getDefaultModel = () => '', onChanged = () => {}, sandbox = createUpscaleImageSandbox(config) }) {
-  const enforced = config.enforceSandbox === true;
+function createImageRoutes({ config = {}, jobManager, security, requirePairing, getDefaultModel = () => '', onChanged = () => {}, sandbox = createUpscaleImageSandbox(config) }, operator) {
+  const enforced = operator ? operator.enabled : config.enforceSandbox === true;
+  const submitPath = operator ? OPERATOR_IMAGE_UPSCALE_PATH : SUBMIT;
+  const cancelPath = operator ? `${submitPath}/cancel` : CANCEL;
+  const artifactPath = requestId => operator ? `${submitPath}/${encodeURIComponent(requestId)}/artifact` : `/v1/relay/jobs/${encodeURIComponent(requestId)}/artifact`;
+  const operatorPath = value => value === submitPath || value.startsWith(`${submitPath}/`);
   const evidence = Object.freeze({ ...config.validationEvidence }), imageId = config.imageId, enabled = config.enabled === true;
   const jobs = new Map(), operations = new Set(), uploads = new Set();
   const retentionMs = 15 * 60 * 1000, maximumArtifacts = 256 * 1024 ** 2;
@@ -32,16 +38,18 @@ function createUpscaleImageRoutes({ config = {}, jobManager, security, requirePa
       artifactBytes -= job.bytes?.length || 0; jobs.delete(key);
     }
   }
+  // A quarantine from any coordinator blocks new GPU admission.
+  const isGpuQuarantined = () => jobManager instanceof JobManager && [...jobManager.running.values()].some(job => job.quarantined === true || job.status === 'quarantined');
+  function executionReady(worker = sandbox.availability(), sharedGpuQuarantined = isGpuQuarantined()) {
+    return enforced && !closing && !sharedGpuQuarantined && jobManager instanceof JobManager && worker.execution_configured === true && !worker.quarantined;
+  }
   function availability() {
     const worker = sandbox.availability();
-    // JobManager quarantines only local-GPU reservations. A quarantined slot
-    // from any coordinator makes new image admission unsafe, even if this
-    // particular worker has never run. Do not mutate or cancel that foreign job.
-    const sharedGpuQuarantined = jobManager instanceof JobManager && [...jobManager.running.values()].some(job => job.quarantined === true || job.status === 'quarantined');
+    const sharedGpuQuarantined = isGpuQuarantined();
     const quarantinedJobs = [...jobs.values()].filter(job => job.status === 'quarantined').length;
     return { enabled, enforce_sandbox: enforced, connected: false,
-      operational: enforced && enabled && !closing && !sharedGpuQuarantined && jobManager instanceof JobManager && imageId === IMAGE_ID && evidence.image_id === IMAGE_ID && evidence.worker_sha256 === WORKER_SHA256 &&
-        evidence.cuda_verified === true && evidence.integrity_verified === true && evidence.owner_binding_verified === true && evidence.cancellation_verified === true && worker.execution_configured === true && !worker.quarantined,
+      operational: executionReady(worker, sharedGpuQuarantined) && enabled && imageId === IMAGE_ID && evidence.image_id === IMAGE_ID && evidence.worker_sha256 === WORKER_SHA256 &&
+        evidence.cuda_verified === true && evidence.integrity_verified === true && evidence.owner_binding_verified === true && evidence.cancellation_verified === true,
       image_id: IMAGE_ID, worker_sha256: WORKER_SHA256, model_profiles: worker.model_profiles || [],
       // Retain the old field while making its scope explicit for consumers.
       host_fallback: false, host_fallback_scope: 'after_sandbox_admission', host_fallback_after_sandbox_admission: false,
@@ -49,6 +57,7 @@ function createUpscaleImageRoutes({ config = {}, jobManager, security, requirePa
       gpu_memory_isolated: false, shared_gpu_quarantined: sharedGpuQuarantined, quarantined_jobs: quarantinedJobs, max_input_bytes: LIMITS.input_bytes,
       max_output_bytes: LIMITS.output_bytes, max_retained_artifact_bytes: maximumArtifacts, retention_ms: retentionMs };
   }
+  const ready = () => operator ? executionReady() : availability().operational;
   const cleanupTimer = enforced && jobManager instanceof JobManager ? setInterval(prune, 60000) : null;
   cleanupTimer?.unref();
   async function read(req, limit) {
@@ -64,33 +73,44 @@ function createUpscaleImageRoutes({ config = {}, jobManager, security, requirePa
     } finally { clearTimeout(timer); uploads.delete(req); }
   }
   async function inner(req, res, url) {
-    if (!enforced) return false;
-    const raw = String(req.url || '').split('?')[0], artifactMatch = ARTIFACT.exec(url.pathname);
+    const raw = String(req.url || '').split('?')[0];
+    // Claim raw operator targets too, even if URL parsing normalizes a path
+    // segment away and lands on an existing production route.
+    if (operator) {
+      const requestedPath = raw.replaceAll('\\', '/').replace(/^(?:https?:)?\/\/+[^/]+/i, '');
+      if (!operatorPath(requestedPath) && !operatorPath(url.pathname)) return false;
+    } else if (!enforced) return false;
+    const artifactMatch = (operator ? OPERATOR_ARTIFACT : ARTIFACT).exec(url.pathname);
+    const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    const imageMime = ['image/png', 'image/jpeg', 'image/webp'].includes(mime);
     let requestId = '';
-    if (artifactMatch) { try { requestId = decodeURIComponent(artifactMatch[1]); } catch { return false; }
+    if (!operator && artifactMatch) { try { requestId = decodeURIComponent(artifactMatch[1]); } catch { return false; }
       if (![...jobs.values()].some(job => job.requestId === requestId)) return false;
-    } else if (![SUBMIT, CANCEL].includes(url.pathname)) return false;
-    const imageMime = ['image/png', 'image/jpeg', 'image/webp'].includes(String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase());
-    if (url.pathname === SUBMIT && !imageMime && String(req.headers.prefer || '').split(',').some(value => value.trim().toLowerCase() === 'respond-async')) return false;
+    } else if (!operator && ![submitPath, cancelPath].includes(url.pathname)) return false;
+    if (!operator && url.pathname === submitPath && !imageMime && String(req.headers.prefer || '').split(',').some(value => value.trim().toLowerCase() === 'respond-async')) return false;
     let origin = '';
     const send = (status, body, extra = {}) => { if (res.destroyed || res.writableEnded) return;
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...(origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {}), ...extra }); res.end(JSON.stringify(body)); };
     const fail = (status, code, category = 'validation') => send(status, { success: false, category, code });
     res.setHeader('Connection', 'close');
+    if (operator && !enforced) { fail(404, 'local_upscale_operator_test_not_found'); return true; }
     if (url.search || raw !== url.pathname || raw.includes('\\')) { fail(400, 'local_upscale_request_invalid'); return true; }
-    if (security.isLocalAddress && !security.isLocalAddress(req)) { fail(403, 'origin_not_paired'); return true; }
+    if (operator ? !security.isLocalAddress?.(req) : security.isLocalAddress && !security.isLocalAddress(req)) { fail(403, 'origin_not_paired'); return true; }
+    if (operator && (req.headers.origin !== operator.origin || !operator.currentPairing())) { fail(403, 'origin_not_paired'); return true; }
+    if (operator && !artifactMatch && ![submitPath, cancelPath].includes(url.pathname)) { fail(404, 'local_upscale_operator_test_not_found'); return true; }
     if (req.method === 'OPTIONS') {
       origin = security.normalizeOrigin(req.headers.origin || '');
       if (!origin || origin !== req.headers.origin || !security.getPairing(origin)) { origin = ''; fail(403, 'origin_not_paired'); return true; }
       res.writeHead(204, { 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Access-Control-Allow-Methods': 'POST, GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Alorbach-Bridge-Token, X-Alorbach-Request-Id, X-Alorbach-Job-Token, X-Alorbach-Request-Hash, X-Alorbach-Upscale-Payload, Prefer', 'Access-Control-Allow-Private-Network': 'true', 'Cache-Control': 'no-store' }); res.end(); return true;
     }
     const token = req.headers['x-alorbach-bridge-token'];
-    if (typeof token !== 'string' || !token || token.length > 4096 || token.trim() !== token) { fail(403, 'origin_not_paired'); return true; }
+    if (typeof token !== 'string' || !token || token.length > 4096 || token.trim() !== token || (operator && !operator.matchesToken(token))) { fail(403, 'origin_not_paired'); return true; }
     origin = requirePairing(req, res, security); if (!origin) return true;
     if (origin !== req.headers.origin || security.normalizeOrigin(origin) !== origin) { fail(403, 'origin_not_paired'); return true; }
     const ownerHash = sha(token), owner = { origin, ownerHash }, keyFor = value => `${origin}\n${ownerHash}\n${value}`;
     prune();
     if (artifactMatch) {
+      if (operator) { try { requestId = decodeURIComponent(artifactMatch[1]); } catch { fail(400, 'local_upscale_request_invalid'); return true; } }
       const job = jobs.get(keyFor(requestId));
       if (!job?.bytes || closing) { fail(404, 'local_upscale_artifact_not_found'); return true; }
       if (req.method !== 'GET') { fail(405, 'method_not_allowed'); return true; }
@@ -100,15 +120,16 @@ function createUpscaleImageRoutes({ config = {}, jobManager, security, requirePa
     }
     if (req.method !== 'POST') { fail(405, 'method_not_allowed'); return true; }
     if (readers >= 2) { fail(429, 'local_upscale_admission_full'); return true; }
-    if (url.pathname === CANCEL) {
+    if (url.pathname === cancelPath) {
       readers++;
       try { const body = JSON.parse((await read(req, 16384)).toString('utf8'));
+        if (operator && !operator.currentPairing()) { fail(403, 'origin_not_paired'); return true; }
         const cancelledRequestId = typeof body?.request_id === 'string' ? body.request_id.trim() : '';
         const job = jobs.get(keyFor(cancelledRequestId));
         // Legacy jobs have no ownerHash. The existing manager method explicitly
         // excludes every token-bound sandbox job and retains legacy Origin checks.
-        const cancelled = job ? !job.finishedAt && jobManager.cancel(job.managerId, owner) :
-          !!cancelledRequestId && jobManager.cancelByRequestId(cancelledRequestId, 'upscale', origin, 'local-upscale');
+        const cancelled = job ? !job.finishedAt && jobManager.cancelOwned(job.managerId, owner) :
+          !operator && !!cancelledRequestId && jobManager.cancelByRequestId(cancelledRequestId, 'upscale', origin, 'local-upscale');
         if (!cancelled) fail(404, 'local_upscale_job_not_found');
         else { onChanged(); send(200, { success: true, request_id: cancelledRequestId, status: 'cancelling' }); }
       } catch (error) { fail(error.status || 400, 'local_upscale_request_invalid'); }
@@ -117,18 +138,21 @@ function createUpscaleImageRoutes({ config = {}, jobManager, security, requirePa
     }
     requestId = String(req.headers['x-alorbach-request-id'] || '').trim();
     const jobToken = String(req.headers['x-alorbach-job-token'] || '').trim(), requestHash = String(req.headers['x-alorbach-request-hash'] || '').trim();
-    const payload = decodePayload(req.headers['x-alorbach-upscale-payload']), mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-    if (!requestId || requestId.length > 256 || /[\x00-\x1f\x7f]/.test(requestId) || !jobToken || !requestHash || !payload || !['image/png', 'image/jpeg', 'image/webp'].includes(mime)) { fail(400, 'local_upscale_signed_headers_invalid'); return true; }
-    const provider = String(payload.provider || payload.backend || '').trim();
+    const payload = decodePayload(req.headers['x-alorbach-upscale-payload']);
+    if (!requestId || requestId.length > 256 || /[\x00-\x1f\x7f]/.test(requestId) || (operator && (requestId === '.' || requestId === '..')) || !jobToken || !requestHash || !payload || !imageMime) { fail(400, 'local_upscale_signed_headers_invalid'); return true; }
+    const requestedProvider = payload.provider || payload.backend || '';
+    if (operator && (typeof requestedProvider !== 'string' || typeof payload.model !== 'string' || !['number', 'string'].includes(typeof payload.scale))) { fail(400, 'local_upscale_contract_invalid'); return true; }
+    const provider = String(requestedProvider).trim();
     let model = String(payload.model || '').trim();
-    if (!model) model = Number(payload.scale) === 4 && (!provider || provider === 'local-upscale') ? MODELS[4] : (!provider ? String(getDefaultModel() || '') : '');
+    if (!model && !operator) model = Number(payload.scale) === 4 && (!provider || provider === 'local-upscale') ? MODELS[4] : (!provider ? String(getDefaultModel() || '') : '');
     if (provider && provider !== 'local-upscale') { fail(503, 'local_upscale_sandbox_model_unavailable', 'configuration'); return true; }
     const profile = Object.hasOwn(PROFILES, model) ? PROFILES[model] : undefined;
-    const admission = () => imageModelAdmission(profile, profile?.academic_only ? savedRestrictedUseAcknowledgement(model) : null);
+    const admission = () => operator ? (operator.allowsModel(model) ? 'sandbox' : 'unavailable') :
+      imageModelAdmission(profile, profile?.academic_only ? savedRestrictedUseAcknowledgement(model) : null);
     if (admission() === 'legacy') return false;
     if (admission() === 'acknowledgement_required') { fail(403, 'local_upscale_restriction_acknowledgement_required', 'configuration'); return true; }
     if (admission() !== 'sandbox') { fail(503, 'local_upscale_sandbox_model_unavailable', 'configuration'); return true; }
-    if (!availability().operational) { fail(503, 'local_upscale_sandbox_unavailable', 'configuration'); return true; }
+    if (!ready()) { fail(503, 'local_upscale_sandbox_unavailable', 'configuration'); return true; }
     const active = [...jobs.values()].filter(job => !job.finishedAt);
     if (!jobs.has(keyFor(requestId)) && (jobs.size >= 128 || active.length >= 8 || active.filter(job => job.ownerHash === ownerHash && job.origin === origin).length >= 2)) { fail(429, 'local_upscale_queue_full'); return true; }
     const contentLength = req.headers['content-length'];
@@ -138,6 +162,7 @@ function createUpscaleImageRoutes({ config = {}, jobManager, security, requirePa
     catch (error) { fail(error.status || 400, 'local_upscale_input_invalid'); return true; }
     finally { readers--; }
     if (closing || res.destroyed) return true;
+    if (operator && !operator.currentPairing()) { fail(403, 'origin_not_paired'); return true; }
     const executionPayload = { ...payload, model, source_bytes: bytes, source_mime_type: mime };
     if (!validateImageUpscalePayload(executionPayload)) { fail(400, 'local_upscale_contract_invalid'); return true; }
     if (payload.source_checksum !== undefined && payload.source_checksum !== sha(bytes)) { fail(400, 'local_upscale_source_checksum_mismatch'); return true; }
@@ -150,15 +175,16 @@ function createUpscaleImageRoutes({ config = {}, jobManager, security, requirePa
       // A different GPU worker may have entered quarantine while this binary
       // upload was in flight. Recheck the common manager immediately before
       // admission; never strand a new synchronous request behind quarantine.
-      if (!availability().operational) { fail(503, 'local_upscale_sandbox_unavailable', 'configuration'); return true; }
+      if (!ready()) { fail(503, 'local_upscale_sandbox_unavailable', 'configuration'); return true; }
       // Admission may have changed while either of the two bounded uploads was
       // being read. Recheck synchronously before creating the manager job.
       const current = [...jobs.values()].filter(item => !item.finishedAt);
       if (jobs.size >= 128 || current.length >= 8 || current.filter(item => item.ownerHash === ownerHash && item.origin === origin).length >= 2) { fail(429, 'local_upscale_queue_full'); return true; }
       job = { requestId, fingerprint, origin, ownerHash, finishedAt: 0 }; jobs.set(key, job);
-      const admitted = jobManager.enqueue({ requestId, origin, ownerHash, type: 'upscale', provider: 'local-upscale', providerLabel: 'Sandbox CUDA Upscale', resource: 'gpu', model }, async session => {
+      const admitted = jobManager.enqueue({ requestId, origin, ownerHash, type: 'upscale', provider: 'local-upscale', providerLabel: operator ? 'Operator Image Upscale Test' : 'Sandbox CUDA Upscale', resource: 'gpu', model }, async session => {
         const result = await sandbox.run(executionPayload, session);
         if (result?.success && result.termination_confirmed === true && result.artifact?.mime_type === 'image/png' && Buffer.isBuffer(result.artifact.bytes) && result.artifact.bytes.length <= LIMITS.output_bytes) {
+          if (operator && !operator.currentPairing()) return { success: false, category: 'configuration', code: 'local_upscale_operator_pairing_required', termination_confirmed: true };
           prune();
           if (artifactBytes + result.artifact.bytes.length > maximumArtifacts) return { success: false, category: 'configuration', code: 'local_upscale_artifact_quota', termination_confirmed: true };
           job.bytes = result.artifact.bytes; artifactBytes += job.bytes.length;
@@ -184,13 +210,14 @@ function createUpscaleImageRoutes({ config = {}, jobManager, security, requirePa
         onChanged(); return job.result;
       });
     }
-    const disconnect = () => { if (!res.writableEnded && !job.finishedAt) jobManager.cancel(job.managerId, owner); };
+    const disconnect = () => { if (!res.writableEnded && !job.finishedAt) jobManager.cancelOwned(job.managerId, owner); };
     res.once('close', disconnect);
     try {
       const result = await job.settled;
       if (!result.success) { const status = result.category === 'cancelled' ? 409 : result.category === 'timeout' ? 504 : result.category === 'validation' ? 400 : 503; send(status, result); }
       else if (!job.bytes || !result.response?.output) fail(500, 'local_upscale_manifest_invalid');
-      else send(200, { ...result, request_id: requestId, gateway_completion: { job_token: jobToken, request_hash: requestHash, result: result.response }, artifact_url: `/v1/relay/jobs/${encodeURIComponent(requestId)}/artifact` });
+      else if (operator && !operator.currentPairing()) fail(403, 'origin_not_paired');
+      else send(200, { ...result, request_id: requestId, gateway_completion: { job_token: jobToken, request_hash: requestHash, result: result.response }, artifact_url: artifactPath(requestId) });
     } finally { res.off('close', disconnect); }
     return true;
   }
@@ -198,7 +225,7 @@ function createUpscaleImageRoutes({ config = {}, jobManager, security, requirePa
     handle(req, res, url) { const operation = inner(req, res, url); operations.add(operation); operation.then(() => operations.delete(operation), () => operations.delete(operation)); return operation; },
     close() { if (closePromise) return closePromise; closing = true; clearInterval(cleanupTimer);
       for (const req of uploads) req.destroy();
-      for (const job of jobs.values()) if (!job.finishedAt) jobManager.cancel(job.managerId, { origin: job.origin, ownerHash: job.ownerHash });
+      for (const job of jobs.values()) if (!job.finishedAt) jobManager.cancelOwned(job.managerId, { origin: job.origin, ownerHash: job.ownerHash });
       closePromise = Promise.allSettled([...operations, ...[...jobs.values()].map(job => job.settled).filter(Boolean)]).then(() => {
         const ownJobs = [...jobs.values()];
         const uncertain = ownJobs.some(job => job.status === 'quarantined' || job.terminationConfirmed !== true || jobManager.running.get(job.managerId)?.quarantined === true);
@@ -208,4 +235,15 @@ function createUpscaleImageRoutes({ config = {}, jobManager, security, requirePa
     },
   };
 }
-module.exports = { createUpscaleImageRoutes, imageUpscaleConfigFromEnv, decodePayload };
+
+function createUpscaleImageRoutes(options) {
+  return createImageRoutes(options);
+}
+
+function createOperatorImageUpscaleRoutes({ config = {}, ...options }, dependencies) {
+  const operator = createOperatorImageUpscaleContext(config, options.security, dependencies);
+  const { handle, close } = createImageRoutes({ ...options, sandbox: operator.sandbox }, operator);
+  return { handle, close };
+}
+
+module.exports = { createUpscaleImageRoutes, createOperatorImageUpscaleRoutes, imageUpscaleConfigFromEnv, decodePayload };

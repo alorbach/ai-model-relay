@@ -11,20 +11,51 @@ process.env.AI_MODEL_RELAY_STATE_DIR = stateDir;
 const { createServer } = require('../src/server');
 const { createBackendRegistry } = require('../src/backend-registry');
 const { createLegacyAsrSandbox } = require('../src/asr-legacy-sandbox');
+const SUBMIT = '/v1/relay/jobs/transcribe';
+const CANCEL = `${SUBMIT}/cancel`;
+const ORIGIN = 'http://127.0.0.1:8787';
+const OTHER_ORIGIN = 'https://other.example';
+const MODEL = 'model-relay:local-asr:whisper-small';
 
-function request(port, model, id, extra = {}) {
+function envelope(id) {
+  return { job_token: 'test-token', request_hash: `hash-${id}`, request_id: `asr-${id}` };
+}
+
+function post(port, route, payload, { origin = ORIGIN, token = 'paired-token' } = {}) {
   return new Promise((resolve, reject) => {
-    const body = JSON.stringify({ job_token: 'test-token', request_hash: `hash-${id}`, request_id: `asr-${id}`,
-      payload: { model, audio_base64: Buffer.from('media fixture').toString('base64'), language: 'de', ...extra } });
-    const req = http.request({ hostname: '127.0.0.1', port, path: '/v1/relay/jobs/transcribe', method: 'POST',
-      headers: { Origin: 'http://127.0.0.1:8787', 'X-Alorbach-Bridge-Token': 'paired-token',
+    const body = JSON.stringify(payload);
+    const req = http.request({ hostname: '127.0.0.1', port, path: route, method: 'POST',
+      headers: { Origin: origin, 'X-Alorbach-Bridge-Token': token,
         'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, res => {
       let data = '';
       res.setEncoding('utf8'); res.on('data', chunk => { data += chunk; });
       res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(data) }));
     });
+    req.setTimeout(3000, () => req.destroy(new Error(`Timed out requesting ${route}`)));
     req.on('error', reject); req.end(body);
   });
+}
+
+function request(port, model, id, extra = {}) {
+  return post(port, SUBMIT, { ...envelope(id), payload: audioPayload(model, 'media fixture', extra) });
+}
+
+function audioPayload(model, audio, extra = {}) {
+  return { model, audio_base64: Buffer.from(audio).toString('base64'), language: 'de', ...extra };
+}
+
+function heldRun() {
+  const control = {};
+  control.result = new Promise(resolve => { control.finish = resolve; });
+  return control;
+}
+
+async function waitFor(check) {
+  const deadline = Date.now() + 2000;
+  while (!check()) {
+    assert(Date.now() < deadline, 'Timed out waiting for the queue or worker.');
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
 }
 
 (async () => {
@@ -37,15 +68,24 @@ function request(port, model, id, extra = {}) {
     cuda_verified: true, word_timestamps_verified: true, cancellation_verified: true };
   const env = { AI_MODEL_RELAY_ASR_LEGACY_SANDBOX_ENABLED: '1', AI_MODEL_RELAY_ASR_DOCKER: process.execPath,
     AI_MODEL_RELAY_ASR_LEGACY_IMAGES: JSON.stringify({ 'whisper-small': entry }) };
+  const validImages = env.AI_MODEL_RELAY_ASR_LEGACY_IMAGES;
   Object.assign(process.env, env);
   const asr = require('../src/asr');
   const securityModule = require('../src/security');
   const originalReadState = securityModule.readState;
   securityModule.readState = () => ({ asr: config });
   let runs = 0;
+  const held = new Map();
+  const runHost = heldRun();
   const adapter = createLegacyAsrSandbox({ env, createWorker: () => ({ async run(settings, session, input) {
     runs++;
-    for await (const chunk of input) assert(Buffer.isBuffer(chunk));
+    const chunks = [];
+    for await (const chunk of input) chunks.push(chunk);
+    const control = held.get(Buffer.concat(chunks).toString());
+    if (control) {
+      control.signal = session.signal;
+      return control.result;
+    }
     assert(session.signal);
     return { success: true, termination_confirmed: true, text: 'Hallo', language: settings.language,
       duration: 1, words: [{ word: 'Hallo', start: 0, end: 1 }] };
@@ -55,10 +95,20 @@ function request(port, model, id, extra = {}) {
     capabilities: () => ({ success: true, bridge_features: {}, codex: {} }),
     models: () => ({ success: true, models: { text: [], image: [], audio: ['local-asr'] } }),
     // Use the real exported ASR status contract; only the GPU worker is fake.
-    asrStatus: () => asr.capabilities(),
-    transcribe: (payload, session) => adapter.transcribe(payload, config, session),
+    asrStatus: () => adapter.enabled() ? asr.capabilities() : { enabled: true, ready: true, models: ['local-asr', 'local-asr:whisper-small'] },
+    transcribe(payload, session) {
+      if (adapter.enabled()) return adapter.transcribe(payload, config, session);
+      if (session.requestId !== 'asr-host') return { success: true, response: { text: 'Host result' } };
+      runHost.signal = session.signal;
+      return runHost.result;
+    },
   };
-  const registry = createBackendRegistry({ codex });
+  const registry = createBackendRegistry({ codex, xai: { apiKey: 'cloud-fixture-key', baseUrl: 'https://fixture.invalid/v1',
+    fetch: async (url) => {
+      assert.strictEqual(url, 'https://fixture.invalid/v1/stt');
+      return Response.json({ text: 'Cloud result', words: [{ word: 'Cloud', start: 0, end: 1 }] });
+    },
+  } });
   for (const model of ['local-asr:whisper-small', 'model-relay:local-asr:whisper-small', 'model-relay:local-asr:auto', 'codex-local:audio:whisper-small']) {
     const resolved = registry.resolve('transcribe', { model });
     assert(!resolved.error, `${model} should resolve`);
@@ -82,12 +132,13 @@ function request(port, model, id, extra = {}) {
   assert(!registry.resolve('transcribe', { model: 'whisper-small', provider: 'local-asr' }).error);
   assert(!registry.resolve('transcribe', { provider: 'local-asr' }).error);
   assert(registry.resolve('transcribe', { model: 'qwen3-asr-0.6b', provider: 'local-asr' }).error);
+  const pairings = { [ORIGIN]: { token: 'paired-token', paired_at: 'now' }, [OTHER_ORIGIN]: { token: 'paired-token', paired_at: 'now' } };
   const security = {
     MAX_BODY_BYTES: 12 * 1024 * 1024, createPairingCode: () => '123456', createToken: () => 'paired-token',
-    getPairing: () => ({ token: 'paired-token', paired_at: 'now' }),
-    getPairings: () => ({ 'http://127.0.0.1:8787': { token: 'paired-token', paired_at: 'now' } }),
+    getPairing: origin => pairings[origin] || null,
+    getPairings: () => pairings,
     isLocalAddress: () => true, normalizeOrigin: origin => { try { return new URL(origin).origin; } catch { return ''; } },
-    removePairing() {}, savePairing() {}, validateBridgeToken: (origin, token) => !!origin && token === 'paired-token',
+    removePairing() {}, savePairing() {}, validateBridgeToken: (origin, token) => !!token && pairings[origin]?.token === token,
   };
   const server = createServer({ codex, backends: registry, security, backgroundRefresh: false, maxConcurrent: 1 });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -107,6 +158,13 @@ function request(port, model, id, extra = {}) {
     assert.strictEqual(providerOnly.status, 200, JSON.stringify(providerOnly.body));
     assert.strictEqual(providerOnly.body.response.model, 'local-asr:whisper-small');
     assert.strictEqual(runs, 4);
+    for (const [field, value] of Object.entries({ request_id: 123, job_token: { token: 'not-signed' }, request_hash: ['not-signed'] })) {
+      const malformed = await post(port, SUBMIT, { ...envelope('malformed'), [field]: value, payload: audioPayload(MODEL, 'media fixture') });
+      assert.strictEqual(malformed.status, 400, field);
+      assert.strictEqual(malformed.body.category, 'validation');
+    }
+    assert.strictEqual(runs, 4);
+    assert.strictEqual(server.jobManager.snapshot().queued_count, 0);
     const unavailable = await request(port, 'model-relay:local-asr:qwen3-asr-0.6b', 'unconfigured');
     assert.strictEqual(unavailable.status, 503);
     assert.strictEqual(runs, 4);
@@ -117,6 +175,105 @@ function request(port, model, id, extra = {}) {
     const invalidEvidence = await request(port, 'model-relay:local-asr:whisper-small', 'bad-evidence');
     assert.strictEqual(invalidEvidence.status, 503);
     assert.strictEqual(runs, 4);
+    env.AI_MODEL_RELAY_ASR_LEGACY_IMAGES = process.env.AI_MODEL_RELAY_ASR_LEGACY_IMAGES = validImages;
+
+    const manager = server.jobManager;
+    const active = envelope('running');
+    const activeWorker = heldRun();
+    held.set('running', activeWorker);
+    const running = post(port, SUBMIT, { ...active, payload: audioPayload(MODEL, 'running') });
+    await waitFor(() => activeWorker.signal);
+    const queuedIdentity = { ...active, job_token: 'queued-token' };
+    const queued = post(port, SUBMIT, { ...queuedIdentity, payload: audioPayload(MODEL, 'queued') });
+    await waitFor(() => manager.queue.length === 1);
+
+    assert.strictEqual((await post(port, CANCEL, active, { token: '' })).status, 403);
+    assert.strictEqual((await post(port, `${CANCEL}?bridge_token=paired-token`, active, { token: '' })).status, 400);
+    assert.strictEqual((await post(port, CANCEL, null)).status, 400);
+    assert.strictEqual((await post(port, CANCEL, active, { origin: OTHER_ORIGIN })).status, 404);
+    assert.strictEqual((await post(port, CANCEL, { ...active, request_hash: 'incorrect' })).status, 404);
+    assert.strictEqual((await post(port, CANCEL, { ...active, job_token: 'incorrect' })).status, 404);
+    pairings[ORIGIN].token = 'replacement-token';
+    assert.strictEqual((await post(port, CANCEL, active, { token: 'replacement-token' })).status, 404);
+    assert.strictEqual((await post(port, CANCEL, active)).status, 403);
+    pairings[ORIGIN].token = 'paired-token';
+    assert.strictEqual(activeWorker.signal.aborted, false);
+
+    const queuedCancel = await post(port, CANCEL, queuedIdentity);
+    assert.deepStrictEqual(queuedCancel, { status: 200, body: { success: true, request_id: active.request_id, status: 'cancelled' } });
+    assert.strictEqual((await queued).status, 409);
+    assert.strictEqual(activeWorker.signal.aborted, false);
+    assert.strictEqual(runs, 5);
+    assert.strictEqual((await post(port, CANCEL, queuedIdentity)).status, 404);
+
+    const duplicateOne = request(port, MODEL, 'duplicate');
+    const duplicateTwo = request(port, MODEL, 'duplicate');
+    await waitFor(() => manager.queue.length === 2);
+    assert.strictEqual((await post(port, CANCEL, envelope('duplicate'))).status, 404);
+    assert.strictEqual(manager.queue.length, 2);
+
+    let abortEvents = 0;
+    activeWorker.signal.addEventListener('abort', () => { abortEvents++; });
+    const [runningCancel, retry] = await Promise.all([post(port, CANCEL, active), post(port, CANCEL, active)]);
+    assert.deepStrictEqual(runningCancel, { status: 200, body: { success: true, request_id: active.request_id, status: 'cancelling' } });
+    assert.deepStrictEqual(retry, runningCancel);
+    assert.strictEqual((await post(port, CANCEL, active, { origin: OTHER_ORIGIN })).status, 404);
+    assert.strictEqual((await post(port, CANCEL, { ...active, job_token: 'incorrect' })).status, 404);
+    assert.strictEqual(abortEvents, 1);
+    assert.strictEqual(activeWorker.signal.aborted, true);
+    assert.strictEqual(manager.snapshot().active[0].status, 'cancelling');
+    assert.strictEqual(manager.queue.length, 2);
+    activeWorker.finish({ success: false, code: 'asr_cancelled', termination_confirmed: true });
+    const runningResult = await running;
+    assert.strictEqual(runningResult.status, 409);
+    assert.strictEqual(runningResult.body.termination_confirmed, true);
+    assert.strictEqual((await post(port, CANCEL, active)).status, 404);
+    assert.strictEqual((await duplicateOne).status, 200);
+    assert.strictEqual((await duplicateTwo).status, 200);
+
+    // Keep host and cloud dispatch and response shapes while permitting queued local host cancellation.
+    env.AI_MODEL_RELAY_ASR_LEGACY_SANDBOX_ENABLED = process.env.AI_MODEL_RELAY_ASR_LEGACY_SANDBOX_ENABLED = '0';
+    const host = request(port, MODEL, 'host');
+    await waitFor(() => runHost.signal);
+    const queuedHost = request(port, MODEL, 'queued-host');
+    const cloud = request(port, 'model-relay:xai:stt', 'cloud');
+    const legacy = post(port, '/v1/transcribe', { ...envelope('legacy'), payload: audioPayload('local-asr', 'legacy') });
+    await waitFor(() => manager.queue.length === 3);
+    assert.strictEqual((await post(port, CANCEL, envelope('cloud'))).status, 404);
+    assert.strictEqual((await post(port, CANCEL, envelope('legacy'))).status, 404);
+    const hostCancel = await post(port, CANCEL, envelope('host'));
+    assert.strictEqual(hostCancel.status, 409);
+    assert.strictEqual(hostCancel.body.code, 'local_asr_running_cancel_unavailable');
+    assert.strictEqual(runHost.signal.aborted, false);
+    assert.strictEqual((await post(port, CANCEL, envelope('queued-host'))).body.status, 'cancelled');
+    assert.strictEqual((await queuedHost).status, 409);
+    const hostResult = { success: true, response: { text: 'Host result' } };
+    runHost.finish(hostResult);
+    assert.deepStrictEqual(await host, { status: 200, body: hostResult });
+    assert.deepStrictEqual(await legacy, { status: 200, body: hostResult });
+    const cloudResult = await cloud;
+    assert.strictEqual(cloudResult.status, 200);
+    assert.strictEqual(cloudResult.body.response.text, 'Cloud result');
+    assert.strictEqual(cloudResult.body.response.provider_details.cloud, true);
+
+    env.AI_MODEL_RELAY_ASR_LEGACY_SANDBOX_ENABLED = process.env.AI_MODEL_RELAY_ASR_LEGACY_SANDBOX_ENABLED = '1';
+    const uncertainWorker = heldRun();
+    held.set('uncertain', uncertainWorker);
+    const uncertain = post(port, SUBMIT, { ...envelope('uncertain'), payload: audioPayload(MODEL, 'uncertain') });
+    await waitFor(() => uncertainWorker.signal);
+    const queuedUnderQuarantine = request(port, MODEL, 'after-uncertain');
+    await waitFor(() => manager.queue.length === 1);
+    const queuedAtQuarantine = manager.queue[0];
+    assert.strictEqual((await post(port, CANCEL, envelope('uncertain'))).body.status, 'cancelling');
+    uncertainWorker.finish({ success: false, termination_confirmed: false });
+    const uncertainty = await uncertain;
+    assert.strictEqual(uncertainty.body.quarantined, true);
+    assert.strictEqual(manager.snapshot().active[0].status, 'quarantined');
+    assert.strictEqual((await post(port, CANCEL, envelope('uncertain'))).status, 404);
+    assert.strictEqual(queuedAtQuarantine.status, 'queued');
+    assert.strictEqual((await post(port, CANCEL, envelope('after-uncertain'))).body.status, 'cancelled');
+    assert.strictEqual((await queuedUnderQuarantine).status, 409);
+    assert.strictEqual(manager.snapshot().active[0].status, 'quarantined');
   } finally {
     await new Promise(resolve => server.close(resolve));
     securityModule.readState = originalReadState;

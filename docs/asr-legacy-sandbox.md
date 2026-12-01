@@ -181,6 +181,50 @@ contains no real CUDA probe result or legacy HTTP acceptance evidence. The
 prior Tiny upload coordinator experiment is documented in
 [`asr-coordinator-e2e.md`](asr-coordinator-e2e.md).
 
+### Cancellation during Whisper inference
+
+The currently pinned Whisper images write the transcript only after the
+segment iterator finishes. Their legacy entrypoint discards the Whisper
+worker's stderr. Docker's `running` state can precede audio decoding, model
+loading and CUDA execution. Host GPU utilization cannot attribute progress to
+this worker, and the per-process `nvidia-smi pmon` command has limited bare-metal
+Linux support. [NVIDIA System Management Interface](https://docs.nvidia.com/deploy/nvidia-smi/index.html#process-monitoring)
+
+A future acceptance run needs these changes and observations for each Whisper
+model under test.
+
+1. Instrument the usual legacy worker in the image. In operator probe mode,
+   emit a fixed progress event after the CUDA model returns its first decoded
+   segment on the bounded, multi-window speech fixture. Emit a second fixed
+   event when the generator finishes, before serializing the transcript. The
+   legacy entrypoint must carry the events to a separate bounded stream. The
+   Relay parser should accept only the two complete event frames from that
+   exact worker invocation and keep audio, text and arbitrary stderr out of
+   the receipt. The pinned faster-whisper version performs generation inside
+   the segment iterator. [faster-whisper v1.2.1](https://github.com/SYSTRAN/faster-whisper/blob/v1.2.1/faster_whisper/transcribe.py#L1036-L1301)
+2. Lock the changed worker sources, rebuild each affected image offline,
+   regenerate and review its provisioning receipts, and pin the new immutable
+   image ID. Record the fixture hash and confirm Docker's inspected image ID
+   for that exact named container. The instrumentation changes the image ID.
+   The existing image pins retain their original evidence scope.
+3. Use the same `JobManager` GPU lane as legacy transcription. After receiving
+   progress and before receiving inference completion, request cancellation
+   through the job's owner-scoped cancellation path. The worker cancellation
+   path must send and confirm `SIGKILL` for the owned container, then inspect
+   that container's exit before removal. Require exit status 137 with
+   `OOMKilled: false`, a closed attach client, and no completed inference event
+   or transcript. Confirm exact-name absence independently after removal.
+   Verify that the next queued GPU job acquires the lane only after confirmed
+   teardown, and that uncertain termination quarantines the lane.
+   [Docker container kill](https://docs.docker.com/reference/cli/docker/container/kill/)
+
+An early exit, a missed progress event, or a race with normal completion
+leaves inference cancellation unverified. This would establish interruption
+after real CUDA transcription had produced progress. A claim about a kernel
+executing at the instant of cancellation would require process-correlated CUDA
+tracing. The startup receipt's `activation_approved` and the legacy API's
+operator evidence gate remain independent of this proposed measurement.
+
 Mock regression tests: `node test/asr-legacy-sandbox.test.js`,
 `node test/asr-sandbox.test.js`, `node --test test/asr-legacy-operator-probe.test.js`,
 and the existing ASR/coordinator suites.

@@ -185,8 +185,8 @@ function createUpscaleImageSandbox(options = {}) {
   return createSandbox(options, LEGACY_RUNTIME);
 }
 
-// Only the internal operator coordinator uses the candidate image. Public
-// routes must use createUpscaleImageSandbox with the separately reviewed pin.
+// Operator probes and the pairing-scoped test route use the candidate image.
+// Serving routes use createUpscaleImageSandbox with the reviewed pin.
 function createCandidateImageUpscaleSandbox(options = {}) {
   return createSandbox({ ...options, imageId: CANDIDATE_IMAGE_ID }, CANDIDATE_RUNTIME);
 }

@@ -43,6 +43,17 @@ const confirmed = { success: true, termination_confirmed: true };
 		const legacy = manager.run({ type: 'chat' }, () => ({ success: true })); assert.ok(legacy instanceof Promise); await legacy;
 	}
 	{
+		const manager = new JobManager();
+		let complete;
+		const result = manager.run({ ...owner, type: 'transcribe', provider: 'local-asr', requestId: 'running-asr', allowOwnerRunningCancel: true },
+			() => new Promise(resolve => { complete = resolve; }));
+		await tick();
+		assert.strictEqual(manager.cancelOwnedByRequestId('running-asr', owner, 'transcribe', 'local-asr'), 'cancelling');
+		complete({ success: true });
+		assert.strictEqual((await result).quarantined, true, 'An owner-aborted GPU job requires positive teardown evidence.');
+		assert.strictEqual(manager.snapshot().active[0].status, 'quarantined');
+	}
+	{
 		const capability = Symbol('supervised GPU recovery');
 		const manager = new JobManager({ maxConcurrent: 2, cancelGraceMs: 1, quarantineReleaseCapability: capability });
 		let resolveWorker;

@@ -8,8 +8,10 @@ const { RenderArtifactStore } = require('./render-artifact-store');
 const { RenderStorageBudget } = require('./render-storage-budget');
 const { BLENDER_STORAGE_BOUNDS } = require('./relay-settings');
 const { createUpscaleVideoSandbox, validateUpscalePayload, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, EXPERIMENT_IMAGE } = require('./upscale-video-sandbox');
+const { OPERATOR_VIDEO_PREFIX, OPERATOR_VIDEO_TOKEN_HASH_ENV, operatorVideoTokenMatches,
+  identifyVideoAcceptanceFixture, readVideoAcceptanceFixture } = require('./upscale-video-operator-acceptance');
 const PREFIX = '/v1/relay/jobs/render/upscale';
-const ITEM = new RegExp(`^${PREFIX}/([0-9a-f-]{36})(?:/(cancel|artifacts/result))?$`);
+const ITEM = /^\/([0-9a-f-]{36})(?:\/(cancel|artifacts\/result))?$/;
 const MAX_BODY = 16384;
 const TTL = 24 * 60 * 60 * 1000;
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -21,6 +23,7 @@ function upscaleConfigFromEnv(env = process.env) {
     timeoutMs: env.AI_MODEL_RELAY_UPSCALE_TIMEOUT_MS === undefined ? 240000 : Number(env.AI_MODEL_RELAY_UPSCALE_TIMEOUT_MS),
     artifactRoot: env.AI_MODEL_RELAY_UPSCALE_ARTIFACT_ROOT,
     artifactPrivateRootConfirmed: env.AI_MODEL_RELAY_UPSCALE_ARTIFACT_PRIVATE_ROOT_CONFIRMED === '1',
+    operatorVideoTokenHash: env[OPERATOR_VIDEO_TOKEN_HASH_ENV],
     validationEvidence: { image_id: env.AI_MODEL_RELAY_UPSCALE_VALIDATED_IMAGE || '',
       cuda_upscale_verified: env.AI_MODEL_RELAY_UPSCALE_CUDA_VERIFIED === '1',
       independent_video_verifier_verified: env.AI_MODEL_RELAY_UPSCALE_VERIFIER_VERIFIED === '1',
@@ -36,6 +39,7 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
   sandbox = createUpscaleVideoSandbox(config), verifier = createUpscaleVideoSandbox(config) }) {
   const jobs = new Map(), keys = new Map(), downloads = new Set();
   const configuredImageId = config.imageId;
+  const operatorVideoTokenHash = config.operatorVideoTokenHash;
   const downloadIdleTimeoutMs = config.downloadIdleTimeoutMs ?? 30000;
   if (!Number.isSafeInteger(downloadIdleTimeoutMs) || downloadIdleTimeoutMs < 10 || downloadIdleTimeoutMs > 120000) throw new Error('Invalid Upscale download idle timeout');
   let closing = false, storageFault = false, readers = 0, storePromise, cleanupTimer, cleanupPending = false, closePromise;
@@ -44,18 +48,26 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
     try { const value = getStorageSettings()?.retention_ms; return Number.isSafeInteger(value) && value >= bound.min && value <= bound.max && (value - bound.min) % bound.step === 0 ? value : null; }
     catch { return null; }
   }
-  function availability() {
+  function executionAvailability() {
     const upscale = sandbox.availability(), verify = verifier.availability();
-    const evidence = config.validationEvidence;
-    const validated = config.imageId === configuredImageId && config.imageId === EXPERIMENT_IMAGE && evidence?.image_id === config.imageId &&
-      evidence.cuda_upscale_verified === true && evidence.independent_video_verifier_verified === true && evidence.cancellation_removal_verified === true && evidence.hostile_input_limits_verified === true;
+    const pinnedImage = config.imageId === configuredImageId && config.imageId === EXPERIMENT_IMAGE;
     const sharedLedger = storageBudget instanceof RenderStorageBudget && typeof storageBudget.initializer === 'function';
     const storage = sharedLedger && !!uploads?.pin && !!config.artifactRoot && config.artifactPrivateRootConfirmed === true;
-    return { enabled: config.enabled === true, operational: config.enabled === true && validated && storage && currentRetentionMs() !== null && !closing && !storageFault &&
-      upscale.execution_configured === true && verify.content_verification_available === true && !upscale.quarantined && !verify.quarantined,
-    image_validation_evidence_matches: validated, content_verification_available: verify.content_verification_available === true,
+    const retention = currentRetentionMs();
+    const verifierConfigured = verify.content_verification_available === true;
+    const ready = config.enabled === true && pinnedImage && storage && retention !== null && !closing && !storageFault &&
+      upscale.execution_configured === true && verifierConfigured && !upscale.quarantined && !verify.quarantined;
+    return { pinnedImage, storage, retention, verifierConfigured, ready };
+  }
+  function availability() {
+    const { pinnedImage, storage, retention, verifierConfigured, ready } = executionAvailability();
+    const evidence = config.validationEvidence;
+    const validated = pinnedImage && evidence?.image_id === config.imageId && evidence.cuda_upscale_verified === true &&
+      evidence.independent_video_verifier_verified === true && evidence.cancellation_removal_verified === true && evidence.hostile_input_limits_verified === true;
+    return { enabled: config.enabled === true, operational: validated && ready,
+    image_validation_evidence_matches: validated, content_verification_available: verifierConfigured,
     process_local_only: true, storage_configured: storage, max_input_bytes: MAX_INPUT_BYTES, max_output_bytes: MAX_OUTPUT_BYTES,
-    gpu_memory_isolated: false, real_container_validated: validated, retention_ms: currentRetentionMs() };
+    gpu_memory_isolated: false, real_container_validated: validated, retention_ms: retention };
   }
   function prune() {
     for (const [id, job] of jobs) if (job.finishedAt && Date.now() >= job.expiresAt) { jobs.delete(id); keys.delete(job.key); }
@@ -75,9 +87,11 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
   function manifest(job) {
     const active = jobManager.running.get(job.managerId) || jobManager.queue.find(item => item.id === job.managerId);
     return { id: job.id, request_id: job.requestId, status: active?.status || job.status,
-      status_url: `${PREFIX}/${job.id}`, cancel_url: `${PREFIX}/${job.id}/cancel`,
+      status_url: `${job.prefix}/${job.id}`, cancel_url: `${job.prefix}/${job.id}/cancel`,
+      ...(job.operatorFixture ? { acceptance_only: true, serving_evidence: false, fixture: job.operatorFixture.name,
+        image_id: configuredImageId, content_verified: Boolean(job.artifact) } : {}),
       ...(job.code ? { code: job.code } : {}), ...(job.terminationConfirmed !== undefined ? { termination_confirmed: job.terminationConfirmed } : {}),
-      artifacts: job.artifact ? [{ index: 'result', mime_type: 'video/x-matroska', size_bytes: job.artifact.sizeBytes, sha256: job.artifact.sha256, url: `${PREFIX}/${job.id}/artifacts/result` }] : [] };
+      artifacts: job.artifact ? [{ index: 'result', mime_type: 'video/x-matroska', size_bytes: job.artifact.sizeBytes, sha256: job.artifact.sha256, url: `${job.prefix}/${job.id}/artifacts/result` }] : [] };
   }
   async function execute(job, settings, pinned, store, session) {
     let request, worker, source, verifySource, input, encoding, checked, publishing, verifiedStream;
@@ -87,6 +101,11 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
     session.signal?.addEventListener('abort', abort, { once: true }); if (session.signal?.aborted) abort();
     let encodeResult, verifyResult, attempted = false, verifierAttempted = false, result;
     try {
+      // Rehash the actual pinned bytes before any decoder can see them. Both
+      // workers consume the same verified snapshot, capped by the fixture size.
+      const fixtureBytes = job.operatorFixture ? await readVideoAcceptanceFixture(pinned, job.operatorFixture, controller.signal) : undefined;
+      const openSource = fixtureBytes ? () => Readable.from([fixtureBytes]) : () => pinned.open();
+      if (controller.signal.aborted) throw new Error('cancelled');
       await store.cleanup();
       const control = Buffer.from(JSON.stringify(settings));
       const reservation = await store.reserve({ owner: sha(job.ownerKey), jobId: job.id,
@@ -94,7 +113,7 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
       request = { id: reservation.id, owner: sha(job.ownerKey), jobId: job.id }; job.storageRequest = request;
       await store.writeInput(request, 0, Readable.from([control]));
       worker = await store.acquireWorker(request);
-      source = await pinned.open();
+      source = await openSource();
       let count = 0;
       input = source.pipe(new Transform({ transform(bytes, enc, cb) {
         count += bytes.length; cb(count > pinned.sizeBytes ? new Error('input_limit') : null, bytes);
@@ -111,14 +130,13 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
           if (value?.success && value.termination_confirmed === true) output.end(); else output.destroy(new Error('upscale_failed'));
           return value;
         });
-      // Upload leases allow exactly one reader. CUDA consumes the entire source
-      // before producing output, so wait for its reader to close, then reopen
-      // the same pinned immutable upload for independent CPU verification.
+      // Wait until CUDA consumes the source completely before reopening it. The
+      // public lease allows exactly one reader and acceptance uses one snapshot.
       await Promise.race([inputConsumed, encoding.then(() => {
         if (!source.closed || !input.readableEnded) throw new Error('source_incomplete');
       })]);
       if (!input.readableEnded || controller.signal.aborted) throw new Error('source_incomplete');
-      verifySource = await pinned.open();
+      verifySource = await openSource();
       verifierAttempted = true;
       checked = Promise.resolve().then(() => verifier.verifyVideo(settings, verifySource, verifyInput, controller.signal, pinned.sizeBytes))
         .catch(() => failure('upscale_verifier_termination_unconfirmed', false)).then(value => {
@@ -149,7 +167,7 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
       const published = await publishing;
       if (controller.signal.aborted) throw new Error('cancelled');
       job.pendingArtifact = { request, expiresAt: published.expiresAt, ...published.output };
-      result = { success: true, content_verified: true, publication_approved: true, termination_confirmed: true };
+      result = { success: true, content_verified: true, publication_approved: !job.operatorFixture, termination_confirmed: true };
     } catch (error) {
       controller.abort(); output.destroy(); verifyInput.destroy(); input?.destroy(); source?.destroy(); verifiedStream?.destroy();
       await Promise.all([encoding, checked, publishing].filter(Boolean).map(promise => promise.catch(() => {})));
@@ -170,11 +188,15 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
     const preferred = originalRaw === '/v1/relay/jobs/upscale' && req.method === 'POST' && String(req.headers.prefer || '').split(',').some(value => value.trim().toLowerCase() === 'respond-async');
     const raw = preferred ? PREFIX : originalRaw;
     if (preferred) url = new URL(PREFIX + url.search, 'http://localhost');
-    if (raw !== PREFIX && !raw.startsWith(PREFIX + '/') && url.pathname !== PREFIX && !url.pathname.startsWith(PREFIX + '/')) return false;
+    const matches = prefix => raw === prefix || raw.startsWith(`${prefix}/`) || url.pathname === prefix || url.pathname.startsWith(`${prefix}/`);
+    const operator = matches(OPERATOR_VIDEO_PREFIX);
+    if (!operator && !matches(PREFIX)) return false;
+    const prefix = operator ? OPERATOR_VIDEO_PREFIX : PREFIX;
     let origin = '';
     const send = (status, body, extra = {}) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...(origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {}), ...extra }); res.end(status === 204 ? undefined : JSON.stringify(body)); };
     const fail = (status, code) => send(status, { success: false, code });
     res.setHeader('Connection', 'close');
+    if (operator && (req.method === 'OPTIONS' || !operatorVideoTokenMatches(req, operatorVideoTokenHash))) { fail(404, 'upscale_job_not_found'); return true; }
     if (url.search || raw !== url.pathname || raw.includes('%') || raw.includes('\\')) { fail(400, 'upscale_request_invalid'); return true; }
     if (req.method === 'OPTIONS') {
       origin = security.normalizeOrigin(req.headers.origin || '');
@@ -187,10 +209,10 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
     if (origin !== req.headers.origin) { fail(403, 'origin_not_paired'); return true; }
     const ownerHash = sha(token), ownerKey = `${origin}\n${ownerHash}`;
     prune();
-    const legacyCancel = raw === `${PREFIX}/cancel`;
-    if (raw !== PREFIX && !legacyCancel) {
-      const match = ITEM.exec(raw), job = match && jobs.get(match[1]);
-      if (!job || job.ownerKey !== ownerKey) { fail(404, 'upscale_job_not_found'); return true; }
+    const legacyCancel = !operator && raw === `${PREFIX}/cancel`;
+    if (raw !== prefix && !legacyCancel) {
+      const match = ITEM.exec(raw.slice(prefix.length)), job = match && jobs.get(match[1]);
+      if (!job || job.prefix !== prefix || job.ownerKey !== ownerKey) { fail(404, 'upscale_job_not_found'); return true; }
       if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) { fail(400, 'upscale_request_invalid'); return true; }
       if (!match[2] && req.method === 'GET') send(200, { success: true, job: manifest(job), retention_ms: job.retentionMs });
       else if ((!match[2] && req.method === 'DELETE') || (match[2] === 'cancel' && req.method === 'POST')) await cancel(job);
@@ -238,19 +260,20 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
       if (received !== length) throw new Error('invalid');
       const body = JSON.parse(Buffer.concat(parts).toString('utf8'));
       if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !(legacyCancel ? ['request_id'] : ['request_id', 'payload']).includes(key)) || typeof body.request_id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(body.request_id)) throw new Error('invalid');
-      const key = `${ownerKey}\n${body.request_id}`;
+      const key = `${prefix}\n${ownerKey}\n${body.request_id}`;
       if (legacyCancel) { const job = jobs.get(keys.get(key)); if (!job) fail(404, 'upscale_job_not_found'); else await cancel(job); return true; }
       const settings = validateUpscalePayload(body.payload); if (!settings) throw new Error('invalid');
       const hash = sha(JSON.stringify(settings)), existing = jobs.get(keys.get(key));
       if (existing) {
         if (existing.hash !== hash) fail(409, 'upscale_idempotency_conflict');
-        else { await existing.prepared; if (existing.admissionFailure) fail(existing.admissionFailure.status, existing.admissionFailure.code); else send(202, { success: true, job: manifest(existing), retention_ms: existing.retentionMs, replayed: true }, { Location: `${PREFIX}/${existing.id}`, ...(preferred ? { 'Preference-Applied': 'respond-async' } : {}) }); }
+        else { await existing.prepared; if (existing.admissionFailure) fail(existing.admissionFailure.status, existing.admissionFailure.code); else send(202, { success: true, job: manifest(existing), retention_ms: existing.retentionMs, replayed: true }, { Location: `${prefix}/${existing.id}`, ...(preferred ? { 'Preference-Applied': 'respond-async' } : {}) }); }
         return true;
       }
-      if (closing || !availability().operational) { fail(503, 'sandbox_backend_unavailable'); return true; }
+      if (closing || !(operator ? executionAvailability().ready : availability().operational)) { fail(503, 'sandbox_backend_unavailable'); return true; }
+      if (operator && [...jobs.values()].some(job => job.prefix === prefix && !job.finishedAt && !job.admissionFailure)) { fail(429, 'upscale_acceptance_busy'); return true; }
       if (jobs.size >= 4096 || [...jobs.values()].filter(job => !job.finishedAt).length >= 32 || [...jobs.values()].filter(job => job.ownerKey === ownerKey && !job.finishedAt).length >= 4) { fail(429, 'upscale_queue_full'); return true; }
       let prepared, lease, store;
-      const job = { id: crypto.randomUUID(), ownerKey, ownerHash, origin, key, hash, retentionMs: currentRetentionMs(), requestId: body.request_id, status: 'preparing', prepared: new Promise(resolve => { prepared = resolve; }) };
+      const job = { id: crypto.randomUUID(), prefix, ownerKey, ownerHash, origin, key, hash, retentionMs: currentRetentionMs(), requestId: body.request_id, status: 'preparing', prepared: new Promise(resolve => { prepared = resolve; }) };
       jobs.set(job.id, job); keys.set(key, job.id);
       try {
         // Recover every configured storage root before the first pin/admission.
@@ -261,10 +284,18 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
         lease = await uploads.pin({ id: settings.upload_id, origin, token });
         if (closing || storageFault) throw new Error('storage_unavailable');
         if (!Number.isSafeInteger(lease.sizeBytes) || lease.sizeBytes < 1 || lease.sizeBytes > MAX_INPUT_BYTES) { job.admissionFailure = { status: 413, code: 'upscale_input_limit' }; fail(413, 'upscale_input_limit'); return true; }
+        if (operator) {
+          job.operatorFixture = identifyVideoAcceptanceFixture(lease);
+          if (!job.operatorFixture) {
+            job.admissionFailure = { status: 400, code: 'upscale_acceptance_fixture_invalid' };
+            fail(job.admissionFailure.status, job.admissionFailure.code);
+            return true;
+          }
+        }
         store = await artifactStore();
         if (closing || storageFault) throw new Error('storage_unavailable');
         const pinned = lease;
-        const admitted = jobManager.enqueue({ requestId: job.id, type: 'upscale', model: settings.model, provider: 'local-upscale', resource: 'gpu', origin, ownerHash }, session => execute(job, settings, pinned, store, session));
+        const admitted = jobManager.enqueue({ requestId: job.id, type: operator ? 'upscale-video-acceptance' : 'upscale', model: settings.model, provider: 'local-upscale', resource: 'gpu', origin, ownerHash }, session => execute(job, settings, pinned, store, session));
         job.managerId = admitted.id; job.status = 'queued'; lease = null;
         job.settled = admitted.promise.then(async result => {
           job.status = result.quarantined ? 'quarantined' : result.category === 'cancelled' ? 'cancelled' : result.success ? 'completed' : 'failed';
@@ -278,7 +309,7 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
           }
           // An uncertain worker preserves its disk marker AND upload lease.
         }, () => { storageFault = true; job.status = 'quarantined'; }).catch(() => { storageFault = true; job.status = 'quarantined'; job.code = 'upscale_storage_cleanup_unconfirmed'; job.artifact = null; });
-        send(202, { success: true, job: manifest(job), retention_ms: job.retentionMs }, { Location: `${PREFIX}/${job.id}`, ...(preferred ? { 'Preference-Applied': 'respond-async' } : {}) });
+        send(202, { success: true, job: manifest(job), retention_ms: job.retentionMs }, { Location: `${prefix}/${job.id}`, ...(preferred ? { 'Preference-Applied': 'respond-async' } : {}) });
       } catch (error) {
         job.admissionFailure = { status: error.code === 'NOT_FOUND' ? 404 : error.code === 'UPLOAD_INCOMPLETE' ? 409 : error.code === 'LIMIT_EXCEEDED' ? 429 : 503, code: error.code === 'NOT_FOUND' ? 'upscale_upload_not_found' : 'upscale_storage_unavailable' };
         fail(job.admissionFailure.status, job.admissionFailure.code);

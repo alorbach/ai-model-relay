@@ -139,6 +139,41 @@ evidence for the exact image and worker that would serve each model. The probe
 has no public submission route or user-supplied fixture. A failed cleanup holds
 the reservation in quarantine. No CUDA probe was executed for this revision.
 
+## Pairing-scoped candidate HTTP acceptance
+
+The operator can start a local Relay process with
+`AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E=1`,
+`AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E_ORIGIN` set to the canonical Origin
+of a test pairing, and `AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E_TOKEN_SHA256`
+set to the lowercase SHA-256 of that pairing's bridge token. Set
+`AI_MODEL_RELAY_IMAGE_UPSCALE_DOCKER` to the absolute path of the local Docker CLI.
+The Relay reads these values at startup. The supplied Origin and the token
+presented in `X-Alorbach-Bridge-Token` must match both the configured identity
+and the live pairing. Pairing rotation or revocation blocks further access
+under the original startup configuration.
+
+| Method | Operator test path | Request |
+| --- | --- | --- |
+| `POST` | `/v1/relay/operator-test/image-upscale` | Existing signed-style binary image request with an explicit model ID |
+| `POST` | `/v1/relay/operator-test/image-upscale/cancel` | JSON `request_id` for a test job owned by the pairing |
+| `GET` | `/v1/relay/operator-test/image-upscale/<request_id>/artifact` | PNG from the `artifact_url` returned by a successful test job |
+
+Use the four candidate profiles `realesrgan-x2plus`, `realesrgan-x4plus`,
+`drct-classical-x4` and `hat-s-classical-x4` with the
+`model-relay:local-upscale:` prefix. The test route checks the fixed candidate
+image, worker and model checkpoint pins and applies the operator GPU preflight
+inside the shared GPU queue. It rejects every other model before reading source
+bytes. The dedicated path owns all of its requests, including errors, and keeps
+its artifacts and cancellation separate from legacy job routes. Successful
+test responses include `operator_test: true`, the image and worker pins and
+`publication_approved: false`. Serving approval requires validation evidence
+for the separate serving runtime. The CPU-only integration test exercises the
+Relay HTTP handler and JobManager with simulated Docker output.
+
+```powershell
+node test/upscale-image-operator-e2e-routes.test.js
+```
+
 ## Preserved image contract and gaps
 
 `run(payload, session)` accepts the existing source bytes/MIME, model, scale,

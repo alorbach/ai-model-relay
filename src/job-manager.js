@@ -254,6 +254,7 @@ class JobManager {
 			requestId: String(meta.requestId || ''),
 			origin: String(meta.origin || '').trim(),
 			ownerHash,
+			allowOwnerRunningCancel: meta.allowOwnerRunningCancel === true,
 			type: String(meta.type || 'job'),
 			model: String(meta.model || ''),
 			provider: safeJobMetadata(meta.provider),
@@ -427,6 +428,22 @@ class JobManager {
 		const job = this.running.get(numericId) || this.queue.find((entry) => entry.id === numericId);
 		if (!job || !job.ownerHash || !this._cancelOwnerMatches(job, owner)) return false;
 		return this.cancel(numericId, owner);
+	}
+
+	/** Cancel one unambiguous active job in the caller's authenticated scope. */
+	cancelOwnedByRequestId(requestId, owner, type, provider) {
+		if (!requestId || !owner?.ownerHash || !type || !provider) return '';
+		const matches = [...this.queue, ...this.running.values()].filter((job) => job.ownerHash &&
+			job.requestId === requestId && job.type === type && job.provider === provider && this._cancelOwnerMatches(job, owner));
+		if (matches.length !== 1) return '';
+		const [job] = matches;
+		if (job.status === 'cancelling' && job.allowOwnerRunningCancel) return 'cancelling';
+		if (job.status === 'running') {
+			if (!job.allowOwnerRunningCancel) return 'running_cancel_unavailable';
+			// An HTTP abort must never free the CUDA slot without positive teardown evidence.
+			if (usesLocalGpu(job)) job.requireTerminationConfirmation = true;
+		}
+		return this.cancelOwned(job.id, owner) ? job.status : '';
 	}
 
 	/** Cancel by Relay-local id without exposing artifacts or source bytes. */

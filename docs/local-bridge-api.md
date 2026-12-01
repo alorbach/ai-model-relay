@@ -771,6 +771,14 @@ Response:
 
 The bridge writes the submitted audio to a temporary local file, runs `src/asr-runner.py` for faster-whisper or `src/asr-qwen-runner.py` for Qwen providers, and requires explicit per-word `start` and `end` seconds. Missing timestamps are returned as an output-detection failure. The JSON body is still bounded by the bridge request size limit. This legacy route remains local ASR only; use `/v1/relay/jobs/transcribe` with `model-relay:xai:stt` for the deliberate cloud option.
 
+## `POST /v1/relay/jobs/transcribe/cancel`
+
+Cancel a local ASR job submitted to `/v1/relay/jobs/transcribe`. Send the same paired origin and `X-Alorbach-Bridge-Token` header, plus the original `request_id`, `job_token`, and `request_hash` strings in the JSON body. Use a separate HTTP request while the original transcription is pending.
+
+- HTTP 200 returns `{ "success": true, "request_id": "…", "status": "cancelled" }` for a queued job, or `status: "cancelling"` when a running sandbox worker receives the abort request. An authenticated retry during cleanup also returns `"cancelling"`. The original transcription request returns HTTP 409 after successful cancellation. An unconfirmed sandbox exit quarantines the shared GPU reservation and the original request reports `local_gpu_termination_unconfirmed`.
+- HTTP 409 with `local_asr_running_cancel_unavailable` means a host ASR job has already started and continues running.
+- HTTP 404 with `local_asr_job_not_found` covers an unmatched or ambiguous job identity. The endpoint applies only to local ASR jobs submitted to the Relay transcription route.
+
 ## `POST /v1/music/analyze`
 
 Runs bounded local acoustic feature extraction. It requires pairing and the signed envelope; `/v1/relay/jobs/music/analyze` uses the same payload and can select the persisted `music.analyze` default.

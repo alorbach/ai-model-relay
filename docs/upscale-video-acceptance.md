@@ -111,3 +111,45 @@ does not supply per-job VRAM isolation.
 The historical direct-worker smoke and isolated adversarial test fail before
 process or server creation. Their retained procedures use private queues. An
 unset `RELAY_UPSCALE_SMOKE` reports a skip.
+
+## Authenticated HTTP fixture acceptance
+
+The operator can exercise two repository-owned 32×32 FFV1 Matroska fixtures at
+2× and 4× through an already running Relay that was explicitly provisioned for
+fixture acceptance. The fixtures have a gap in the video timeline. One also
+contains non-silent mono 48 kHz PCM. The client sends them through the normal
+paired upload API and uses `/v1/relay/operator/video-upscale` to submit, poll,
+cancel and retrieve the result. The operator path uses the same JobManager,
+storage budget, CUDA producer, and independent CPU verifier as the serving path.
+
+Provision the Relay with its shared private upload and artifact roots, pinned
+video image, absolute Docker CLI path and `AI_MODEL_RELAY_UPSCALE_SANDBOX_ENABLED=1`.
+Set `AI_MODEL_RELAY_UPSCALE_VIDEO_ACCEPTANCE_TOKEN_SHA256` to the lowercase SHA-256
+of a separately generated 64-character lowercase hex secret (32 random bytes,
+hashed as the UTF-8 hex string). The operator header must match that digest on
+every request from the loopback socket. Normal paired origin and bridge token
+checks apply to both the upload and operator job. The Relay validates both the
+completed upload metadata and the exact bytes it sends to the workers. The
+operator path admits one fixture job at a time.
+
+In the calling shell, supply the existing paired origin in
+`AI_MODEL_RELAY_VIDEO_ACCEPTANCE_ORIGIN`, the bridge token in
+`AI_MODEL_RELAY_VIDEO_ACCEPTANCE_BRIDGE_TOKEN`, and the separate hex secret in
+`AI_MODEL_RELAY_VIDEO_ACCEPTANCE_TOKEN`. Run the following from the repository
+against the provisioned loopback port:
+
+```powershell
+node scripts/upscale-video-http-acceptance.js 8765 C:\path\to\new-video-fixture-report.json
+```
+
+The JSON report records acceptance and terminal status, input/output digests,
+fixture name, image and job IDs, server-reported verification and termination,
+and source deletion. If admission remains uncertain after an idempotent retry,
+the report includes the request and upload IDs for correlation. It sets
+`serving_evidence: false` even after all four
+successful downloads. The serving assertions remain governed by the real
+acceptance gates above. Queue observations under competing real workloads,
+hostile inputs, OOM, timing of cancellation or timeout, and independent
+operator inventory remain separate acceptance work. No live run is recorded
+for this fixture endpoint. The coordinator route tests cover its HTTP contract
+and quarantine behavior using worker doubles.

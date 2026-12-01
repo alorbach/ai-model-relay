@@ -272,6 +272,7 @@ function createRenderUploadRoutes({ config = {}, security, requirePairing, stora
       let opening = Promise.resolve();
       const lease = Object.freeze({
         sizeBytes: snapshot.totalBytes,
+        sha256: snapshot.sha256,
         open() {
           if (released) return Promise.reject(Object.assign(new Error('Upload lease released'), { code: 'INVALID_CAPABILITY' }));
           const result = opening.then(async () => {

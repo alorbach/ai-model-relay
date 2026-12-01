@@ -26,7 +26,8 @@ const { createEncodeRoutes, encodeConfigFromEnv } = require('./encode-coordinato
 const { createAsrRoutes, asrConfigFromEnv } = require('./asr-coordinator-routes');
 const { createStartupAsrProbe } = require('./asr-legacy-operator-probe');
 const { createUpscaleRoutes, upscaleConfigFromEnv } = require('./upscale-coordinator-routes');
-const { createUpscaleImageRoutes, imageUpscaleConfigFromEnv } = require('./upscale-image-routes');
+const { createUpscaleImageRoutes, createOperatorImageUpscaleRoutes, imageUpscaleConfigFromEnv } = require('./upscale-image-routes');
+const { operatorImageUpscaleConfigFromEnv } = require('./upscale-image-e2e');
 const { createStartupImageUpscaleProbe } = require('./upscale-image-operator-probe');
 const { RenderStorageBudget } = require('./render-storage-budget');
 const { attachBridgeShutdown } = require('./bridge-shutdown');
@@ -572,6 +573,11 @@ function bridgeToken(req) {
 	}
 }
 
+function transcriptionOwnerHash(token, body) {
+	if ([body?.request_id, body?.job_token, body?.request_hash].some((value) => typeof value !== 'string' || !value)) return '';
+	return crypto.createHash('sha256').update(JSON.stringify([token, body.job_token, body.request_hash])).digest('hex');
+}
+
 function cookieValue(req, name) {
 	for (const part of String(req.headers.cookie || '').split(';')) {
 		const separator = part.indexOf('=');
@@ -987,6 +993,7 @@ async function route(req, res, context) {
 	}
 
 	const url = new URL(req.url, 'http://127.0.0.1');
+	if (await context.operatorImageUpscaleRoutes.handle(req, res, url)) return;
 	if (await context.renderUploads.handle(req, res, url)) return;
 	if (await context.renderUrlImports.handle(req, res, url)) return;
 	if (await context.blenderRoutes.handle(req, res, url)) return;
@@ -1262,6 +1269,17 @@ async function route(req, res, context) {
 		if (!providerTestOrigin) return;
 	}
 
+	let transcriptionCancelOrigin = '';
+	if (url.pathname === '/v1/relay/jobs/transcribe/cancel') {
+		res.setHeader('Connection', 'close');
+		if (url.search) {
+			sendErrorJson(req, res, 400, { success: false, category: 'validation', message: 'Transcription cancellation accepts no query parameters.' }, '', { route: url.pathname });
+			return;
+		}
+		transcriptionCancelOrigin = requirePairing(req, res, bridgeSecurity);
+		if (!transcriptionCancelOrigin) return;
+	}
+
 	let body;
 	try {
 		body = await readBody(req, bridgeSecurity.MAX_BODY_BYTES || security.MAX_BODY_BYTES);
@@ -1273,6 +1291,28 @@ async function route(req, res, context) {
 	}
 
 	if (STATUS_PAGE_MUTATORS.has(url.pathname) && url.pathname !== '/v1/relay/test' && !requireLocalPageOrigin(req, res, origin)) {
+		return;
+	}
+
+	if (transcriptionCancelOrigin) {
+		if (!requirePairing(req, res, bridgeSecurity)) return;
+		const requestId = body?.request_id;
+		const ownerHash = transcriptionOwnerHash(headerBridgeToken(req), body);
+		if (!ownerHash) {
+			sendErrorJson(req, res, 400, { success: false, category: 'validation', message: 'The original job token, request hash, and request id are required.' }, transcriptionCancelOrigin, { route: url.pathname });
+			return;
+		}
+		const status = jobManager.cancelOwnedByRequestId(requestId, { origin: transcriptionCancelOrigin, ownerHash }, 'transcribe', 'local-asr');
+		if (!status) {
+			sendErrorJson(req, res, 404, { success: false, code: 'local_asr_job_not_found', message: 'No cancellable local transcription matches this request.' }, transcriptionCancelOrigin, { route: url.pathname });
+			return;
+		}
+		if (status === 'running_cancel_unavailable') {
+			sendErrorJson(req, res, 409, { success: false, code: 'local_asr_running_cancel_unavailable', message: 'Cancellation after start requires the isolated ASR sandbox.' }, transcriptionCancelOrigin, { requestId, route: url.pathname });
+			return;
+		}
+		context.statusCache.sync();
+		sendJson(res, 200, { success: true, request_id: requestId, status }, transcriptionCancelOrigin);
 		return;
 	}
 
@@ -1666,11 +1706,21 @@ async function route(req, res, context) {
 		const resolved = isRelayRoute ? relayPayloadFor(context, 'transcribe', body.payload || {}) : { payload: body.payload || {} };
 		if (resolved.error) { sendErrorJson(req, res, 503, resolved.error, pairedOrigin, { requestId: body.request_id, route: url.pathname }); return; }
 		const display = isRelayRoute ? jobDisplayMeta(context, 'transcribe', resolved.payload, '', '', resolved.resolved) : { provider: 'local-asr', providerLabel: 'Local ASR', workflow: workflowForJob('transcribe', 'local-asr') };
+		const ownedLocal = isRelayRoute && display.provider === 'local-asr';
+		const ownerHash = ownedLocal ? transcriptionOwnerHash(bridgeToken(req), body) : '';
+		if (ownedLocal && !ownerHash) {
+			sendErrorJson(req, res, 400, { success: false, category: 'validation', message: 'The signed job token, request hash, and request id must be nonempty strings.' }, pairedOrigin, { route: url.pathname });
+			return;
+		}
 		const result = await jobManager.run({
 			requestId: body.request_id,
 			type: 'transcribe',
 			model: modelFromPayload(resolved.payload, 'local-asr'),
 			origin: pairedOrigin,
+			...(ownedLocal ? {
+				ownerHash,
+				allowOwnerRunningCancel: resolved.resolved?.capabilities?.sandbox === true,
+			} : {}),
 			...display,
 		}, (session) => isRelayRoute ? context.backends.run('transcribe', resolved.payload, session) : codexAdapter.transcribe(resolved.payload, session));
 		if (!result.success) {
@@ -1862,6 +1912,7 @@ function createServer(options = {}) {
 	context.asrRoutes = createAsrRoutes({ config: options.asrSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
 	context.upscaleRoutes = createUpscaleRoutes({ config: options.upscaleSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
 	context.imageUpscaleRoutes = createUpscaleImageRoutes({ config: options.imageUpscaleSandbox, jobManager: context.jobManager, security: context.security, requirePairing, getDefaultModel: () => context.relaySettings.settings().defaults.upscale });
+	context.operatorImageUpscaleRoutes = createOperatorImageUpscaleRoutes({ config: options.operatorImageUpscaleE2e, jobManager: context.jobManager, security: context.security, requirePairing });
 	// Local synthetic probes share the Relay GPU lane and run a read-only
 	// Docker and NVIDIA preflight before each worker launch.
 	const reportAsr = evidence => appendLog('server', 'Operator ASR hardware probe.', evidence);
@@ -1931,7 +1982,7 @@ function createServer(options = {}) {
 			// Invoke every closer, including when another throws synchronously, and
 			// retain one result across explicit and HTTP-event shutdown paths. Keep
 			// storage locked if any worker cannot establish its termination.
-			const closers = [context.blenderRoutes, context.remotionRoutes, operatorRemotionProbe, context.encodeRoutes, context.asrRoutes, operatorAsrProbe, context.upscaleRoutes, context.imageUpscaleRoutes, operatorImageUpscaleProbe, operatorMediaProbeBatch, context.renderUrlImports];
+			const closers = [context.blenderRoutes, context.remotionRoutes, operatorRemotionProbe, context.encodeRoutes, context.asrRoutes, operatorAsrProbe, context.upscaleRoutes, context.imageUpscaleRoutes, context.operatorImageUpscaleRoutes, operatorImageUpscaleProbe, operatorMediaProbeBatch, context.renderUrlImports];
 			cleanupPromise = Promise.allSettled(closers.map(service => Promise.resolve().then(() => service.close()))).then(results => {
 				const failure = results.find(result => result.status === 'rejected');
 				if (failure) throw failure.reason;
@@ -1994,6 +2045,7 @@ function startServer(options = {}) {
 		asrSandbox: options.asrSandbox !== undefined ? options.asrSandbox : asrConfigFromEnv(),
 		upscaleSandbox: options.upscaleSandbox !== undefined ? options.upscaleSandbox : upscaleConfigFromEnv(),
 		imageUpscaleSandbox: options.imageUpscaleSandbox !== undefined ? options.imageUpscaleSandbox : imageUpscaleConfigFromEnv(),
+		operatorImageUpscaleE2e: options.operatorImageUpscaleE2e !== undefined ? options.operatorImageUpscaleE2e : operatorImageUpscaleConfigFromEnv(),
 		persistPairingFailures: options.persistPairingFailures !== false,
 	});
 	return new Promise((resolve, reject) => {
