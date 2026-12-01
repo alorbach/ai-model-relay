@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const { JobManager } = require('./job-manager');
 const { createUpscaleImageSandbox, validateImageUpscalePayload, IMAGE_ID, WORKER_SHA256, CANDIDATE_IMAGE_ID, CANDIDATE_WORKER_SHA256, MODELS, PROFILES, LIMITS } = require('./upscale-image-sandbox');
 const { MIGRATABLE_MODELS } = require('./upscale-image-models');
-const { imageModelAdmission, savedRestrictedUseAcknowledgement } = require('./upscale-image-consent');
+const { imageModelAdmission, savedRestrictedUseAcknowledgement, hasRestrictedUseAcknowledgement } = require('./upscale-image-consent');
 const { OPERATOR_IMAGE_UPSCALE_PATH, createOperatorImageUpscaleContext } = require('./upscale-image-e2e');
 const { CANCELLATION_PAUSED_PHASE } = require('./upscale-image-cancellation');
 const SUBMIT = '/v1/relay/jobs/upscale', CANCEL = SUBMIT + '/cancel';
@@ -210,7 +210,7 @@ function createImageRoutes({ config = {}, jobManager, security, requirePairing, 
     if (provider && provider !== 'local-upscale') { fail(503, 'local_upscale_sandbox_model_unavailable', 'configuration'); return true; }
     const profile = Object.hasOwn(PROFILES, model) ? PROFILES[model] : undefined;
     const admission = () => operator ? (operator.allowsModel(model) ? 'sandbox' : 'unavailable') :
-      Object.hasOwn(migrations, model) ? 'sandbox' : config.enforceSandbox === true ?
+      Object.hasOwn(migrations, model) ? (profile?.academic_only && !hasRestrictedUseAcknowledgement(model, savedRestrictedUseAcknowledgement(model)) ? 'acknowledgement_required' : 'sandbox') : config.enforceSandbox === true ?
         imageModelAdmission(profile, profile?.academic_only ? savedRestrictedUseAcknowledgement(model) : null) : 'legacy';
     if (admission() === 'legacy') return false;
     if (admission() === 'acknowledgement_required') { fail(403, 'local_upscale_restriction_acknowledgement_required', 'configuration'); return true; }

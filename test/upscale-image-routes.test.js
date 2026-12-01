@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { JobManager } = require('../src/job-manager');
 const { createUpscaleImageRoutes, imageUpscaleConfigFromEnv } = require('../src/upscale-image-routes');
 const { IMAGE_ID, WORKER_SHA256, CANDIDATE_IMAGE_ID, CANDIDATE_WORKER_SHA256 } = require('../src/upscale-image-sandbox');
+const { APISR_MODEL, createRestrictedUseAcknowledgement } = require('../src/upscale-image-consent');
 const { png, payload } = require('../scripts/upscale-image-acceptance');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { resolve, promise }; };
@@ -122,6 +123,24 @@ async function tests() {
     assert.strictEqual((await candidate.signed('unapproved-candidate')).status, 503);
     assert.strictEqual(candidate.fallthrough, 0, 'Candidate evidence cannot replace the serving pin or route a migrated model to the host.');
   } finally { await candidate.close(); }
+  const localUpscale = require('../src/local-upscale'), originalSettings = localUpscale.settings;
+  let acknowledgement;
+  localUpscale.settings = () => ({ model_records: { [APISR_MODEL]: { restricted_use_acknowledgement: acknowledgement } } });
+  const apisr = await harness(sandbox, { config: { ...config, enforceSandbox: false, candidateImageId: CANDIDATE_IMAGE_ID,
+    candidateEvidence: { image_id: CANDIDATE_IMAGE_ID, worker_sha256: CANDIDATE_WORKER_SHA256 },
+    migrations: { [APISR_MODEL]: { enabled: true, cuda_verified: true, integrity_verified: true } } } });
+  try {
+    const request = { ...payload(2), model: APISR_MODEL }, initialRuns = runs;
+    const denied = await apisr.signed('apisr-no-consent', request);
+    assert.strictEqual(denied.status, 403);
+    assert.strictEqual(denied.body.code, 'local_upscale_restriction_acknowledgement_required');
+    assert.strictEqual(runs, initialRuns); assert.strictEqual(apisr.fallthrough, 0);
+    acknowledgement = { ...createRestrictedUseAcknowledgement(APISR_MODEL, true), restrictions_version: 'old' };
+    assert.strictEqual((await apisr.signed('apisr-old-consent', request)).status, 403);
+    acknowledgement = createRestrictedUseAcknowledgement(APISR_MODEL, true);
+    assert.strictEqual((await apisr.signed('apisr-consented', request)).status, 200);
+    assert.strictEqual(runs, initialRuns + 1); assert.strictEqual(apisr.fallthrough, 0);
+  } finally { localUpscale.settings = originalSettings; await apisr.close(); }
   let videoClaims = 0;
   const precedingRoutes = { async handle(req, res, url) {
     if (req.method !== 'POST' || url.pathname !== '/v1/relay/jobs/upscale' || req.headers.prefer !== 'respond-async' || req.headers['content-type'] !== 'application/json') return false;

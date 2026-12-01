@@ -26,5 +26,6 @@ const MIGRATABLE_MODELS = Object.freeze({
   REALESRGAN_X4PLUS: 'model-relay:local-upscale:realesrgan-x4plus',
   DRCT_CLASSICAL_X4: 'model-relay:local-upscale:drct-classical-x4',
   HAT_S_CLASSICAL_X4: 'model-relay:local-upscale:hat-s-classical-x4',
+  APISR_ANIME_X2: 'model-relay:local-upscale:apisr-anime-x2',
 });
 module.exports = { PROFILES, MIGRATABLE_MODELS };

@@ -130,14 +130,15 @@ async function harness(imageUpscaleSandbox, useStartup = false) {
 
   // The candidate image is admitted per model, with the original synchronous
   // response contract and no host fallback for an opted-in model.
-  const migrations = Object.fromEntries(Object.values(MIGRATABLE_MODELS).map(model =>
+  const servingModels = Object.values(MIGRATABLE_MODELS).filter(model => model !== MIGRATABLE_MODELS.APISR_ANIME_X2);
+  const migrations = Object.fromEntries(servingModels.map(model =>
     [model, { enabled: true, cuda_verified: true, integrity_verified: true }]));
   const candidateConfig = { ...config, enforceSandbox: false, candidateImageId: CANDIDATE_IMAGE_ID, migrations,
     candidateEvidence: { image_id: CANDIDATE_IMAGE_ID, worker_sha256: CANDIDATE_WORKER_SHA256 } };
   const migrated = await harness(candidateConfig);
   const beforeMigrationHost = hostCalls, beforeMigrationSandbox = starts;
   try {
-    for (const [index, model] of Object.values(MIGRATABLE_MODELS).entries()) {
+    for (const [index, model] of servingModels.entries()) {
       const scale = model.endsWith('x2plus') ? 2 : 4;
       const response = await migrated.signed(`migrated-${index}`, { ...payload(scale), model });
       assert.equal(response.status, 200);
@@ -159,7 +160,7 @@ async function harness(imageUpscaleSandbox, useStartup = false) {
     assert.equal(hostCalls, failedCandidateHost, 'Sandbox failure must not invoke the host backend.');
   } finally { execution = null; await failedCandidate.close(); }
 
-  for (const model of Object.values(MIGRATABLE_MODELS)) {
+  for (const model of servingModels) {
     const scale = model.endsWith('x2plus') ? 2 : 4;
     for (const missing of ['cuda_verified', 'integrity_verified']) {
       const before = hostCalls;
