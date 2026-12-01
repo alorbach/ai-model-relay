@@ -1,0 +1,19 @@
+docs/remotion-egl-initialize-diagnostics.md
+  s_a693de8e77e04c::t_394b98658f21c6 6-7,16-25,89-91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6e7da254ed735b88a316b71c2c4c985aaa1bc829",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
