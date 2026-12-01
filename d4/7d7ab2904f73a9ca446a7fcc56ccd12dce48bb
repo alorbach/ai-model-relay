@@ -1,0 +1,59 @@
+sandbox/asr/qwen-diagnostics/build-and-verify-cpu.js
+  s_a693de8e77e04c::t_7ce2c5c33aaa46 1-42,47-119,122-136,139-140
+  s_a693de8e77e04c::t_c750e3d9549cfb 43-46,120-121,137-138
+src/asr-legacy-operator-probe.js
+  s_a693de8e77e04c::t_360134ef4bde98 7,25-26,47,91,94-97,100-101,104,127
+sandbox/asr/qwen-diagnostics/instrument-workers.py
+  s_a693de8e77e04c::t_872c04a6e7fcf9 1-27,30-90
+  s_a693de8e77e04c::t_20e8bd3f319521 28-29
+sandbox/asr/qwen-diagnostics/cpu-overlay.receipt.json
+  s_a693de8e77e04c::t_e5d1ce833287dc 1-245
+test/sandbox-python.test.js
+  s_a693de8e77e04c::t_345e15b4ca7a01 17
+sandbox/asr/qwen-diagnostics/verify-overlay.py
+  s_a693de8e77e04c::t_faa68f39011118 1-29
+test/asr-legacy-operator-probe.test.js
+  s_a693de8e77e04c::t_2c88d0528753ee 24,50,55-61,89-93,255-295
+  s_a693de8e77e04c::t_07ebcae8e56b80 296
+sandbox/asr/qwen-diagnostics/.dockerignore
+  s_a693de8e77e04c::t_872c04a6e7fcf9 1-3
+docs/upscale-video-acceptance.md
+  s_a693de8e77e04c::t_b538624cf0be99 212-214
+  s_a693de8e77e04c::t_7ad335de133794 4-6,38-67,155-158,160,211,218
+sandbox/asr/qwen-diagnostics/test_instrument_workers.py
+  s_a693de8e77e04c::t_2673f1a2c1eb0f 2,42-43,45-51
+  s_a693de8e77e04c::t_20e8bd3f319521 120,143,150
+  s_a693de8e77e04c::t_345e15b4ca7a01 6,14,107,144
+  s_a693de8e77e04c::t_6a3938348d310e 1,3-5,7-13,15-41,44,52,59-106,108-119,121-142,145-149,151-169
+  s_a693de8e77e04c::t_c750e3d9549cfb 53-58
+docs/asr-legacy-sandbox.md
+  s_a693de8e77e04c::t_91c87a7b73f7ea 179-185,192-210,219
+  s_a693de8e77e04c::t_f7080ea25da1da 211-218,220-236
+  s_a693de8e77e04c::t_18f49516dfff11 237
+src/asr-sandbox.js
+  s_a693de8e77e04c::t_c4e45f29fa251a 16-26,74,156,167-172,175-176,178,208,243,245,248,273
+  s_a693de8e77e04c::t_2c88d0528753ee 166,173-174,247
+sandbox/asr/qwen-diagnostics/Dockerfile
+  s_a693de8e77e04c::t_872c04a6e7fcf9 1-7
+docs/upscale-image-sandbox.md
+  s_a693de8e77e04c::t_7ad335de133794 204-205,233-246,248-251
+  s_a693de8e77e04c::t_b538624cf0be99 247
+sandbox/asr/qwen-diagnostics/worker.overlay.lock.json
+  s_a693de8e77e04c::t_faa68f39011118 1-4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d47d7ab2904f73a9ca446a7fcc56ccd12dce48bb",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
