@@ -166,6 +166,15 @@ would establish CUDA and word timings for this fixture. The separate
 container's cancellation and removal after Docker observed it running. The
 container can reach that state before loading the ASR model or starting an
 inference. The probe always reports `inference_cancellation_verified: false`.
+
+An `inference_failed` receipt includes a fixed `failure_reason` for worker
+failure or for the rejected backend, language, duration, transcript, word
+coverage or timing check. For a worker failure the receipt can also contain an
+allowlisted `sandbox_code`, such as `asr_word_timestamps_missing`. These fields
+carry categories only. The probe keeps raw transcripts, words, worker messages
+and stack traces out of its receipts. The exact normalized comparison remains
+part of the fixture.
+
 The legacy API gate still requires separate acceptance. German speech accuracy
 and sustained long-audio inference also require separate tests. This change
 contains no real CUDA probe result or legacy HTTP acceptance evidence. The

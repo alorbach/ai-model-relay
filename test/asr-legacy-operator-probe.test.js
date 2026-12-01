@@ -169,9 +169,50 @@ test('rejects unusable timestamps and never attempts cancellation after inferenc
 	const probe = testProbe(manager, docker.createWorker);
 	const status = await probe.start();
 	assert.equal(status.outcome, 'inference_failed');
+	assert.equal(status.failure_reason, 'word_timing_invalid');
 	assert.equal(status.termination_confirmed, true);
 	assert.equal(status.cuda_word_timestamps, false);
 	assert.equal(docker.calls.filter(args => args[3] === 'create').length, 1);
+	assert.equal(docker.containers.size, 0);
+});
+
+test('operator receipts classify failures without copying worker output', async () => {
+	const privateValue = 'fixture-only-raw-value';
+	const referenceResult = { success: true, backend: 'cuda', ...transcript, termination_confirmed: true };
+	for (const [changes, reason, sandboxCode] of [
+		[{ success: false, code: 'asr_timeout' }, 'worker_failed', 'asr_timeout'],
+		[{ success: false, code: privateValue }, 'worker_failed', undefined],
+		[{ backend: privateValue }, 'backend_not_cuda'],
+		[{ language: privateValue }, 'language_mismatch'],
+		[{ duration: 7 }, 'duration_mismatch'],
+		[{ text: privateValue }, 'transcript_mismatch'],
+		[{ words: [] }, 'words_missing'],
+		[{ words: [{ word: privateValue, start: 0, end: 0.1 }] }, 'word_coverage_mismatch'],
+	]) {
+		const manager = new JobManager();
+		let runs = 0;
+		const probe = testProbe(manager, () => ({ run() {
+			runs++;
+			return { ...referenceResult, ...changes };
+		} }));
+		const status = await probe.start();
+		assert.equal(status.outcome, 'inference_failed');
+		assert.equal(status.failure_reason, reason);
+		assert.equal(status.sandbox_code, sandboxCode);
+		assert.equal(status.termination_confirmed, true);
+		assert.equal(runs, 1);
+		assert.ok(!JSON.stringify(status).includes(privateValue));
+		assert.ok(!JSON.stringify(status).includes(REFERENCE));
+	}
+});
+
+test('missing worker timestamps preserve the classified operator verifier code', async () => {
+	const manager = new JobManager(), docker = mockDocker({ first: { ...transcript, words: [] } });
+	const status = await testProbe(manager, docker.createWorker).start();
+	assert.equal(status.outcome, 'inference_failed');
+	assert.equal(status.failure_reason, 'worker_failed');
+	assert.equal(status.sandbox_code, 'asr_word_timestamps_missing');
+	assert.equal(status.termination_confirmed, true);
 	assert.equal(docker.containers.size, 0);
 });
 

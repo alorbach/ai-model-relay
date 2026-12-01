@@ -164,7 +164,13 @@ function createAsrSandbox(options = {}) {
         else {
           const state = await inspect(name, { signal: session.signal });
           if (state?.Running !== false || state.Status !== 'exited' || state.ExitCode !== 0 || state.OOMKilled !== false) result = failed('asr_exit_unconfirmed');
-          else result = { success: true, backend: 'cuda', ...parseResult(execution.stdout), termination_confirmed: true };
+          else {
+            try { result = { success: true, backend: 'cuda', ...parseResult(execution.stdout), termination_confirmed: true }; }
+            catch (error) {
+              if (options.operatorProbe !== true) throw error;
+              result = failed(error.message === 'word_timestamps_missing' ? 'asr_word_timestamps_missing' : 'asr_output_invalid');
+            }
+          }
         }
       } catch { result = failed('asr_sandbox_failed'); }
       finally {

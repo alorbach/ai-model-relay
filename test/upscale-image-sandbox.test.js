@@ -14,10 +14,11 @@ const { APISR_MODEL, createRestrictedUseAcknowledgement, hasRestrictedUseAcknowl
 const payload = { source_bytes: Buffer.from('source'), source_mime_type: 'image/png', model: 'model-relay:local-upscale:realesrgan-x2plus', scale: 2,
   output_policy: 'retain_native_x2', crop_pixels: { left: 2, top: 1, right: 5, bottom: 6, width: 3, height: 5 },
   target_print: { width: 5, height: 8 }, output_print: { width: 6, height: 10 } };
-function resultFrame(settings, data = png(settings.output_print.width, settings.output_print.height)) {
+function resultFrame(settings, data = png(settings.output_print.width, settings.output_print.height), provenanceOverrides = {}) {
   const metadata = { success: true, output: { ...settings.output_print, mime_type: 'image/png', byte_size: data.length, checksum: crypto.createHash('sha256').update(data).digest('hex') },
     provenance: { model_id: settings.model, native_scale: settings.scale, weight_checksum: PROFILES[settings.model].checksum,
-      model_class: PROFILES[settings.model].model_class, downsampler: 'none', precision: 'fp16', tile: 128, cuda_device: 'synthetic-test-only' } };
+      model_class: PROFILES[settings.model].model_class, downsampler: 'none', precision: 'fp16', tile: 128,
+      cuda_device: 'synthetic-test-only', ...provenanceOverrides } };
   const header = Buffer.from(JSON.stringify(metadata)), length = Buffer.alloc(4); length.writeUInt32BE(header.length);
   return Buffer.concat([length, header, data]);
 }
@@ -25,8 +26,10 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function testOperatorProbe() {
   const jobManager = new JobManager(), started = [], completions = [];
+  const privateValue = 'fixture-only-raw-value';
   let preflights = 0;
   let probe, currentModel, queuedGpu, cancelAtStart = false, foreignContainer = false, uncertain = false;
+  let diagnosticFixture = false;
   const spawn = (exe, args) => {
     assert.strictEqual(exe, process.execPath);
     const child = new EventEmitter();
@@ -63,6 +66,13 @@ async function testOperatorProbe() {
           assert.ok(frame.subarray(offset, offset + 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')));
           currentModel = settings.model; started.push(settings.model);
           if (cancelAtStart) { completions.push(probe.close()); return; }
+          if (diagnosticFixture) {
+            if (currentModel.endsWith('swinir-classical-x2')) { finish(privateValue, 1); return; }
+            if (currentModel.endsWith('hat-s-classical-x2')) { finish(resultFrame(settings, png(2, 2))); return; }
+            if (currentModel.endsWith('hat-s-classical-x4')) {
+              finish(resultFrame(settings, undefined, { model_class: privateValue })); return;
+            }
+          }
           finish(resultFrame(settings));
         });
       } else if (operation === 'inspect') finish(JSON.stringify({ Running: false, Status: 'exited', ExitCode: 0, OOMKilled: false }));
@@ -108,6 +118,24 @@ async function testOperatorProbe() {
     assert.strictEqual(jobManager.artifactByRequestId(evidence.test, 'https://image-upscale-operator.invalid'), null);
     assert.strictEqual((await queuedGpu.promise).success, true);
     await probe.close();
+    diagnosticFixture = true;
+    const failed = createProbe();
+    const diagnostics = await failed.start();
+    assert.strictEqual(diagnostics.outcome, 'failed');
+    assert.ok(!JSON.stringify(diagnostics).includes(privateValue));
+    for (const [slug, reason, code] of [
+      ['swinir-classical-x2', 'worker_failed', 'local_upscale_sandbox_failed'],
+      ['hat-s-classical-x2', 'artifact_verification_failed', 'local_upscale_manifest_invalid'],
+      ['hat-s-classical-x4', 'provenance_mismatch', undefined],
+    ]) {
+      const observed = diagnostics.models.find(item => item.model.endsWith(slug));
+      assert.strictEqual(observed.outcome, 'failed');
+      assert.strictEqual(observed.failure_reason, reason);
+      assert.strictEqual(observed.sandbox_code, code);
+      assert.strictEqual(observed.termination_confirmed, true);
+    }
+    await failed.close();
+    diagnosticFixture = false;
   } finally {
     if (original) require.cache[localUpscalePath] = original; else delete require.cache[localUpscalePath];
   }

@@ -126,6 +126,10 @@ startup. The local receipt records model outcomes and marks the remainder
 use a two-CPU cap and Docker CPU shares 128.
 Per-model results record CUDA success, output integrity, checkpoint SHA-256 and
 confirmed termination. APISR requires its saved restrictions acknowledgement.
+When a model fails, its local receipt records a fixed `failure_reason` for a
+worker failure, a provenance mismatch or artifact verification failure. When
+available it also records an allowlisted `sandbox_code`. Worker messages,
+unverified provenance values and image bytes stay out of failure receipts.
 DRCT ×2 still requires a reviewed checkpoint and an updated build. The upstream
 discussion currently offers a separately trained third-party model. [DRCT upstream issue #33](https://github.com/ming053l/DRCT/issues/33)
 

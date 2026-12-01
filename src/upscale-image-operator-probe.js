@@ -10,6 +10,12 @@ const { createCandidateImageUpscaleSandbox, CANDIDATE_IMAGE_ID, CANDIDATE_WORKER
 const PROBE_ID = 'image-upscale-cuda-models-v1';
 const PROBE_ORIGIN = 'https://image-upscale-operator.invalid';
 const MINIMUM_FREE_MIB = 6144;
+const SANDBOX_CODES = new Set([
+  'local_upscale_sandbox_failed', 'local_upscale_contract_invalid', 'local_upscale_manifest_invalid',
+  'local_upscale_sandbox_disabled', 'local_upscale_busy', 'local_upscale_cancelled', 'local_upscale_timeout',
+  'local_upscale_output_limit', 'local_upscale_diagnostic_limit', 'local_upscale_input_error',
+  'local_upscale_stream_error', 'local_upscale_cli_error',
+]);
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 
 function fixturePng() {
@@ -43,15 +49,17 @@ function fixturePayload(profile, bytes) {
     output_policy: `retain_native_x${scale}` };
 }
 
-function verifiedArtifact(result, payload, profile) {
+function artifactFailure(result, payload, profile) {
+  if (result?.success !== true) return result?.code === 'local_upscale_manifest_invalid' ? 'artifact_verification_failed' : 'worker_failed';
   const output = result?.response?.output, provenance = result?.response?.provenance;
   const bytes = result?.artifact?.bytes;
-  return result?.success === true && result.sandboxed === true && result.publication_approved === false &&
-    result.artifact?.mime_type === 'image/png' && Buffer.isBuffer(bytes) &&
-    output?.width === payload.output_print.width && output.height === payload.output_print.height &&
-    output.checksum === digest(bytes) && provenance?.weight_checksum === profile.checksum &&
-    provenance.model_id === profile.id && provenance.model_class === profile.model_class &&
-    provenance.native_scale === profile.scale && !!provenance.cuda_device;
+  if (result.sandboxed !== true || result.publication_approved !== false || provenance?.weight_checksum !== profile.checksum ||
+    provenance.model_id !== profile.id || provenance.model_class !== profile.model_class ||
+    provenance.native_scale !== profile.scale || !provenance.cuda_device) return 'provenance_mismatch';
+  if (result.artifact?.mime_type !== 'image/png' || !Buffer.isBuffer(bytes) ||
+    output?.width !== payload.output_print.width || output.height !== payload.output_print.height ||
+    output.checksum !== digest(bytes)) return 'artifact_verification_failed';
+  return null;
 }
 
 // Local application wiring only. This coordinator accepts no request payload,
@@ -100,14 +108,18 @@ function createStartupImageUpscaleProbe({ jobManager, enabled = false, dockerExe
         return { success: false, termination_confirmed: false };
       }
       if (session.signal.aborted) return { success: false, termination_confirmed: true, category: 'cancelled' };
-      const passed = verifiedArtifact(result, payload, profile);
+      const failureReason = artifactFailure(result, payload, profile);
+      const passed = failureReason === null;
+      const acknowledgementRequired = result.code === 'local_upscale_restriction_acknowledgement_required';
       results.push(Object.freeze({
         model: profile.id,
-        outcome: passed ? 'passed' : result.code === 'local_upscale_restriction_acknowledgement_required' ? 'acknowledgement_required' : 'failed',
+        outcome: passed ? 'passed' : acknowledgementRequired ? 'acknowledgement_required' : 'failed',
         termination_confirmed: true,
         cuda_verified: passed,
         integrity_verified: passed,
         ...(passed ? { weight_sha256: profile.checksum, output_sha256: result.response.output.checksum } : {}),
+        ...(!passed && !acknowledgementRequired ? { failure_reason: failureReason } : {}),
+        ...(!passed && SANDBOX_CODES.has(result.code) ? { sandbox_code: result.code } : {}),
       }));
       session.setProgress(results.length * 100 / Object.keys(PROFILES).length);
     }
