@@ -15,6 +15,7 @@ const qwen = require('../sandbox/asr/provision-qwen-06b/image.receipt.json');
 const qwenBig = require('../sandbox/asr/provision-qwen-06b/image-17b.receipt.json');
 const qwenOverlay = require('../sandbox/asr/qwen-diagnostics/cpu-overlay.receipt.json');
 const qwenRetryOverlay = require('../sandbox/asr/qwen-alignment-retry/cpu-overlay.receipt.json');
+const qwenEvidenceOverlay = require('../sandbox/asr/qwen-inference-evidence/cpu-overlay.receipt.json');
 const whisperOverlay = require('../sandbox/asr/whisper-evidence/cpu-overlay.receipt.json');
 
 const REFERENCE = 'This is a short test. Speech is recognized safely inside a sandbox.';
@@ -353,22 +354,19 @@ test('Qwen alignment retry refuses unsupported models and a different diagnostic
 });
 
 test('Qwen evidence requires pinned retry ancestry and interrupts the owner job after CUDA progress', async () => {
-	const image = `sha256:${'c'.repeat(64)}`;
-	for (const parent of qwenRetryOverlay.images) {
-		const modelId = `qwen-evidence:${parent.model_id}`;
+	for (const { model_id: id, image_id: image, parent_image_id: parent } of qwenEvidenceOverlay.images) {
+		const modelId = `qwen-evidence:${id}`;
 		const docker = mockDocker({ evidence: { protocol: 'qwen' } });
 		const manager = new JobManager();
 		const setup = { jobManager: manager, modelId, dockerExecutable: process.execPath,
 			createWorker: docker.createWorker, gpuPreflight: async () => null };
-		assert.equal((await createStartupAsrProbe(setup).start()).outcome, 'diagnostic_image_unavailable');
+		assert.equal((await createStartupAsrProbe({ ...setup, qwenInferenceImages: {} }).start()).outcome, 'diagnostic_image_unavailable');
 		assert.equal(manager.nextId, 1);
-		const status = await createStartupAsrProbe({ ...setup, qwenInferenceImages: {
-			[parent.model_id]: { image_id: image, parent_image_id: parent.image_id },
-		} }).start();
+		const status = await createStartupAsrProbe(setup).start();
 		assert.equal(status.outcome, 'passed');
 		assert.equal(status.probe_mode, 'qwen_inference_cancellation');
 		assert.equal(status.image_id, image);
-		assert.equal(status.parent_image_id, parent.image_id);
+		assert.equal(status.parent_image_id, parent);
 		assert.equal(status.cancellation_fixture_sha256, status.fixture_sha256);
 		assert.equal(status.cuda_word_timestamps, true);
 		assert.equal(status.inference_cancellation_verified, true);

@@ -1,0 +1,187 @@
+{
+  "verified_at_utc": "2026-12-01T10:39:00.243Z",
+  "build_source_sha256": {
+    "Dockerfile": "48cc70f00f592303d182dbeb498ad686e63e61e5dc9cde44eefaf45455f83fd4",
+    "qwen_inference_evidence.py": "2537dc415230314cb1fd538388b44dd8ef77cf39b2343aba5b00bb8ef761b08a"
+  },
+  "parent_receipt_sha256": {
+    "image.receipt.json": "8793283a9764ddd6c3ffc2c0ab2749c6403e5294c24a0bf41400b4a31244bac3",
+    "qwen-diagnostics/cpu-overlay.receipt.json": "cdb41982296439cd831a8d3dfda36e37b5f3baa040bc7a3c701d8af14eb981d4",
+    "qwen-alignment-retry/cpu-overlay.receipt.json": "bd3a7ccf7298ab126cab406b22857eca344d896401f1c92f4ed254fd66875a9b"
+  },
+  "parent_worker_lock_sha256": "2b92a78e23e7c6f3eaf1b61be02d9e371e2028082b478966a435c0c6af5a8a67",
+  "overlay_worker_lock_sha256": "cd6ae64bafec6e9e744f9acf21db1a45a237f030166d57cfaa16a36102f76932",
+  "overlay_worker_sha256": {
+    "asr-qwen-runner.py": "3be0f2ac4eeb444e8cc89829e9d46fff7339952c6c11b02db255cb4ba0475571",
+    "legacy_asr.py": "bb47b30b7c3e93820487eb92b2348362bf14a2a2351331d62cf7cfcd0850d115",
+    "qwen_alignment_retry.py": "e124c01c75dba003a17e99fab4f0c743f69e21d7091c3915fbebb6c1e5e60e09",
+    "qwen_inference_evidence.py": "2537dc415230314cb1fd538388b44dd8ef77cf39b2343aba5b00bb8ef761b08a"
+  },
+  "cpu_verifier_source_sha256": "de0af918b29410ca8db83cfbbf413e2fd8c00cf78dbf577df14d819da80a58b7",
+  "cpu_smoke_source_sha256": "4a86be092ef5692fdf90e1cf53e13597cbd5586e2644c64a1d8fa9d4adb726c4",
+  "cpu_script_sha256": "c3e139e4e608cdecd4a7fd4906600c49f1a2835fc8009a5c01d47e1d4edd1ba8",
+  "cpu_harness_sha256": "a73937f3a467be50cdd69b68f3b6d1586fd7161ac0a4b34b9a87b9ad0934cfcb",
+  "build_harness_sha256": "2faa33bcceaa60fe1ec8be00f33b6a6abe521f4c1b4d233128d56848554d6d76",
+  "input_line_endings": "LF",
+  "build": {
+    "platform": "linux/amd64",
+    "builder": "docker_legacy",
+    "network": "none",
+    "pull": false
+  },
+  "verification": {
+    "runtime": "runc",
+    "network": "none",
+    "host_mounts": false,
+    "read_only_root": true
+  },
+  "images": [
+    {
+      "model_id": "qwen3-asr-0.6b",
+      "image_id": "sha256:8354f11a90e197a88864ae3b099d9cdbb0fadae00fd7749a464c74dc22e9163e",
+      "tag": "relay-asr-qwen-inference-evidence:qwen3-asr-0.6b-dd7ecfd4b0b74d2cb792ffb20c491ebd",
+      "parent_image_id": "sha256:3e8c68a83cd2c509ae8324f6d35599610bbf3d01feef2b7d7a7d5c63e1990de1",
+      "parent_tag": "relay-asr-qwen-alignment-retry:qwen3-asr-0.6b-1f4cc68a65bf436a814fcec05d4e2815",
+      "inherited_layers": [
+        "sha256:9eb9a78eeb101ab215acf43ffb2a709d5fca9ca2a22178564c7ee5cc30774c60",
+        "sha256:f3098f2e4408e57b4f0787f1e18511cd06ddecfad252a0f51f478088fe0052df",
+        "sha256:da331f07f3e9fb1214ced70513485eefe47e1d0a647b4af8fa5afb176b40b2a7",
+        "sha256:f108605b29eebcf199a536318658e173a8b1eb01172bdef33740acc5e50ee9ef",
+        "sha256:b6024dd3821efbc5721ea803f6867e155911ddd5f53e0416c6efd0d9086c1bd4",
+        "sha256:1d4f567069f30d4d411359d1aad8b386642597b322a20ecd4c8bee68aa87faeb",
+        "sha256:c0677e57a483cf19766ff4c42b44cdc89915bdb47caa202acc706144a3397adc",
+        "sha256:cce9c55b7d9f8e0cf6c4430e55c102fda45335fad6a687323ab8a5b093114164",
+        "sha256:4f00df16d21dc0d43e30c671412d2f0bea5cc2f0ca143fc247c4d850eafae311",
+        "sha256:a5f719b10b7d3d554f2cd98c7575f7e581de314dfbed79a8bdd74cfd543ab62a",
+        "sha256:a86dbe6109739bfdb3e13b90aa12d5dab3cfad69d6f3484e23fb7f505e8fb02a",
+        "sha256:4d89fee2666e2bfdcf0c8f3d0da9c983ab88cb78cb7bd40e0c1d708aa5e14eb8",
+        "sha256:934a37f3c700a83741c76ae2ccd813cd060289b4bbbb16701fe6272fb786015d",
+        "sha256:d9255350652e46f5b03e1b2e50c3d514580a727bcf831c8f9451db46921c2f73",
+        "sha256:daf8c0c8c66e6ba2b361cc83e15d9fe2f59fafcfbb570692a4227a104d402abc",
+        "sha256:ebc8295fc11a15f5515b2ba81cf4d7b44cbf473c062f4d32c488d85dfc27b421",
+        "sha256:6e33e5ac2f4bcf10a9adf2e13bc66f949a28381c5be07d96d54815bc86b555a1"
+      ],
+      "overlay_layers": [
+        "sha256:4eb0f9cfff24fab588f68aadd0e7f142e288e6d87b78cec8e5c4b98c2c0446d7",
+        "sha256:760ffec04676134fe87d1cc25372c3a32c63072263ff3882f0f46deb466b2edd"
+      ],
+      "added_bytes": 22286,
+      "memory_limit_gib": 6,
+      "build_config_verified": true,
+      "parent_tag_rechecked": true,
+      "invalid_media_exit_verified": 20,
+      "cpu": {
+        "success": true,
+        "provider": "qwen-asr",
+        "device": "cpu",
+        "dtype": "bfloat16",
+        "cpu_model_loaded": true,
+        "repository": "Qwen/Qwen3-ASR-0.6B",
+        "revision": "5eb144179a02acc5e5ba31e748d22b0cf3e303b0",
+        "model_lock_sha256": "f8182c0bc05342a42d93c8a4bd29e748392a457bc91cf73c512e3e83b1a700ae",
+        "model_file_modes": [
+          "0555"
+        ],
+        "model_owner_uid": 0,
+        "model_directory_mode": "0555",
+        "model_directory_owner_uid": 0,
+        "runtime_uid": 10001,
+        "model_sha256_verified": true,
+        "worker_sha256_verified": true,
+        "gpu_devices_present": false,
+        "ffmpeg_decode_verified": true,
+        "stream_settings_verified": true,
+        "gpu_tested": false,
+        "inference_tested": false,
+        "runtime_evidence_granted": false,
+        "runtime_versions": {
+          "torch": "2.5.1",
+          "numpy": "1.26.4",
+          "qwen-asr": "0.0.6",
+          "transformers": "4.57.6"
+        },
+        "models_loaded": 2,
+        "termination_confirmed": true,
+        "container_removed": true,
+        "cli_close_confirmed": true,
+        "removal_command_succeeded": true
+      }
+    },
+    {
+      "model_id": "qwen3-forced-aligner-0.6b",
+      "image_id": "sha256:8fe0ef7a1b315d4b7d73911f02fbd69c0183e4c6eee00008a5709cb11c472324",
+      "tag": "relay-asr-qwen-inference-evidence:qwen3-forced-aligner-0.6b-3bffac8de485437ba0641b830303b7aa",
+      "parent_image_id": "sha256:06b0e279c4c0a3c6a459d4dfc564feadad0a70ebd2f49cd811c58713bfeedd43",
+      "parent_tag": "relay-asr-qwen-alignment-retry:qwen3-forced-aligner-0.6b-839858c0eea3426ba9854aaf9be6533c",
+      "inherited_layers": [
+        "sha256:9eb9a78eeb101ab215acf43ffb2a709d5fca9ca2a22178564c7ee5cc30774c60",
+        "sha256:f3098f2e4408e57b4f0787f1e18511cd06ddecfad252a0f51f478088fe0052df",
+        "sha256:da331f07f3e9fb1214ced70513485eefe47e1d0a647b4af8fa5afb176b40b2a7",
+        "sha256:f108605b29eebcf199a536318658e173a8b1eb01172bdef33740acc5e50ee9ef",
+        "sha256:b6024dd3821efbc5721ea803f6867e155911ddd5f53e0416c6efd0d9086c1bd4",
+        "sha256:1d4f567069f30d4d411359d1aad8b386642597b322a20ecd4c8bee68aa87faeb",
+        "sha256:c0677e57a483cf19766ff4c42b44cdc89915bdb47caa202acc706144a3397adc",
+        "sha256:cce9c55b7d9f8e0cf6c4430e55c102fda45335fad6a687323ab8a5b093114164",
+        "sha256:4f00df16d21dc0d43e30c671412d2f0bea5cc2f0ca143fc247c4d850eafae311",
+        "sha256:a5f719b10b7d3d554f2cd98c7575f7e581de314dfbed79a8bdd74cfd543ab62a",
+        "sha256:a86dbe6109739bfdb3e13b90aa12d5dab3cfad69d6f3484e23fb7f505e8fb02a",
+        "sha256:4d89fee2666e2bfdcf0c8f3d0da9c983ab88cb78cb7bd40e0c1d708aa5e14eb8",
+        "sha256:52741826f578cbee7c4eb914db416b176284f5672062f99d0ccca710eaf1587c",
+        "sha256:20017dd0ae424bffc09f84dd3c365950fa5de718e79b5efc22ec5825e729b9e8",
+        "sha256:5528a4b31bac1d63692cd847946eddab232d199385c781066470826680803608",
+        "sha256:6caa8d804d5ec2f8e58bae16fdf0180cd1677725dfe02fe67f6b7b9a4b9d0543",
+        "sha256:6bfc06d805a34b2c2ba27a42c59005fbfee0871f6317fde5e61146919de05cdb"
+      ],
+      "overlay_layers": [
+        "sha256:319bb2a3ef161f8d1f24658513f08e5da49f0a7e64700663dc7efc772c91c0ee",
+        "sha256:ca4e20fae9849603944a56fd37e134e5b74a1c8e5629bd621464158266e2a39f"
+      ],
+      "added_bytes": 22286,
+      "memory_limit_gib": 4,
+      "build_config_verified": true,
+      "parent_tag_rechecked": true,
+      "invalid_media_exit_verified": 20,
+      "cpu": {
+        "success": true,
+        "provider": "qwen-aligner",
+        "device": "cpu",
+        "dtype": "bfloat16",
+        "cpu_model_loaded": true,
+        "repository": "Qwen/Qwen3-ForcedAligner-0.6B",
+        "revision": "c7cbfc2048c462b0d63a45797104fc9db3ad62b7",
+        "model_lock_sha256": "f8182c0bc05342a42d93c8a4bd29e748392a457bc91cf73c512e3e83b1a700ae",
+        "model_file_modes": [
+          "0555"
+        ],
+        "model_owner_uid": 0,
+        "model_directory_mode": "0555",
+        "model_directory_owner_uid": 0,
+        "runtime_uid": 10001,
+        "model_sha256_verified": true,
+        "worker_sha256_verified": true,
+        "gpu_devices_present": false,
+        "ffmpeg_decode_verified": true,
+        "stream_settings_verified": true,
+        "gpu_tested": false,
+        "inference_tested": false,
+        "runtime_evidence_granted": false,
+        "runtime_versions": {
+          "torch": "2.5.1",
+          "numpy": "1.26.4",
+          "qwen-asr": "0.0.6",
+          "transformers": "4.57.6"
+        },
+        "models_loaded": 1,
+        "termination_confirmed": true,
+        "container_removed": true,
+        "cli_close_confirmed": true,
+        "removal_command_succeeded": true
+      }
+    }
+  ],
+  "gpu_tested": false,
+  "inference_tested": false,
+  "runtime_evidence_granted": false,
+  "activation_approved": false,
+  "source_recipe_commit": "daec7685333c12724e1c848af105f6040d82ed6c"
+}

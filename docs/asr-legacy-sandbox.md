@@ -397,8 +397,11 @@ The operator probe uses the same fixed speech fixture for the word-timing
 check and a second inference that it cancels. Build the evidence children
 from the pinned retry images with
 `node sandbox/asr/qwen-diagnostics/build-and-verify-cpu.js inference-evidence`.
-After pinning the CPU-verified children, the existing one-shot setting accepts
-`qwen-evidence:qwen3-asr-0.6b` and `qwen-evidence:qwen3-forced-aligner-0.6b`.
+Both children built from recipe commit `daec768` passed the offline CPU smoke
+and container cleanup checks. The existing one-shot setting selects these
+pinned images with `qwen-evidence:qwen3-asr-0.6b` and
+`qwen-evidence:qwen3-forced-aligner-0.6b`.
+[CPU build receipt](../sandbox/asr/qwen-inference-evidence/cpu-overlay.receipt.json)
 
 During the cancellation run only, the worker synchronizes CUDA device 0 after
 the first decoder layer finishes. It emits a token-bound marker, then holds
