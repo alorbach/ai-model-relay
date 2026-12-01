@@ -33,6 +33,20 @@ The CPU-only check confirms Chromium, the Mesa module and the verifier executabl
 
 ## Shared Relay queue
 
+For an explicitly selected comparison, set
+`AI_MODEL_RELAY_OPERATOR_REMOTION_GPU_PROBE_ONCE=d3d12-surfaceless` instead of
+`d3d12`. This adds only `LIBGL_ALWAYS_SOFTWARE=1` to the GPU worker; the
+existing `GALLIUM_DRIVER=d3d12` remains set. In Mesa 22.3.6 this selects the
+surfaceless swrast loader path, while the explicit Gallium selection still
+requests D3D12. Despite the variable's name, success requires the same NVIDIA
+D3D12 renderer and pixel checks; software rendering remains rejected. This is
+an unverified experiment, not evidence that the EGL failure is fixed. It uses
+the same queue, device, isolation and pinned image, and does not change public
+availability. The standard `d3d12` mode is unchanged.
+The completed queue result and status/log include `mesa_surfaceless: true` for
+this selected variant; this marker alone does not establish that the GPU worker
+started or that rendering succeeded.
+
 The local one-shot startup flag `AI_MODEL_RELAY_OPERATOR_REMOTION_GPU_PROBE_ONCE=d3d12` selects this fixture on a supervised Windows Bridge launch. The listening loopback server grants a single-use authorization from inside its production JobManager GPU reservation. An active or queued Relay GPU job causes refusal before the fixture starts. The pinned driver image, pre-start container inspection, hardware renderer and readback checks, independent CPU decode, and cleanup confirmation apply.
 
 Immediately before GPU start, the runner uses read-only NVIDIA-SMI measurements in a five-second admission window. Each query has up to three seconds for a fresh result. It requires the single expected RTX 3060 at index 0, at least 4096 MiB of reported free VRAM and at most 25% reported GPU utilization. After a valid but insufficient result, the runner waits one second and measures again if at least another second remains for the query. The reservation stays held during this wait. The first valid measurement that meets both thresholds allows the GPU worker to start. Persistent insufficient capacity reports `gpu_capacity_insufficient`. Missing, stale, malformed or ambiguous evidence ends the attempt with `gpu_capacity_unverified`. Each measurement represents a moment in time and VRAM availability can change during the run. [NVIDIA-SMI documentation](https://docs.nvidia.com/deploy/nvidia-smi/)

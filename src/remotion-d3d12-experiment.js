@@ -47,7 +47,7 @@ const baseEnv = ['NVIDIA_VISIBLE_DEVICES=void'];
 const gpuEnv = ['EGL_PLATFORM=surfaceless', 'GALLIUM_DRIVER=d3d12', `MESA_D3D12_DEFAULT_ADAPTER_NAME=${ADAPTER}`,
   'LD_LIBRARY_PATH=/usr/lib/wsl/lib'];
 
-function containerArgs(name, worker, gpu, interactive = false, image = IMAGE, { owner, queued = false } = {}) {
+function containerArgs(name, worker, gpu, interactive = false, image = IMAGE, { owner, queued = false, mesaSurfaceless = false } = {}) {
   const args = ['container', 'create', '--name', name, '--pull', 'never', '--no-healthcheck', '--runtime', 'runc', '--network', 'none',
     '--ipc', 'private', '--cgroupns', 'private', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true',
     '--cpus', '2', '--memory', '5g', '--memory-swap', '5g', '--pids-limit', '256', '--shm-size', '128m', '--log-driver', 'none',
@@ -56,11 +56,12 @@ function containerArgs(name, worker, gpu, interactive = false, image = IMAGE, { 
   if (owner) args.push('--label', `${OWNER_LABEL}=${owner}`);
   if (queued) args.push('--cpu-shares', String(QUEUE_CPU_SHARES));
   for (const entry of [...baseEnv, ...(gpu ? gpuEnv : [])]) args.push('--env', entry);
+  if (gpu && mesaSurfaceless) args.push('--env', 'LIBGL_ALWAYS_SOFTWARE=1');
   if (gpu) args.push('--device', `${DXG}:${DXG}:rw`);
   return [...args, '--entrypoint', '/usr/local/bin/node', image, '-e', worker];
 }
 
-function inspectBoundary(inspection, name, worker, gpu, interactive, image = IMAGE, { staging = false, queued = false } = {}) {
+function inspectBoundary(inspection, name, worker, gpu, interactive, image = IMAGE, { staging = false, queued = false, mesaSurfaceless = false } = {}) {
   const { HostConfig: host, Config: config } = inspection;
   assert.equal(inspection.Name, `/${name}`);
   assert.equal(inspection.Image, image);
@@ -95,12 +96,13 @@ function inspectBoundary(inspection, name, worker, gpu, interactive, image = IMA
   assert.deepEqual(config.Cmd, ['-e', worker]);
   assert.equal(config.OpenStdin, interactive);
   assert.ok(!Object.keys(config.Volumes || {}).length);
-  const allowedEnv = [...IMAGE_ENV, ...baseEnv.map(setting => setting.split('=')[0]), ...gpuEnv.map(setting => setting.split('=')[0])];
+  const allowedEnv = [...IMAGE_ENV, ...baseEnv.map(setting => setting.split('=')[0]), ...gpuEnv.map(setting => setting.split('=')[0]), 'LIBGL_ALWAYS_SOFTWARE'];
   const env = new Map(config.Env.map(entry => [entry.split('=')[0], entry]));
   assert.equal(env.size, config.Env.length);
   assert.ok([...env.keys()].every(key => allowedEnv.includes(key)));
   for (const setting of baseEnv) assert.equal(env.get(setting.split('=')[0]), setting);
   for (const setting of gpuEnv) assert.equal(env.get(setting.split('=')[0]), gpu ? setting : undefined);
+  assert.equal(env.get('LIBGL_ALWAYS_SOFTWARE'), gpu && mesaSurfaceless ? 'LIBGL_ALWAYS_SOFTWARE=1' : undefined);
 
   assert.ok(!host.Mounts?.length && !inspection.Mounts.length);
   assert.deepEqual(host.Devices || [], gpu ? [{ PathOnHost: DXG, PathInContainer: DXG, CgroupPermissions: 'rw' }] : []);
@@ -293,7 +295,9 @@ async function waitForQueuedGpuCapacity(execute, signal, diagnostics) {
   }
 }
 
-async function runExperiment(mode, { signal, createTar, executeCommand = runBounded, takeLock = acquireMaintenanceLock } = {}, scope) {
+async function runExperiment(mode, { signal, createTar, executeCommand = runBounded, takeLock = acquireMaintenanceLock, mesaSurfaceless = false } = {}, scope) {
+  assert.equal(typeof mesaSurfaceless, 'boolean');
+  assert.ok(!mesaSurfaceless || (mode === '--hardware' && scope === QUEUE_SCOPE));
   assert.ok(['--cpu-only', '--driver-cpu-only', '--prepare-driver-image', '--hardware'].includes(mode));
   const gpu = mode === '--hardware';
   const queued = scope === QUEUE_SCOPE;
@@ -305,7 +309,7 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
   let maintenanceLock, tag;
   let nvidiaCliClosed = true;
   const owned = new Map();
-  const report = { started_at: new Date().toISOString(), mode, ...(queued ? D3D12_QUEUE_EVIDENCE : {}), image_id: IMAGE, deployment_gate: 'closed',
+  const report = { started_at: new Date().toISOString(), mode, ...(mesaSurfaceless ? { mesa_surfaceless: true } : {}), ...(queued ? D3D12_QUEUE_EVIDENCE : {}), image_id: IMAGE, deployment_gate: 'closed',
     probe_source_sha256: hash(source), commands: [], boundaries: {}, hardware_acceptance: false };
 
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: os.tmpdir(), TMP: os.tmpdir() };
@@ -358,11 +362,11 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
     await claimContainer(name);
     const worker = `const __relayEglDetails=(()=>{const module={exports:{}};${detailSource}\nreturn module.exports;})();\n${source}\nPromise.resolve().then(() => ${expression}).then(report => process.stdout.write(JSON.stringify(report) + '\\n')).catch(error => {process.stderr.write(String(error.message).slice(0, 1500) + '\\n'); process.exitCode = 1;});`;
     const interactive = Buffer.isBuffer(input);
-    const id = await createContainer(name, containerArgs(name, worker, withDevice, interactive, image, { owner: prefix, queued }));
+    const id = await createContainer(name, containerArgs(name, worker, withDevice, interactive, image, { owner: prefix, queued, mesaSurfaceless }));
     const before = await inspect(id);
     assert.equal(before.Id, id);
     assert.equal(before.Config.Labels[OWNER_LABEL], prefix);
-    report.boundaries[role] = inspectBoundary(before, name, worker, withDevice, interactive, image, { queued });
+    report.boundaries[role] = inspectBoundary(before, name, worker, withDevice, interactive, image, { queued, mesaSurfaceless });
     if (withDevice) {
       try {
         if (queued) {
@@ -479,7 +483,7 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
   return report;
 }
 
-async function runQueuedD3D12Probe(image, session, { executeCommand, takeLock } = {}) {
+async function runQueuedD3D12Probe(image, session, { executeCommand, takeLock, mesaSurfaceless = false } = {}) {
   // The coordinator can be constructed with any JobManager. Only a listening
   // Bridge issues a claim, through its private callback from the server queue.
   const { claimServerD3D12QueueSession } = require('./server');
@@ -491,7 +495,7 @@ async function runQueuedD3D12Probe(image, session, { executeCommand, takeLock } 
   }
   let report;
   try {
-    report = await runExperiment('--hardware', { signal: session.signal, executeCommand, takeLock }, QUEUE_SCOPE);
+    report = await runExperiment('--hardware', { signal: session.signal, executeCommand, takeLock, mesaSurfaceless }, QUEUE_SCOPE);
   } catch (error) {
     if (error instanceof PinnedSourcePreflightError) {
       return { ...D3D12_QUEUE_EVIDENCE, success: false,
@@ -501,6 +505,7 @@ async function runQueuedD3D12Probe(image, session, { executeCommand, takeLock } 
   }
   return {
     ...D3D12_QUEUE_EVIDENCE,
+    ...(report.mesa_surfaceless === true ? { mesa_surfaceless: true } : {}),
     capacity_check: report.capacity_check,
     renderer_check: report.renderer_check,
     success: report.hardware_acceptance,

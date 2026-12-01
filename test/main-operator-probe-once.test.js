@@ -68,7 +68,7 @@ async function launchTray(env, firstForkFailure) {
 }
 
 async function run() {
-	for (const mode of ['1', 'd3d12']) {
+	for (const mode of ['1', 'd3d12', 'd3d12-surfaceless']) {
 		const enabled = { [probeFlag]: mode };
 		const tray = await launchTray(enabled);
 		assert.strictEqual(tray.forkEnvironments[0][probeFlag], mode);

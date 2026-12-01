@@ -57,7 +57,7 @@ function projectMesaEglCheck(value) {
 }
 
 function operatorRemotionProbeMode(value) {
-  if (value === 'd3d12') return 'd3d12';
+  if (value === 'd3d12' || value === 'd3d12-surfaceless') return value;
   return value === '1';
 }
 

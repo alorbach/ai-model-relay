@@ -1882,7 +1882,7 @@ function createServer(options = {}) {
 	context.renderUrlImports = createRenderUrlImportRoutes({ config: options.renderUploads, security: context.security, requirePairing, uploads: context.renderUploads.fileImports, download: options.renderUrlDownload });
 	context.blenderRoutes = createBlenderRoutes({ config: options.blenderSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getBlenderSettings: () => context.relaySettings.settings().blender });
 	const remotionConfig = options.remotionSandbox || {};
-	const operatorRemotionD3D12 = options.operatorRemotionGpuProbe === 'd3d12';
+	const operatorRemotionD3D12 = options.operatorRemotionGpuProbe === 'd3d12' || options.operatorRemotionGpuProbe === 'd3d12-surfaceless';
 	const operatorRemotionNvidia = options.operatorRemotionGpuProbe === true;
 	const nvidiaImageApproved = remotionConfig.imageId === APPROVED_REMOTION_PROBE_IMAGE_ID;
 	const remotionRenderer = createRemotionSandbox({ ...remotionConfig, enabled: remotionConfig.developmentEnabled === true || (operatorRemotionNvidia && nvidiaImageApproved) });
@@ -1893,7 +1893,8 @@ function createServer(options = {}) {
 		}
 		serverD3D12Sessions.add(session);
 		try {
-			return await runQueuedD3D12Probe(imageId, session, options.remotionD3D12ProbeDependencies);
+			return await runQueuedD3D12Probe(imageId, session, { ...options.remotionD3D12ProbeDependencies,
+				mesaSurfaceless: options.operatorRemotionGpuProbe === 'd3d12-surfaceless' });
 		} finally {
 			serverD3D12Sessions.delete(session);
 		}

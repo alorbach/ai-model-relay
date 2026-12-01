@@ -19,7 +19,21 @@ const { runBounded, cleanupNamed } = require('../src/remotion-d3d12-runtime');
 const { acquireMaintenanceLock } = require('../src/remotion-d3d12-lock');
 const { accepted, probeMesaEgl, probeEglDependencyChecks, probeEglWithDetails, verifyBrowser, verifyPixels, IMAGE, DRIVER_PINS } = require('../sandbox/remotion-d3d12/probe.cjs');
 const { FIXED_PROGRAMS } = require('../sandbox/remotion-d3d12/egl-diagnostic-primitives.cjs');
-const { projectD3D12RendererCheck } = require('../src/remotion-probe-config');
+const { projectD3D12RendererCheck, operatorRemotionProbeMode } = require('../src/remotion-probe-config');
+
+test('surfaceless variant is explicit and alters only the GPU worker environment', async () => {
+  assert.equal(operatorRemotionProbeMode('d3d12-surfaceless'), 'd3d12-surfaceless');
+  assert.equal(operatorRemotionProbeMode('d3d12'), 'd3d12');
+  const normal = containerArgs('test', 'probe()', true);
+  const variant = containerArgs('test', 'probe()', true, false, IMAGE, { mesaSurfaceless: true });
+  const insertion = variant.indexOf('LIBGL_ALWAYS_SOFTWARE=1');
+  assert.ok(insertion > 0);
+  assert.equal(variant[insertion - 1], '--env');
+  variant.splice(insertion - 1, 2);
+  assert.deepEqual(variant, normal);
+  assert.ok(!containerArgs('test', 'probe()', false, false, IMAGE, { mesaSurfaceless: true }).includes('LIBGL_ALWAYS_SOFTWARE=1'));
+  await assert.rejects(runExperiment('--hardware', { mesaSurfaceless: true }), { code: 'ERR_ASSERTION' });
+});
 
 test('hardware acceptance requires NVIDIA D3D12 in both WebGL contexts and browser CDP', () => {
   const hardware = 'ANGLE (Microsoft Corporation, D3D12 (NVIDIA GeForce RTX 3060), OpenGL 4.5)';
@@ -417,9 +431,9 @@ function fakeEngine({ foreignMount = false, foreignCollision = false, unverified
   };
 }
 
-async function queuedFixture(engine, onCapacity, { keepOpen = false } = {}) {
+async function queuedFixture(engine, onCapacity, { keepOpen = false, mode = 'd3d12' } = {}) {
   const server = createServer({
-    operatorRemotionGpuProbe: 'd3d12', backgroundRefresh: false, backends: {}, statusCache: {},
+    operatorRemotionGpuProbe: mode, backgroundRefresh: false, backends: {}, statusCache: {},
     remotionD3D12ProbeDependencies: {
       ...engine,
       async executeCommand(executable, args, options) {
@@ -455,6 +469,22 @@ async function queuedFixture(engine, onCapacity, { keepOpen = false } = {}) {
     throw error;
   }
 }
+
+test('surfaceless variant reaches the GPU worker through the shared queue', async () => {
+  const engine = fakeEngine();
+  const execute = engine.executeCommand;
+  const gpuEnvs = [];
+  engine.executeCommand = async (executable, args, options) => {
+    if (args.includes('create') && args.includes('--device')) gpuEnvs.push(args);
+    return execute(executable, args, options);
+  };
+  const { status } = await queuedFixture(engine, undefined, { mode: 'd3d12-surfaceless' });
+  assert.equal(status.termination_confirmed, true);
+  assert.equal(status.mesa_surfaceless, true);
+  assert.equal(gpuEnvs.length, 1);
+  assert.ok(gpuEnvs[0].includes('LIBGL_ALWAYS_SOFTWARE=1'));
+  assert.ok(gpuEnvs[0].includes('GALLIUM_DRIVER=d3d12'));
+});
 
 test('queued fixture refuses execution outside the shared JobManager reservation', async () => {
   const engine = fakeEngine();
@@ -527,6 +557,7 @@ test('queued fixture uses fresh NVIDIA capacity without enumerating foreign work
   assert.equal(status.execution_scope, 'relay_queue_shared_gpu');
   assert.equal(status.host_exclusivity, 'unverified');
   assert.equal(status.publication_approved, false);
+  assert.equal(status.mesa_surfaceless, undefined);
   assert.equal(status.capacity_check.reason, 'sufficient');
   assert.equal(status.capacity_check.samples, 1);
   assert.deepEqual(engine.released, [true]);

@@ -123,10 +123,12 @@ function createStartupRemotionProbe({ jobManager, enabled, d3d12 = false, imageI
 	let attempt, handle, closing = false, began = false;
 	let capacityCheck = null;
 	let rendererCheck = null;
+	let mesaSurfaceless = false;
 	const deadline = new AbortController();
 	const record = (outcome, termination_confirmed, elapsed_ms) => {
 		status = Object.freeze({ ...base, outcome, termination_confirmed, elapsed_ms,
-			...(capacityCheck ? { capacity_check: capacityCheck } : {}), ...(rendererCheck ? { renderer_check: rendererCheck } : {}) });
+			...(capacityCheck ? { capacity_check: capacityCheck } : {}), ...(rendererCheck ? { renderer_check: rendererCheck } : {}),
+			...(mesaSurfaceless ? { mesa_surfaceless: true } : {}) });
 		try { report?.(status); } catch { /* Diagnostics do not own the reservation. */ }
 		return status;
 	};
@@ -154,6 +156,7 @@ function createStartupRemotionProbe({ jobManager, enabled, d3d12 = false, imageI
 					const result = await Promise.race([runProbe(imageId, session), expired]);
 					const confirmed = result?.termination_confirmed === true;
 					if (d3d12) {
+						mesaSurfaceless = result?.mesa_surfaceless === true;
 						capacityCheck = d3d12CapacityEvidence(result?.capacity_check);
 						rendererCheck = projectD3D12RendererCheck(result?.renderer_check);
 					}
