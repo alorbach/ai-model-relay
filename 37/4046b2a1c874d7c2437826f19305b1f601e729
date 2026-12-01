@@ -1,0 +1,28 @@
+docs/upscale-image-sandbox.md
+  s_a693de8e77e04c::t_be9cde32956724 443-444,449-458
+  s_4581420f8130bb::t_2a210b77a3fe8a 459
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "374046b2a1c874d7c2437826f19305b1f601e729",
+  "prompts": {},
+  "sessions": {
+    "s_4581420f8130bb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22cc4-0053-7681-8c74-f372465dfa00",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    },
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
