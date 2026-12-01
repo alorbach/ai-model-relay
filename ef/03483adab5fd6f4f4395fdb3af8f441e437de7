@@ -1,0 +1,20 @@
+docs/remotion-d3d12-experiment.md
+  s_a693de8e77e04c::t_6c611109a4318d 109-111
+  s_a693de8e77e04c::t_301f94c5af55e9 83-108,112-113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ef03483adab5fd6f4f4395fdb3af8f441e437de7",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
