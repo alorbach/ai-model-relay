@@ -7,6 +7,16 @@ sys.path.insert(0, '/opt/relay')
 from project_archive import extract_project, verify_project_references
 
 wire = os.fdopen(3, 'wb', buffering=0)
+
+
+def report_progress(event):
+    # Keep telemetry on stderr and start on a fresh line even amid Blender logs.
+    try:
+        os.write(2, ('\nrelay-blender-render-v1 ' + event + '\n').encode('ascii'))
+    except OSError:
+        pass
+
+
 settings = json.loads(os.environ['RELAY_STREAM_SETTINGS'])
 length = int.from_bytes(sys.stdin.buffer.read(8), 'big')
 if not 1 <= length <= int(os.environ.get('RELAY_MAX_INPUT_BYTES', str(256 * 1024 * 1024))):
@@ -71,10 +81,19 @@ for frame in range(settings['frame_start'], settings['frame_end'] + 1, settings[
     scene.frame_set(frame)
     png = '/output/frame.png'
     scene.render.filepath = png
+    if count == 1:
+        report_progress('start')
+    started_ns = time.perf_counter_ns()
+    if count == 1:
+        render_start_ns = started_ns
     bpy.ops.render.render(write_still=True)
+    finished_ns = time.perf_counter_ns()
     info = os.lstat(png)
     if not stat.S_ISREG(info.st_mode) or not 1 <= info.st_size <= 32 * 1024 * 1024:
         raise RuntimeError('Frame limit')
+    elapsed_ms = (finished_ns - render_start_ns) // 1_000_000
+    render_ms = (finished_ns - started_ns) // 1_000_000
+    report_progress(f'frame {count} {elapsed_ms} {render_ms}')
     # Fixed archive names only. No host filesystem extraction, no user names.
     if archive:
         with open(png, 'rb') as source, archive.open('frame-%06d.png' % count, 'w', force_zip64=True) as target:

@@ -40,6 +40,10 @@ async function scenario(mode, format = 'png_zip') {
       else if (args[1] === 'start') {
         await inputEnded;
         started = true;
+        if (format !== 'png_zip') {
+          child.stderr.write('relay-blender-render-v1 start\nrelay-blender-render-v1 frame 1 30 25\n');
+          return;
+        }
         let bytes = mode === 'zero' ? archive.subarray(0, entrySize - 1) : archive.subarray(0, entrySize + 85);
         if (mode === 'badpng') { bytes = Buffer.from(bytes); bytes[30 + name(1).length + 20 + 29] ^= 1; }
         if (mode === 'quota') bytes = Buffer.alloc(1024 * 1024 + 1);
@@ -82,6 +86,13 @@ async function scenario(mode, format = 'png_zip') {
     const waiting = (await call(statusUrl)).body.job;
     assert.deepStrictEqual(waiting.artifacts, [], 'Nothing visible before confirmed daemon removal');
     assert(manager.running.size > 0, 'GPU lane remains occupied until daemon removal');
+    if (format !== 'png_zip') {
+      assert.strictEqual(waiting.status, 'running');
+      assert.deepStrictEqual(waiting.progress, { frames_rendered: 1, total_frames: 2, percent: 50 });
+      assert.strictEqual(waiting.render_stats.seconds_per_frame, 0.025);
+      assert.strictEqual(waiting.render_stats.ended_at, null);
+      assert.strictEqual([...manager.running.values()][0].progress, 50);
+    }
     const filesBefore = await fs.readdir(root, { recursive: true });
     assert(!filesBefore.some(file => path.basename(file) === 'published.json'), 'No publication before termination confirmation');
     releaseRemoval();

@@ -95,6 +95,7 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
       ...(job.terminationConfirmed !== undefined ? { termination_confirmed: job.terminationConfirmed } : {}),
       ...(job.limits ? { limits: job.limits } : {}),
       ...(job.progress ? { progress: { ...job.progress } } : {}),
+      ...(job.renderStats ? { render_stats: { ...job.renderStats } } : {}),
       ...(job.partial === true ? { partial: true, frame_count: job.frameCount, expected_frame_count: job.expectedFrameCount } : {}),
       artifacts: job.artifact ? [{ index: 'result', mime_type: job.artifact.mime, size_bytes: job.artifact.sizeBytes, sha256: job.artifact.sha256, url: `${PREFIX}/${job.id}/artifacts/result` }] : (job.frames || []).map(f => ({ index: f.index, mime_type: 'image/png', size_bytes: f.data.length, url: `${PREFIX}/${job.id}/artifacts/${f.index}` })) };
   }
@@ -219,8 +220,8 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
         const id = crypto.randomUUID();
         let preparationDone;
         const totalFrames = Math.floor((normalized.frame_end - normalized.frame_start) / normalized.frame_step) + 1;
-        const measurable = normalized.output_format === 'png_zip';
-        const job = { id, ownerKey, ownerHash, key, hash, limits, retentionMs, requestId: body.request_id, status: 'preparing', progress: { frames_rendered: measurable ? 0 : null, total_frames: totalFrames, percent: measurable ? 0 : null }, prepared: new Promise(resolve => { preparationDone = resolve; }) };
+        const pngOnly = normalized.output_format === 'png_zip';
+        const job = { id, ownerKey, ownerHash, key, hash, limits, retentionMs, requestId: body.request_id, status: 'preparing', progress: { frames_rendered: pngOnly ? 0 : null, total_frames: totalFrames, percent: pngOnly ? 0 : null }, prepared: new Promise(resolve => { preparationDone = resolve; }) };
         jobs.set(id, job); keys.set(key, id);
         let lease, store, request;
         try {
@@ -235,6 +236,12 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
           const pinned = lease;
           const admitted = jobManager.enqueue({ requestId: id, type: 'render', model: 'blender-cuda-sandbox', provider: 'local-blender', resource: 'gpu', origin, ownerHash }, async session => {
             let worker, source, input, mayHaveContainer = false, terminationConfirmed = true;
+            const reportProgress = frames => {
+              if (session.signal?.aborted || (job.progress.frames_rendered !== null && frames <= job.progress.frames_rendered)) return;
+              const percent = Math.floor(frames * 100 / totalFrames);
+              job.progress = { frames_rendered: frames, total_frames: totalFrames, percent };
+              session.setProgress?.(percent);
+            };
             const output = new PassThrough({ highWaterMark: 65536 });
             output.on('error', () => {});
             let publishing, validationStream, repackedStream, verifierUnconfirmed = false, streamResult, frameCount;
@@ -256,9 +263,9 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
               source = await pinned.open();
               const header = Buffer.alloc(8); header.writeBigUInt64BE(BigInt(pinned.sizeBytes));
               input = Readable.from((async function* () { yield header; yield* source; })(), { objectMode: false });
-              if (normalized.output_format === 'png_zip') {
+              if (pngOnly) {
                 repackedStream = repackPartialPngZip(output, normalized, { ...limits, on_frame(report) {
-                  job.progress = { frames_rendered: report.frame_count, total_frames: report.expected_frame_count, percent: Math.floor(report.frame_count * 100 / report.expected_frame_count) };
+                  reportProgress(report.frame_count);
                 }, on_complete(report) {
                   const expected = Math.floor((normalized.frame_end - normalized.frame_start) / normalized.frame_step) + 1;
                   if (!streamResult || session.signal?.aborted || streamResult.termination_confirmed !== true ||
@@ -280,17 +287,23 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
               publishing.catch(() => output.destroy(new Error('artifact-write-failed')));
               mayHaveContainer = true;
               terminationConfirmed = false;
-              let result = await sandbox.runStream(normalized, session, input, output, limits);
+              let result = await sandbox.runStream(normalized, session, input, output, limits, (frames, stats) => {
+                job.renderStats = stats;
+                if (!pngOnly) reportProgress(frames);
+              });
               streamResult = result;
               terminationConfirmed = result.termination_confirmed === true;
-              const eligiblePartial = normalized.output_format === 'png_zip' && result.code === 'blender_timeout' && terminationConfirmed && !session.signal?.aborted;
+              const eligiblePartial = pngOnly && result.code === 'blender_timeout' && terminationConfirmed && !session.signal?.aborted;
               if (!result.success && !eligiblePartial) output.destroy(new Error(result.code)); else output.end();
               let published;
               try { published = await publishing; } catch {
                 if (verifierUnconfirmed) { worker = null; return { success: false, code: 'blender_verifier_termination_unconfirmed', termination_confirmed: false }; }
                 if (result.success) return { success: false, code: 'blender_artifact_invalid', termination_confirmed: true };
               }
-              if (result.success) job.artifact = { request, mime: normalized.output_format === 'mp4' ? 'video/mp4' : 'application/zip', extension: normalized.output_format === 'mp4' ? 'mp4' : 'zip', expiresAt: published.expiresAt, ...published.output };
+              if (result.success) {
+                job.artifact = { request, mime: normalized.output_format === 'mp4' ? 'video/mp4' : 'application/zip', extension: normalized.output_format === 'mp4' ? 'mp4' : 'zip', expiresAt: published.expiresAt, ...published.output };
+                reportProgress(totalFrames);
+              }
               else if (eligiblePartial && published && frameCount >= 1 && !session.signal?.aborted) {
                 job.pendingPartialArtifact = { request, mime: 'application/zip', extension: 'zip', expiresAt: published.expiresAt, ...published.output };
                 result = { ...result, partial: true, frame_count: frameCount, expected_frame_count: Math.floor((normalized.frame_end - normalized.frame_start) / normalized.frame_step) + 1 };
@@ -316,7 +329,6 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
           job.settled = admitted.promise.then(async result => {
             job.status = result.quarantined ? 'quarantined' : result.category === 'cancelled' ? 'cancelled' : result.success ? 'completed' : 'failed';
             job.code = result.code; job.terminationConfirmed = result.termination_confirmed;
-            if (result.success) job.progress = { frames_rendered: totalFrames, total_frames: totalFrames, percent: 100 };
             if (result.partial === true && !result.success && result.code === 'blender_timeout' && result.category !== 'cancelled' && !result.quarantined && result.termination_confirmed === true && job.pendingPartialArtifact) {
               job.partial = true; job.frameCount = result.frame_count; job.expectedFrameCount = result.expected_frame_count;
               job.artifact = job.pendingPartialArtifact;

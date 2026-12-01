@@ -8,6 +8,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 (async () => {
   for (const mode of ['cancel', 'timeout', 'unconfirmed', 'success']) {
     const controller = new AbortController();
+    const progress = [];
     let started = false, removed = false, removalPending = false;
     const spawn = (exe, args) => {
       args = args.slice(2);
@@ -20,7 +21,14 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
         if (args[1] === 'create') finish('a'.repeat(64));
         else if (args[1] === 'start') {
           started = true;
-          if (mode === 'success') finish(Buffer.from('opaque attachment bytes'));
+          if (mode === 'success') {
+            child.stderr.write('Blender log: relay-blender-render-v1 start\nrelay-blender-render-v1 frame 1 5 5\nrelay-blender-re');
+            child.stderr.write('nder-v1 start\r\nrelay-blender-render-v1 frame 2 6 6\n');
+            child.stderr.write('x'.repeat(65) + 'relay-blender-render-v1 frame 1 5 5\n');
+            child.stderr.write('relay-blender-render-v1 frame 1 5 5\nrelay-blender-render-v1 frame 1 6 1\n');
+            child.stderr.end('relay-blender-render-v1 frame 2 6 2\nrelay-blender-render-v1 frame 2 12 4\nrelay-blender-render-v1 frame 3 13 1\n');
+            finish(Buffer.from('opaque attachment bytes'));
+          }
         } else if (args[1] === 'inspect') finish(JSON.stringify({ Running: false, Status: 'exited', ExitCode: 0, OOMKilled: false }));
         else if (args[1] === 'rm') {
           removalPending = true;
@@ -32,10 +40,10 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     };
     const runner = createBlenderSandbox({ labTrustedPythonOnly: true, dockerExecutable: process.execPath, imageId: 'sha256:' + 'a'.repeat(64), streamTimeoutMs: mode === 'cancel' ? 500 : 30, spawn });
     const output = new PassThrough(); output.on('data', () => {}); output.on('error', () => {});
-    const settings = { upload_id: crypto.randomUUID(), input_type: 'python', frame_end: 300, width: 1080, height: 1920 };
+    const settings = { upload_id: crypto.randomUUID(), input_type: 'python', frame_start: 10, frame_end: 13, frame_step: 2, width: 1080, height: 1920 };
     let settled = false;
     const pending = runner.runStream(settings, { signal: controller.signal }, Readable.from([Buffer.alloc(8), Buffer.from('pass')]), output,
-      mode === 'timeout' ? { timeout_ms: 1800000 } : {}).then(result => { settled = true; return result; });
+      mode === 'timeout' ? { timeout_ms: 1800000 } : {}, (frames, stats) => progress.push({ frames, ...stats })).then(result => { settled = true; return result; });
     while (!started) await wait(1);
     if (mode === 'cancel') controller.abort();
     while (!removalPending) await wait(1);
@@ -44,6 +52,15 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.strictEqual(result.success, mode === 'success', mode);
     assert.strictEqual(result.termination_confirmed, mode !== 'unconfirmed', mode);
     assert.strictEqual(removed, mode !== 'unconfirmed');
+    if (mode === 'success') {
+      const { started_at } = progress[0];
+      assert.strictEqual(new Date(started_at).toISOString(), started_at);
+      assert.deepStrictEqual(progress, [
+        { frames: 0, started_at, ended_at: null, elapsed_seconds: 0, seconds_per_frame: null },
+        { frames: 1, started_at, ended_at: null, elapsed_seconds: 0.005, seconds_per_frame: 0.005 },
+        { frames: 2, started_at, ended_at: new Date(Date.parse(started_at) + 12).toISOString(), elapsed_seconds: 0.012, seconds_per_frame: 0.005 },
+      ]);
+    }
     if (mode === 'cancel') assert.strictEqual(result.code, 'blender_cancelled');
     if (mode === 'timeout') assert.strictEqual(result.code, 'blender_timeout');
     if (mode === 'unconfirmed') {
