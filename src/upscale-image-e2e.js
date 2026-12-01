@@ -2,7 +2,8 @@
 
 const { createHash, timingSafeEqual } = require('crypto');
 const { checkMediaOperatorGpu } = require('./media-operator-gpu-preflight');
-const { createCandidateImageUpscaleSandbox, CANDIDATE_IMAGE_ID, CANDIDATE_WORKER_SHA256, PROFILES } = require('./upscale-image-sandbox');
+const { createCandidateImageUpscaleSandbox, createCandidateImageUpscaleCancellationSandbox, CANDIDATE_IMAGE_ID, CANDIDATE_WORKER_SHA256, PROFILES } = require('./upscale-image-sandbox');
+const { CANCELLATION_MODEL, CANCELLATION_FIXTURE_SIZE, CANCELLATION_WORKER_SHA256, matchesCancellationFixture } = require('./upscale-image-cancellation');
 
 const OPERATOR_IMAGE_UPSCALE_PATH = '/v1/relay/operator-test/image-upscale';
 const CHECKPOINTS = Object.freeze({
@@ -15,6 +16,7 @@ const CHECKPOINTS = Object.freeze({
 function operatorImageUpscaleConfigFromEnv(env = process.env) {
   return {
     enabled: env.AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E === '1',
+    cancellationProbe: env.AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E_CANCELLATION === '1',
     origin: env.AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E_ORIGIN || '',
     tokenSha256: env.AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E_TOKEN_SHA256 || '',
     dockerExecutable: env.AI_MODEL_RELAY_IMAGE_UPSCALE_DOCKER || '',
@@ -29,13 +31,17 @@ function createOperatorImageUpscaleContext(config, security, { spawn, gpuPreflig
   const matchesToken = token => tokenDigest !== null && typeof token === 'string' && token.length > 0 && token.length <= 4096 &&
     timingSafeEqual(createHash('sha256').update(token).digest(), tokenDigest);
   const currentPairing = () => enabled && matchesToken(security.getPairing(origin)?.token);
-  const allowsModel = model => Object.hasOwn(CHECKPOINTS, model) && PROFILES[model]?.checksum === CHECKPOINTS[model];
-  const candidate = createCandidateImageUpscaleSandbox({ enabled, dockerExecutable, timeoutMs: 120000, spawn });
+  const cancellation = config.cancellationProbe === true ? Object.freeze({ workerSha256: CANCELLATION_WORKER_SHA256,
+    inputBytes: CANCELLATION_FIXTURE_SIZE, matchesFixture: matchesCancellationFixture }) : null;
+  const allowsModel = model => (!cancellation || model === CANCELLATION_MODEL) &&
+    Object.hasOwn(CHECKPOINTS, model) && PROFILES[model]?.checksum === CHECKPOINTS[model];
+  const createCandidate = cancellation ? createCandidateImageUpscaleCancellationSandbox : createCandidateImageUpscaleSandbox;
+  const candidate = createCandidate({ enabled, dockerExecutable, timeoutMs: 120000, spawn });
   const denied = code => ({ success: false, code, category: 'configuration', termination_confirmed: true });
 
-  return { enabled, origin, matchesToken, currentPairing, allowsModel, sandbox: {
+  return { enabled, origin, matchesToken, currentPairing, allowsModel, cancellation, sandbox: {
     availability: candidate.availability,
-    async run(payload, session) {
+    async run(payload, session, observer) {
       if (!currentPairing()) return denied('local_upscale_operator_pairing_required');
       if (!allowsModel(payload.model)) return denied('local_upscale_sandbox_model_unavailable');
       const inspected = await candidate.inspectCandidate(session);
@@ -43,9 +49,9 @@ function createOperatorImageUpscaleContext(config, security, { spawn, gpuPreflig
       const gpu = await gpuPreflight({ signal: session.signal, dockerExecutable, minimumFreeMiB: 6144 });
       if (gpu) return gpu;
       if (!currentPairing()) return denied('local_upscale_operator_pairing_required');
-      const result = await candidate.run(payload, session);
+      const result = await candidate.run(payload, session, observer);
       return result.success ? { ...result, operator_test: true, image_id: CANDIDATE_IMAGE_ID,
-        worker_sha256: CANDIDATE_WORKER_SHA256 } : result;
+        worker_sha256: cancellation?.workerSha256 || CANDIDATE_WORKER_SHA256 } : result;
     },
   } };
 }

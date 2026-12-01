@@ -7,6 +7,7 @@ const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
 const WORKER = require('./upscale-image-legacy-worker');
 const CANDIDATE_WORKER = require('./upscale-image-worker');
+const { CANCELLATION_WORKER, CANCELLATION_WORKER_SHA256, matchesCancellationFixture, observeCancellationInference } = require('./upscale-image-cancellation');
 const { validateImagePng } = require('./upscale-image-integrity');
 const { PROFILES } = require('./upscale-image-models');
 const { hasRestrictedUseAcknowledgement, savedRestrictedUseAcknowledgement } = require('./upscale-image-consent');
@@ -17,6 +18,7 @@ const CANDIDATE_IMAGE_ID = 'sha256:6fce9fe891af75b93a5db4eef8cb92f23901b0fd7814e
 const CANDIDATE_WORKER_SHA256 = '0f3bac470524c3fd8222f7aa12f31430d63f606d34f509c575256228fc30c1c2';
 const LEGACY_RUNTIME = Object.freeze({ imageId: IMAGE_ID, worker: WORKER, workerSha256: WORKER_SHA256 });
 const CANDIDATE_RUNTIME = Object.freeze({ imageId: CANDIDATE_IMAGE_ID, worker: CANDIDATE_WORKER, workerSha256: CANDIDATE_WORKER_SHA256 });
+const CANCELLATION_RUNTIME = Object.freeze({ imageId: CANDIDATE_IMAGE_ID, worker: CANCELLATION_WORKER, workerSha256: CANCELLATION_WORKER_SHA256 });
 const LIMITS = Object.freeze({ input_bytes: 64 * 1024 ** 2, output_bytes: 256 * 1024 ** 2,
   source_pixels: 24 * 1024 ** 2, source_dimension: 8192, output_pixels: 64 * 1024 ** 2,
   output_dimension: 16384, tile: 128, precision: 'fp16' });
@@ -67,24 +69,28 @@ function createSandbox(options, runtime) {
   const platform = options.platform || process.platform, spawnProcess = options.spawn || spawn;
   const arch = options.arch || process.arch;
   const timeoutMs = options.timeoutMs ?? 1800000, stopGraceMs = options.stopGraceMs ?? 1000;
-  const isCandidate = runtime === CANDIDATE_RUNTIME;
+  const isCandidate = runtime !== LEGACY_RUNTIME;
+  const isCancellationProbe = runtime === CANCELLATION_RUNTIME;
   const workerVerified = crypto.createHash('sha256').update(runtime.worker).digest('hex') === runtime.workerSha256;
   let occupied = false, quarantined = false;
   const configured = () => workerVerified && options.enabled === true && arch === 'x64' && ['linux', 'win32'].includes(platform) && typeof executable === 'string' && path.isAbsolute(executable) && image === runtime.imageId && Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 1800000 && Number.isSafeInteger(stopGraceMs) && stopGraceMs > 0 && stopGraceMs <= 5000;
-  function cli(args, { input, signal, duration = 10000, maxBytes = 65536 } = {}) {
+  function cli(args, { input, signal, duration = 10000, maxBytes = 65536, onDiagnostic, onOutput, onClosed } = {}) {
     return new Promise(resolve => {
       let child, timer, stopTimer, closed = false, done = false, reason = '', count = 0, errors = 0;
+      let cancellationSignalAccepted = false;
       const chunks = [];
       let feed = Promise.resolve(), draining = Promise.resolve();
       const settle = (code, confirmed) => {
         if (done) return; done = true; clearTimeout(timer); clearTimeout(stopTimer); signal?.removeEventListener('abort', abort);
         if (!confirmed) quarantined = true;
-        resolve({ ok: code === 0 && !reason && confirmed, reason, stdout: reason ? Buffer.alloc(0) : Buffer.concat(chunks), termination_confirmed: confirmed });
+        resolve({ ok: code === 0 && !reason && confirmed, reason, stdout: reason ? Buffer.alloc(0) : Buffer.concat(chunks),
+          termination_confirmed: confirmed, cancellationSignalAccepted });
       };
       const stop = why => {
         if (done) return; reason ||= why;
         if (!stopTimer) stopTimer = setTimeout(() => settle(-1, !child || closed), stopGraceMs);
-        try { child?.kill('SIGKILL'); } catch {}
+        // Node signals the local CLI process. Container absence is verified separately.
+        try { if (child?.kill('SIGKILL') === true && why === 'cancelled') cancellationSignalAccepted = true; } catch {}
         child?.stdin?.destroy(); child?.stdout?.destroy(); input?.destroy();
         if (!child) settle(-1, true);
       };
@@ -92,15 +98,19 @@ function createSandbox(options, runtime) {
       try {
         child = spawnProcess(executable, ['--host', platform === 'win32' ? 'npipe:////./pipe/dockerDesktopLinuxEngine' : 'unix:///var/run/docker.sock', ...args], { shell: false, windowsHide: true, env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent', DOCKER_CONFIG: '/nonexistent', ...(platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}) }, stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
         draining = new Promise(resolveDrain => {
-          child.stdout.on('data', chunk => { count += chunk.length; if (count > maxBytes) stop('output_limit'); else chunks.push(Buffer.from(chunk)); });
+          child.stdout.on('data', chunk => { count += chunk.length; onOutput?.(); if (count > maxBytes) stop('output_limit'); else chunks.push(Buffer.from(chunk)); });
           child.stdout.once('end', resolveDrain); child.stdout.once('close', resolveDrain);
           child.stdout.once('error', () => { stop('stream_error'); resolveDrain(); });
         });
         if (input) feed = pipeline(input, child.stdin).catch(() => stop('input_error'));
-        child.stderr.on('data', chunk => { errors += chunk.length; if (errors > 1024 * 1024) stop('diagnostic_limit'); });
+        child.stderr.on('data', chunk => {
+          errors += chunk.length;
+          if (errors > 1024 * 1024) stop('diagnostic_limit');
+          else if (!reason || reason === 'cancelled') onDiagnostic?.(chunk);
+        });
         child.stderr.on('error', () => stop('stream_error'));
         child.once('error', () => stop('cli_error'));
-        child.once('close', code => { closed = true; Promise.all([feed, draining]).then(() => settle(code, true)); });
+        child.once('close', code => { closed = true; onClosed?.(); Promise.all([feed, draining]).then(() => settle(code, true)); });
         timer = setTimeout(() => stop('timeout'), duration);
         signal?.addEventListener('abort', abort, { once: true }); if (signal?.aborted) abort();
       } catch { stop('cli_error'); }
@@ -134,9 +144,10 @@ function createSandbox(options, runtime) {
       if (running.stdout.toString().trim()) return failure('local_upscale_candidate_other_relay_container');
       return { success: true, termination_confirmed: true };
     },
-    async run(payload, session = {}) {
+    async run(payload, session = {}, { onInferencePhase } = {}) {
       const settings = validateImageUpscalePayload(payload);
       if (!settings) return failure('local_upscale_contract_invalid');
+      if (isCancellationProbe && !matchesCancellationFixture(settings, payload.source_bytes)) return failure('local_upscale_cancellation_fixture_invalid');
       if (!isCandidate && !PROFILES[settings.model].image_verified) return failure('local_upscale_sandbox_model_unavailable');
       if (PROFILES[settings.model].academic_only && !hasRestrictedUseAcknowledgement(settings.model, savedRestrictedUseAcknowledgement(settings.model))) return failure('local_upscale_restriction_acknowledgement_required');
       if (!configured() || quarantined) return failure(quarantined ? 'local_upscale_termination_unconfirmed' : 'local_upscale_sandbox_disabled', !quarantined);
@@ -149,12 +160,20 @@ function createSandbox(options, runtime) {
       const timer = setTimeout(() => { expired = true; abort(); }, timeoutMs);
       const header = Buffer.from(JSON.stringify(settings)), prefix = Buffer.alloc(4); prefix.writeUInt32BE(header.length);
       const input = Readable.from([prefix, header, payload.source_bytes], { objectMode: false });
+      const phase = isCancellationProbe && onInferencePhase;
+      let forwardObserved = false, inferenceEnded = false, attachCliSignalRequestAccepted = false;
+      const endInference = () => { inferenceEnded = true; phase('inference_ended'); };
+      const diagnosticOptions = phase ? { onDiagnostic: observeCancellationInference(value => {
+        if (value === 'inference_ended') endInference();
+        else if (!inferenceEnded) { forwardObserved = true; phase(value); }
+      }), onOutput: endInference, onClosed: () => phase('worker_closed') } : {};
       try {
         attempted = true;
         const cpuShares = isCandidate ? OPERATOR_MEDIA_CPU_ARGS : [];
         const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', ...cpuShares, '--memory', '3g', '--memory-swap', '3g', '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${LIMITS.output_bytes}:${LIMITS.output_bytes}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777', '--env', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility', '--env', 'RELAY_UPSCALE_PROTOTYPE=offline-container-experiment', '--env', 'OMP_NUM_THREADS=2', '--env', 'OPENBLAS_NUM_THREADS=1', '--entrypoint', '/usr/local/bin/python', image, '-c', runtime.worker], { signal: lifetime.signal });
         if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString()) || lifetime.signal.aborted) throw new Error('create_failed');
-        const execution = await cli(['container', 'start', '--attach', '--interactive', name], { input, signal: lifetime.signal, duration: timeoutMs, maxBytes: LIMITS.output_bytes + 8196 });
+        const execution = await cli(['container', 'start', '--attach', '--interactive', name], { input, signal: lifetime.signal, duration: timeoutMs, maxBytes: LIMITS.output_bytes + 8196, ...diagnosticOptions });
+        attachCliSignalRequestAccepted = execution.reason === 'cancelled' && execution.cancellationSignalAccepted;
         if (!execution.ok) result = failure(`local_upscale_${execution.reason || 'sandbox_failed'}`);
         else {
           const parsed = await parseImageResult(execution.stdout, settings, lifetime.signal);
@@ -170,8 +189,13 @@ function createSandbox(options, runtime) {
         }
       } catch { result = failure('local_upscale_sandbox_failed'); }
       finally {
+        if (phase) phase('worker_closed');
         clearTimeout(timer); session.signal?.removeEventListener('abort', abort); input.destroy();
         if (expired || session.signal?.aborted) result = failure(expired ? 'local_upscale_timeout' : 'local_upscale_cancelled');
+        if (isCancellationProbe && !expired && session.signal?.aborted) {
+          result.category = 'cancelled';
+          result.attach_cli_signal_request_accepted = forwardObserved && !inferenceEnded && attachCliSignalRequestAccepted;
+        }
         const removed = !attempted || await remove(name);
         if (!removed || quarantined) { quarantined = true; result = failure('local_upscale_termination_unconfirmed', false); }
         occupied = quarantined;
@@ -191,5 +215,9 @@ function createCandidateImageUpscaleSandbox(options = {}) {
   return createSandbox({ ...options, imageId: CANDIDATE_IMAGE_ID }, CANDIDATE_RUNTIME);
 }
 
-module.exports = { createUpscaleImageSandbox, createCandidateImageUpscaleSandbox, validateImageUpscalePayload, parseImageResult,
+function createCandidateImageUpscaleCancellationSandbox(options = {}) {
+  return createSandbox({ ...options, imageId: CANDIDATE_IMAGE_ID }, CANCELLATION_RUNTIME);
+}
+
+module.exports = { createUpscaleImageSandbox, createCandidateImageUpscaleSandbox, createCandidateImageUpscaleCancellationSandbox, validateImageUpscalePayload, parseImageResult,
   IMAGE_ID, WORKER_SHA256, CANDIDATE_IMAGE_ID, CANDIDATE_WORKER_SHA256, MODELS, PROFILES, WEIGHTS, LIMITS };

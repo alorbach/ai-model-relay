@@ -165,7 +165,8 @@ would establish CUDA and word timings for this fixture. The separate
 `container_cancelled_and_removed_after_start` field records the second
 container's cancellation and removal after Docker observed it running. The
 container can reach that state before loading the ASR model or starting an
-inference. The probe always reports `inference_cancellation_verified: false`.
+inference. For all currently provisioned image pins, the probe reports
+`inference_cancellation_verified: false`.
 
 An `inference_failed` receipt includes a fixed `failure_reason` for worker
 failure or for the rejected backend, language, duration, transcript, word
@@ -190,40 +191,48 @@ loading and CUDA execution. Host GPU utilization cannot attribute progress to
 this worker, and the per-process `nvidia-smi pmon` command has limited bare-metal
 Linux support. [NVIDIA System Management Interface](https://docs.nvidia.com/deploy/nvidia-smi/index.html#process-monitoring)
 
-A future acceptance run needs these changes and observations for each Whisper
-model under test.
+The [Whisper evidence overlay](../sandbox/asr/whisper-evidence/Dockerfile) keeps
+the legacy entrypoint and transcriber. The build checks their exact original
+SHA-256 hashes before inserting two operator-only stderr events. The first
+event follows the first decoded CUDA speech segment of the 480-second
+fixture. The second follows exhaustion of the segment generator and
+precedes transcript serialization. The Relay parser accepts bounded,
+complete frames carrying a per-invocation token. It records no token or raw
+stderr. The pinned faster-whisper version performs generation inside the
+segment iterator. [faster-whisper v1.2.1](https://github.com/SYSTRAN/faster-whisper/blob/v1.2.1/faster_whisper/transcribe.py#L1036-L1301)
 
-1. Instrument the usual legacy worker in the image. In operator probe mode,
-   emit a fixed progress event after the CUDA model returns its first decoded
-   segment on the bounded, multi-window speech fixture. Emit a second fixed
-   event when the generator finishes, before serializing the transcript. The
-   legacy entrypoint must carry the events to a separate bounded stream. The
-   Relay parser should accept only the two complete event frames from that
-   exact worker invocation and keep audio, text and arbitrary stderr out of
-   the receipt. The pinned faster-whisper version performs generation inside
-   the segment iterator. [faster-whisper v1.2.1](https://github.com/SYSTRAN/faster-whisper/blob/v1.2.1/faster_whisper/transcribe.py#L1036-L1301)
-2. Lock the changed worker sources, rebuild each affected image offline,
-   regenerate and review its provisioning receipts, and pin the new immutable
-   image ID. Record the fixture hash and confirm Docker's inspected image ID
-   for that exact named container. The instrumentation changes the image ID.
-   The existing image pins retain their original evidence scope.
-3. Use the same `JobManager` GPU lane as legacy transcription. After receiving
-   progress and before receiving inference completion, request cancellation
-   through the job's owner-scoped cancellation path. The worker cancellation
-   path must send and confirm `SIGKILL` for the owned container, then inspect
-   that container's exit before removal. Require exit status 137 with
-   `OOMKilled: false`, a closed attach client, and no completed inference event
-   or transcript. Confirm exact-name absence independently after removal.
-   Verify that the next queued GPU job acquires the lane only after confirmed
-   teardown, and that uncertain termination quarantines the lane.
-   [Docker container kill](https://docs.docker.com/reference/cli/docker/container/kill/)
+For each model, build the overlay offline from its reviewed image. Confirm
+that the local parent tag resolves to the model's existing image ID before
+and after the build and that its layers are the prefix of the child image's
+layers. Record the parent and child image IDs, build recipe and installer
+hashes, and the hashes of both generated workers. Review those records and
+run a CPU smoke check of the child before adding its model, child image ID
+and parent image ID to `WHISPER_EVIDENCE_IMAGES` in
+`src/asr-legacy-operator-probe.js`. An offline build uses
+`docker build --network none --pull=false --platform linux/amd64` with
+`--build-arg ASR_WHISPER_PARENT_TAG=<verified-local-tag>` and the
+`sandbox/asr/whisper-evidence` context. This source change ships no built
+overlay receipt or new image pin.
+
+The instrumented probe runs both fixtures on the pinned child image in
+the shared `JobManager` GPU lane. It checks the ID and image of its exact
+container, and on receipt of decoded speech progress asks the owner-scoped
+queue cancellation path to abort the job. The worker sends `SIGKILL` to
+that container ID. The attach client must close with status 137 and the
+independent Docker inspect must confirm exit 137 with `OOMKilled: false`.
+Any received completion frame or transcript bytes invalidate the evidence.
+Exact-name absence is checked after removal. Unconfirmed termination
+quarantines the lane. The test with a simulated Docker CLI checks that
+the next queued GPU job starts only after confirmed teardown.
+[Docker container kill](https://docs.docker.com/reference/cli/docker/container/kill/)
 
 An early exit, a missed progress event, or a race with normal completion
-leaves inference cancellation unverified. This would establish interruption
-after real CUDA transcription had produced progress. A claim about a kernel
-executing at the instant of cancellation would require process-correlated CUDA
-tracing. The startup receipt's `activation_approved` and the legacy API's
-operator evidence gate remain independent of this proposed measurement.
+leaves inference cancellation unverified. A passing hardware run would
+establish interruption after real CUDA transcription produced progress and
+before the worker reported completion. Establishing that a kernel was
+executing at the instant of cancellation requires process-correlated CUDA
+tracing. The startup receipt's `activation_approved` stays false. The
+legacy API still requires its own operator evidence.
 
 Mock regression tests: `node test/asr-legacy-sandbox.test.js`,
 `node test/asr-sandbox.test.js`, `node --test test/asr-legacy-operator-probe.test.js`,

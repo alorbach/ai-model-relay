@@ -5,11 +5,10 @@ existing host `local-upscale` driver. `src/server.js` constructs its HTTP adapte
 exposes `image_upscale_sandbox` through the paired capabilities route, and routes
 binary image requests to it before the legacy image branch. By default, both
 `enforceSandbox` and `enabled` are false: the adapter does not claim the request,
-so the legacy synchronous image route remains responsible. Environment values
-are mapped to operator configuration, but the acceptance evidence below did not
-activate the running Relay or change production settings. `connected` remains
-false; `operational` is false with the default configuration and becomes true
-only when every execution and evidence gate is satisfied.
+so the legacy synchronous image route remains responsible. The serving adapter
+reads operator configuration from the environment. `connected` remains false.
+`operational` is false with the default configuration and becomes true only
+when every execution and evidence gate is satisfied.
 
 The manually built image is pinned to
 `sha256:a38632ca301d717677eecff746d5b07a026a50857e580831b91552d95d37456d`.
@@ -31,7 +30,7 @@ The image adapter uses the original Real-ESRGAN worker, whose exact image and
 worker pair matches both checked-in CUDA acceptance reports. The multi-model
 candidate uses its own worker and acceptance path.
 
-## Multi-model candidate preparation (not activated)
+## Multi-model candidate build
 
 `src/upscale-image-models.js` enumerates all eight existing image IDs without
 consulting host installation records. Seven have fixed checkpoint hashes. DRCT
@@ -76,12 +75,12 @@ The build evidence records CPU compatibility and the exact candidate pair. [Buil
 
 `image-model-runner.py` contains direct strict-state-dictionary adapters for the
 five added profiles. It verifies the fixed checkpoint before `weights_only`
-loading, requires CUDA, and uses bounded 128-pixel tiles with a 16-pixel context
-border and window padding. Tile results move to CPU RAM before assembly rather
+loading and runs CUDA fp16 inference on bounded 128-pixel tiles with a 16-pixel
+context border and window padding. Tile results move to CPU RAM before assembly rather
 than retaining the complete enlarged tensor on the GPU. Model outputs must be
 finite and exactly native scale. APISR retains its academic-only restriction.
-No fp32/CPU inference fallback is provided. Full-image quality, tile seams,
-padding equivalence, VRAM use and real CUDA compatibility remain unproved.
+Full-image quality, tile seams, padding equivalence and peak VRAM use require
+separate evidence.
 
 Architecture imports are checked during build. A separate CPU-only strict
 checkpoint/architecture check writes `/opt/provision/image-model-cpu-evidence.json`
@@ -137,7 +136,7 @@ The probe produces evidence for review and grants no serving approval. Candidate
 promotion still requires reviewed CUDA, HTTP owner binding and cancellation
 evidence for the exact image and worker that would serve each model. The probe
 has no public submission route or user-supplied fixture. A failed cleanup holds
-the reservation in quarantine. No CUDA probe was executed for this revision.
+the reservation in quarantine.
 
 ## Pairing-scoped candidate HTTP acceptance
 
@@ -167,8 +166,75 @@ bytes. The dedicated path owns all of its requests, including errors, and keeps
 its artifacts and cancellation separate from legacy job routes. Successful
 test responses include `operator_test: true`, the image and worker pins and
 `publication_approved: false`. Serving approval requires validation evidence
-for the separate serving runtime. The CPU-only integration test exercises the
-Relay HTTP handler and JobManager with simulated Docker output.
+for the separate serving runtime.
+
+### Build44 supervised run on 2026-12-01
+
+All four profiles completed CUDA jobs through the installed Relay's loopback
+operator HTTP route using the candidate image, worker and checkpoint pins above.
+Each job used the same synthetic 24 × 20 RGB PNG and a 17 × 14 crop. The source
+was 932 bytes with SHA-256
+`7416003a9713d2e17575c48d599a1d9ac8ff6714953cd8da796a937cdc7efc04`.
+
+| Profile | Native output | Download size |
+| --- | --- | ---: |
+| Real-ESRGAN x2plus | 34 × 28 px | 2,337 bytes |
+| Real-ESRGAN x4plus | 68 × 56 px | 7,431 bytes |
+| DRCT classical x4 | 68 × 56 px | 7,190 bytes |
+| HAT-S classical x4 | 68 × 56 px | 7,492 bytes |
+
+For each job, the acceptance client matched the completed queue entry and the
+gateway completion values, then verified the downloaded PNG's RGB8 format,
+dimensions, length and SHA-256. The owner download returned HTTP 200. A request
+with an incorrect bridge token returned 403, and the public artifact route
+returned 404. The protected session record reported `passed`, confirmed
+termination on all four image jobs and marked the session `safe_to_stop` after
+the supervisor's post-run checks. The record carries `serving_evidence: false`.
+The hardware run covers successful completion and cleanup at these fixture
+dimensions. [Acceptance client](../scripts/build44-upscale-acceptance.js)
+
+### Cancellation at the synchronized CUDA forward barrier
+
+For a separate supervised run, add
+`AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E_CANCELLATION=1` to the pairing-scoped
+startup configuration. The mode accepts only the SHA-256-pinned synthetic
+1024 × 1024 RGB PNG with a full-image crop and Real-ESRGAN x4plus. It uses the
+same candidate Docker image and a distinct inline Python worker pinned to
+SHA-256 `437b02a10ee33b8dfab910bfc3ca46d4dce88eaf2cf2e3fe75641c89db955ff3`.
+The host supplies the exact worker source to `python -c`, so the new worker
+requires its own validation with the existing immutable Docker image.
+
+A forward hook emits a fixed marker after the first real model forward returns
+a CUDA tensor and `torch.cuda.synchronize` completes. The hook then holds the
+worker inside its first forward until external termination. The host bounds
+the worker lifetime. The owner can observe this barrier through
+`GET /v1/relay/operator-test/image-upscale/<request_id>/status` and request its
+cancellation with `require_cuda_forward_barrier: true`. The handler requires
+a running queue entry and the barrier marker. An inference-end marker, worker
+output or process exit invalidates that observation. The acceptance client
+checks a matching cancellation and `attach_cli_signal_request_accepted`, which
+records Node's successful request to signal the local `docker start --attach`
+CLI process. The relay separately confirms CLI exit, requests forced removal
+of the named container and verifies its absence by exact name. The client also
+checks artifact absence. This test measures cancellation at an intentional
+pause after a synchronized CUDA forward. Physical CUDA kernel activity at the
+instant of cancellation remains unmeasured.
+
+Launch [the acceptance client](../scripts/upscale-image-cancellation-acceptance.js)
+under a local supervisor. Supply one newline-terminated JSON object containing
+`port`, `origin` and `bridgeToken` on a private stdin pipe and keep the pipe open
+until the client exits. The client sends only the fixed fixture. It checks wrong
+token and Origin combinations on submit, progress, cancel and artifact routes,
+and checks that the public cancel and artifact routes cannot access the scoped
+job. A lost control pipe or a missed marker triggers ordinary cleanup of the
+client's request and an incomplete result. The sanitized result records cleanup
+separately and carries `serving_evidence: false`.
+
+The Build44 hardware run above used the original candidate worker and covered
+successful completion. Hardware cancellation evidence for the instrumented
+worker is pending. The CPU-only integration test exercises marker parsing,
+owner checks, queued and active cancellation and cleanup with simulated Docker
+output through the Relay HTTP handler and JobManager.
 
 ```powershell
 node test/upscale-image-operator-e2e-routes.test.js
@@ -184,7 +250,7 @@ the existing `response.output`, `response.provenance`, model, `local_unmetered`,
 `artifact: { mime_type, bytes }` and `local_job_id` structure. Paths remain private.
 The adapter adds sandbox/termination markers and `publication_approved: false`.
 
-| Contract | Current sandbox scope |
+| Contract | Serving sandbox scope |
 | --- | --- |
 | Real-ESRGAN x2plus / x4plus | Both exact existing model IDs and native output policies; CUDA only |
 | SwinIR, DRCT x2/x4, HAT-S x2/x4, APISR | Unmigrated: direct sandbox execution is blocked; HTTP retains the existing host route |

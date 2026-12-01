@@ -8,6 +8,7 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const { setTimeout: delay } = require('timers/promises');
 const { OPERATOR_MEDIA_CPU_ARGS } = require('./media-operator-probe-config');
+const { createWhisperProgress, TOKEN_ENV } = require('./asr-whisper-evidence');
 const MAX_INPUT_BYTES = 20 * 1024 ** 2;
 const MAX_OUTPUT_BYTES = 8 * 1024 ** 2;
 const MAX_DURATION_SECONDS = 600;
@@ -59,16 +60,18 @@ function createAsrSandbox(options = {}) {
   const platform = options.platform || process.platform, spawnProcess = options.spawn || spawn;
   const timeoutMs = options.timeoutMs ?? 900000;
   const stopGraceMs = 1000;
+  const collectWhisperEvidence = options.legacyContract === true && options.operatorProbe === true &&
+    options.verifyRemoval === true && typeof options.onWhisperDecode === 'function';
   let occupied = false, quarantined = false;
   const configured = () => options.enabled === true && ['linux', 'win32'].includes(platform) && typeof executable === 'string' && path.isAbsolute(executable) && /^sha256:[a-f0-9]{64}$/.test(image) && Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 1800000;
-  function cli(args, { input, prefix, signal, duration = 10000, limit = 65536 } = {}) {
+  function cli(args, { input, prefix, signal, duration = 10000, limit = 65536, onStderr } = {}) {
     return new Promise(resolve => {
       let child, timer, stopTimer, reason = '', closed = false, done = false, closing = false, bytes = 0, errors = 0, parts = [], feed = Promise.resolve();
       const settle = (code, confirmed = true) => {
         if (done) return; done = true;
         clearTimeout(timer); clearTimeout(stopTimer); signal?.removeEventListener('abort', abort);
         if (!confirmed) quarantined = true;
-        resolve({ ok: code === 0 && !reason && confirmed, reason, stdout: Buffer.concat(parts), termination_confirmed: confirmed });
+        resolve({ ok: code === 0 && !reason && confirmed, code, reason, stdout: Buffer.concat(parts), termination_confirmed: confirmed });
       };
       const stop = why => {
         if (done) return; reason ||= why;
@@ -99,7 +102,11 @@ function createAsrSandbox(options = {}) {
           feed = pipeline(input, bound, child.stdin).catch(() => { stop(count > MAX_INPUT_BYTES ? 'input_limit' : 'input_error'); });
         }
         child.stdout.on('data', chunk => { bytes += chunk.length; if (bytes > limit) stop('output_limit'); else if (!done) parts.push(Buffer.from(chunk)); });
-        child.stderr.on('data', chunk => { errors += chunk.length; if (errors > 1024 * 1024) stop('output_limit'); });
+        child.stderr.on('data', chunk => {
+          errors += chunk.length;
+          if (errors > 1024 * 1024) stop('output_limit');
+          else if (!done && !reason) onStderr?.(chunk);
+        });
         child.once('close', code => { closed = true; if (closing || done) return; closing = true; feed.then(() => settle(code)); });
         signal?.addEventListener('abort', abort, { once: true }); if (signal?.aborted) abort();
       } catch { stop('cli_error'); }
@@ -133,6 +140,55 @@ function createAsrSandbox(options = {}) {
     }
     return result;
   }
+
+  async function inspectEvidenceContainer(id, signal) {
+    const format = '{"id":{{json .Id}},"image":{{json .Image}},"state":{{json .State}}}';
+    const inspected = await cli(['container', 'inspect', '--format', format, id], { signal, duration: 2000 });
+    if (!inspected.ok) return null;
+    try {
+      const { id: actualId, image: actualImage, state } = JSON.parse(inspected.stdout.toString());
+      return actualId === id && actualImage === image ? state : null;
+    } catch { return null; }
+  }
+
+  async function startWhisperEvidence(id, token, io) {
+    const initial = await inspectEvidenceContainer(id, io.signal);
+    if (io.signal?.aborted) return { reason: 'cancelled' };
+    if (initial?.Running !== false || initial.Status !== 'created') return { reason: 'evidence_image_unconfirmed' };
+
+    const progress = createWhisperProgress(token, options.onWhisperDecode);
+    const attach = new AbortController();
+    let killing, closeTimer;
+    const abort = () => {
+      if (!progress.canCancel()) { attach.abort(); return; }
+      killing = cli(['container', 'kill', '--signal', 'SIGKILL', id], { duration: 2000 });
+      killing.then(result => { if (!result.ok) attach.abort(); });
+      closeTimer = setTimeout(() => attach.abort(), 5000);
+    };
+    io.signal?.addEventListener('abort', abort, { once: true });
+    if (io.signal?.aborted) abort();
+    let execution;
+    try {
+      // Keep reading stderr and stdout until the attached CLI closes normally.
+      // Killing the client early could hide the worker's completion marker.
+      execution = await cli(['container', 'start', '--attach', '--interactive', id],
+        { ...io, signal: attach.signal, onStderr: progress.push });
+    } finally {
+      io.signal?.removeEventListener('abort', abort);
+      clearTimeout(closeTimer);
+    }
+    const killed = await killing;
+    if (!killed?.ok || killed.stdout.toString().trim() !== id || execution.termination_confirmed !== true ||
+      execution.reason || execution.code !== 137 || execution.stdout.length !== 0 || !progress.verify()) {
+      return { reason: io.signal?.aborted ? 'cancelled' : (execution.reason || 'inference_progress_unconfirmed') };
+    }
+    const exited = await inspectEvidenceContainer(id);
+    return {
+      reason: 'cancelled',
+      whisperEvidence: exited?.Running === false && exited.Status === 'exited' &&
+        exited.ExitCode === 137 && exited.OOMKilled === false && exited.Error === '',
+    };
+  }
   return {
     availability() { return { operational: false, connected: false, verified: false, configured: configured(), quarantined, host_mounts: false, gpu_memory_isolated: false, max_input_bytes: MAX_INPUT_BYTES, max_output_bytes: MAX_OUTPUT_BYTES, max_duration_seconds: MAX_DURATION_SECONDS }; },
     async run(payload, session = {}, input) {
@@ -154,13 +210,19 @@ function createAsrSandbox(options = {}) {
       let attempted = false, result = failed('asr_sandbox_failed');
       try {
         attempted = true;
+        const evidenceToken = collectWhisperEvidence ? crypto.randomBytes(16).toString('hex') : '';
         const memory = options.legacyContract === true ? '16g' : '6g';
         const cpuShares = options.operatorProbe === true ? OPERATOR_MEDIA_CPU_ARGS : [];
         const settingsEnv = options.legacyContract === true ? [] : ['--env', `RELAY_ASR_SETTINGS=${JSON.stringify(settings)}`];
+        if (evidenceToken) settingsEnv.push('--env', `${TOKEN_ENV}=${evidenceToken}`);
         const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', ...cpuShares, '--memory', memory, '--memory-swap', memory, '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${MAX_INPUT_BYTES}:${MAX_INPUT_BYTES}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777', '--env', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility', '--env', 'HF_HUB_OFFLINE=1', '--env', 'TRANSFORMERS_OFFLINE=1', '--env', 'OMP_NUM_THREADS=2', '--env', 'HOME=/tmp', ...settingsEnv, '--entrypoint', '/usr/bin/python3', image, options.legacyContract === true ? '/opt/relay/legacy_asr.py' : '/opt/relay/asr.py'], { signal: session.signal });
         if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString())) throw new Error('create_failed');
-        const execution = await start(name, { signal: session.signal, input, prefix, duration: timeoutMs, limit: MAX_OUTPUT_BYTES });
-        if (!execution.ok) result = failed(`asr_${execution.reason || 'failed'}`);
+        const io = { signal: session.signal, input, prefix, duration: timeoutMs, limit: MAX_OUTPUT_BYTES };
+        const execution = evidenceToken ? await startWhisperEvidence(created.stdout.toString().trim(), evidenceToken, io) : await start(name, io);
+        if (!execution.ok) {
+          result = failed(`asr_${execution.reason || 'failed'}`);
+          if (execution.whisperEvidence === true) result.whisper_inference_interrupted = true;
+        }
         else {
           const state = await inspect(name, { signal: session.signal });
           if (state?.Running !== false || state.Status !== 'exited' || state.ExitCode !== 0 || state.OOMKilled !== false) result = failed('asr_exit_unconfirmed');

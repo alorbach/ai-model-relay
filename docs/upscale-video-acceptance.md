@@ -1,9 +1,38 @@
-# Video upscaling acceptance: blocked
+# Video upscaling acceptance
 
-No production release or activation follows from these tests. Actual CPU decoder
-acceptance on own synthetic media passed; CUDA, GPU OOM and production shared-queue
-acceptance remain unverified by this suite. Existing image/checkpoint research
-results do not satisfy those gates.
+The supervised Build 44 run passed four fixed CUDA fixtures through the Relay's
+operator HTTP path. Production activation remains blocked on the acceptance
+gates below.
+
+## Observed Build 44 operator HTTP acceptance
+
+On 2026-12-01 at 02:13–02:14 UTC, version 1.0.12 build 44
+(`944005e482e81f00f8157e3360d6b74a0e80a4d0`) ran the paired upload, job, poll,
+and download flow on a single Relay. The finalized session recorded `passed`
+and `safe_to_stop: true`. Its video-report SHA-256 matched the case report.
+The immutable image was
+`sha256:cbb9b88f23033f05a8160db466a79841983095bad98468ba4dbab9eabb06a330`.
+
+| Fixture | Scale | Input bytes | Output bytes | Download SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| No audio | 2× | 2,208 | 2,589 | `822c36797403a986dea587bc0df7ce096e41998e6b3ed35a33f333d1b5b39a09` |
+| No audio | 4× | 2,208 | 4,354 | `b5c706d20cb875afe4c9d0ddf3a180d665f4bac7cc15278641a9c91a324d2c4b` |
+| Mono PCM | 2× | 17,758 | 18,109 | `b572b7389e3cbaf3b85b0fc837e914839b18fe187e8dbb080d5974de39b26966` |
+| Mono PCM | 4× | 17,758 | 19,874 | `99ca43d7238281ec09def64ea2b1e5942469a95704f3741c35e13c850312dda4` |
+
+Every case returned HTTP 202, appeared as a distinct completed job in the
+same Relay's JobManager, and returned HTTP 200 on download. The downloaded
+Matroska bytes matched the manifest size and SHA-256. The Relay reported
+verification by the separate CPU decoder for all four results. That verifier
+fully decodes the video, compares scaled dimensions and the exact frame PTS and
+durations, and compares PCM packet data and timing when audio is present.
+
+The Relay confirmed worker termination in all four cases, and the launcher
+passed its final Docker quiescence check. An incorrect bridge credential
+received HTTP 403. An incorrect operator credential and the public artifact
+route each received HTTP 404. Deleting each test upload returned HTTP 200,
+followed by HTTP 404 on an authenticated lookup. The session and case report
+both recorded `serving_evidence: false`.
 
 ## Reproducible CPU checks
 
@@ -92,12 +121,12 @@ blocked gate; an admission refusal is not a successful GPU test.
 
 | Gate | Required recorded evidence | Current result |
 | --- | --- | --- |
-| Shared queue | Production job IDs and queue ordering with other GPU consumers; cancellation before start causes no GPU launch | Not verified |
-| CUDA and output | 2x and 4x actual CUDA inference, independent full output decode, exact VFR and PCM signatures for audio/no-audio fixtures | Not verified |
+| Shared queue | JobManager IDs and queue ordering with other GPU consumers; cancellation before start causes no GPU launch | Four Build 44 jobs matched the shared JobManager records. Real contention and queued cancellation remain open. |
+| CUDA and output | 2x and 4x actual CUDA inference, independent full output decode, exact VFR and PCM signatures for audio/no-audio fixtures | Passed for the four Build 44 operator fixtures. |
 | Hostile decoder inputs | Truncated/corrupt Matroska, excessive dimensions/frames/packets, wrong streams/codecs, unsupported timing, oversized data; no downloadable artifact | Not verified |
 | Resource boundary | Actual RAM/tmpfs/output limits and bounded wall time; GPU OOM failure causes no publication and subsequent queued work remains safe | Not verified |
 | Abort and timeout | Abort/timeout during inference and verification; all CLI exits and exact named-container absence independently confirmed before lane release | Not verified |
-| Storage lifecycle | Failed/cancelled jobs produce no accessible artifact; leases and pending storage released only after confirmed cleanup | Not verified |
+| Storage lifecycle | Failed/cancelled jobs produce no accessible artifact; leases and pending storage released only after confirmed cleanup | All four completed fixture uploads were deleted and verified absent. Failed and cancelled job coverage remains open. |
 | Independent review | Review actual implementation plus image identity and the complete real evidence set | Pending |
 
 For every case record the immutable image ID, Relay build/revision, case identity,
@@ -146,10 +175,54 @@ The JSON report records acceptance and terminal status, input/output digests,
 fixture name, image and job IDs, server-reported verification and termination,
 and source deletion. If admission remains uncertain after an idempotent retry,
 the report includes the request and upload IDs for correlation. It sets
-`serving_evidence: false` even after all four
-successful downloads. The serving assertions remain governed by the real
-acceptance gates above. Queue observations under competing real workloads,
-hostile inputs, OOM, timing of cancellation or timeout, and independent
-operator inventory remain separate acceptance work. No live run is recorded
-for this fixture endpoint. The coordinator route tests cover its HTTP contract
-and quarantine behavior using worker doubles.
+`serving_evidence: false` after a successful fixture run. The serving assertions
+remain governed by the real acceptance gates above. Queue observations under
+competing real workloads, hostile inputs, resource exhaustion including CUDA
+OOM, and cleanup during running cancellation or timeout remain open. The
+coordinator route tests cover the HTTP contract and quarantine behavior using
+worker doubles.
+
+## Scoped failure and recovery acceptance
+
+A future supervised run can enable `AI_MODEL_RELAY_UPSCALE_VIDEO_FAULT_ACCEPTANCE=1`
+on a Relay built with this suite. The normal paired origin, operator credential,
+pinned image, private storage and shared JobManager requirements apply. The
+operator route accepts only compiled case names, each bound to an exact fixture
+SHA-256, byte length and scale. The standard fixture cases keep their original
+request format. Run with other clients paused and confirm cleanup before
+resuming them.
+
+With the same client configuration as the fixture acceptance above, invoke:
+
+```powershell
+node scripts/upscale-video-fault-acceptance.js 8765 C:\path\to\new-video-fault-report.json
+```
+
+| Case | Required observation |
+| --- | --- |
+| Invalid media | The fixed truncated header, extra-video-stream file, and 514-pixel-wide FFV1 file produce failed jobs, confirmed cleanup, and HTTP 404 for each artifact. Verified controls bracket these failures. |
+| Input limit | A finalized 33,554,433-byte synthetic upload receives HTTP 413 at video admission before any job is enqueued. The source upload is deleted and absent on lookup. |
+| Recovery | A fixed 2× control succeeds after the rejection cases. The new job publishes a verified artifact with matching download size and SHA-256. |
+
+The suite requires the server's cleanup confirmation for each started worker.
+The sandbox confirms process termination and queries exact-name container
+absence after removal. Each known
+source upload is checked absent after deletion. An uncertain admission or
+cleanup stops the plan and records the known identifiers for supervised
+recovery. Every report has `serving_evidence: false`. A successful report state
+is `fixture_rejections_passed`.
+
+Running cancellation and timeout are blocked. The pinned Real-ESRGAN runner can
+print `Tile N/M` after a caught runtime error. CUDA execution is asynchronous.
+These cases require a reviewed immutable image with a worker marker emitted
+after a successful synchronized CUDA operation. The operator route rejects
+both case names and the report lists them as blocked.
+
+`node --test test/upscale-video-fault-acceptance.test.js` runs the cases over
+loopback HTTP with real shared storage and JobManager, using Docker CLI doubles.
+Those tests also cover disabled and unauthorized fault requests, the blocked
+lifecycle cases, and unconfirmed container absence that retains the lane and
+source pin.
+Live GPU and Docker execution for this suite remains pending. Its scope covers
+the input byte limit. Saturation of RAM, tmpfs, output storage, and GPU memory,
+and cancellation during independent verification remain open.

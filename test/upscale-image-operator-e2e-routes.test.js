@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { spawn: startChild } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const { readFileSync } = require('node:fs');
@@ -14,6 +15,8 @@ const imageRoutes = require('../src/upscale-image-routes');
 const { OPERATOR_IMAGE_UPSCALE_PATH, operatorImageUpscaleConfigFromEnv } = require('../src/upscale-image-e2e');
 const { CANDIDATE_IMAGE_ID, CANDIDATE_WORKER_SHA256, PROFILES } = require('../src/upscale-image-sandbox');
 const candidateWorker = require('../src/upscale-image-worker');
+const { CANCELLATION_FIXTURE_SHA256, CANCELLATION_WORKER, CANCELLATION_WORKER_SHA256, CANCELLATION_SETTINGS } = require('../src/upscale-image-cancellation');
+const { runImageCancellationAcceptance } = require('../scripts/upscale-image-cancellation-acceptance');
 const { png, payload } = require('../scripts/upscale-image-acceptance');
 
 const publicUpscale = '/v1/relay/jobs/upscale';
@@ -24,7 +27,10 @@ const ownerToken = 'fixture-operator-pairing-token';
 const otherToken = 'fixture-other-pairing-token';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const startupConfig = { enabled: true, origin, tokenSha256: digest(ownerToken), dockerExecutable: process.execPath };
+const cancellationConfig = { ...startupConfig, cancellationProbe: true };
 const modelId = name => `model-relay:local-upscale:${name}`;
+const firstForward = 'relay-image-cancellation-v1:cuda-first-forward-barrier\n';
+const inferenceEnded = 'relay-image-cancellation-v1:inference-ended\n';
 
 function deferred() {
   let resolve;
@@ -47,14 +53,22 @@ function resultFrame(settings, weightChecksum) {
 
 async function harness(config, useStartup = false) {
   let savedToken = ownerToken, hostCalls = 0;
-  const worker = { calls: [], inputs: [], hold: null, wrongImage: false, wrongWeight: false };
+  const isCancellation = config?.cancellationProbe === true;
+  const worker = { calls: [], inputs: [], hold: null, wrongImage: false, wrongWeight: false, autoProgress: false };
   const spawn = (exe, args) => {
     assert.equal(exe, process.execPath);
     worker.calls.push(args);
     const child = new EventEmitter();
     child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
     const done = (output = '', exit = 0) => { child.stdout.end(output); child.emit('close', exit); };
-    child.kill = () => setImmediate(() => done('', 1));
+    child.kill = () => {
+      setImmediate(() => {
+        if (worker.lateInferenceEnd && args[3] === 'start') child.stderr.write(inferenceEnded);
+        done('', 1);
+      });
+      // The local attach CLI can close independently of the unsuccessful signal request.
+      return !(worker.rejectAttachSignalRequest && args[3] === 'start');
+    };
     setImmediate(() => {
       const [, , noun, action] = args;
       if (noun === 'image' && action === 'inspect') {
@@ -62,8 +76,8 @@ async function harness(config, useStartup = false) {
         done(worker.wrongImage ? 'sha256:' + '0'.repeat(64) : CANDIDATE_IMAGE_ID);
       } else if (action === 'create') {
         assert.equal(args.at(-3), CANDIDATE_IMAGE_ID);
-        assert.equal(args.at(-1), candidateWorker);
-        assert.equal(digest(args.at(-1)), CANDIDATE_WORKER_SHA256);
+        assert.equal(args.at(-1), isCancellation ? CANCELLATION_WORKER : candidateWorker);
+        assert.equal(digest(args.at(-1)), isCancellation ? CANCELLATION_WORKER_SHA256 : CANDIDATE_WORKER_SHA256);
         assert.equal(args[args.indexOf('--pull') + 1], 'never');
         assert.equal(args[args.indexOf('--network') + 1], 'none');
         done('1'.repeat(64));
@@ -74,7 +88,10 @@ async function harness(config, useStartup = false) {
           const frame = Buffer.concat(parts), end = 4 + frame.readUInt32BE(0);
           const settings = JSON.parse(frame.subarray(4, end));
           worker.inputs.push(settings);
-          assert.deepEqual(frame.subarray(end), png());
+          assert.deepEqual(frame.subarray(end), isCancellation ? png(1024, 1024) : png());
+          worker.writeDiagnostic = text => child.stderr.write(text);
+          worker.writeOutput = bytes => child.stdout.write(bytes);
+          if (worker.autoProgress) worker.writeDiagnostic(firstForward);
           if (worker.hold) { worker.hold.resolve(); return; }
           done(resultFrame(settings, worker.wrongWeight ? '0'.repeat(64) : PROFILES[settings.model].checksum));
         });
@@ -82,7 +99,8 @@ async function harness(config, useStartup = false) {
         done(JSON.stringify({ Running: false, Status: 'exited', ExitCode: 0, OOMKilled: false }));
       } else {
         assert.ok(['ls', 'rm'].includes(action));
-        done();
+        if (action === 'rm' && worker.cleanupGate) void worker.cleanupGate.promise.then(() => done());
+        else done();
       }
     });
     return child;
@@ -141,7 +159,7 @@ async function harness(config, useStartup = false) {
 
   function signed(requestId, model = modelId('realesrgan-x2plus'), { target = operatorPath, ...options } = {}) {
     const { source_bytes, source_mime_type, ...metadata } = payload(PROFILES[model]?.scale || 2);
-    return call(target, source_bytes, { ...options, headers: { 'Content-Type': source_mime_type,
+    return call(target, options.bytes || source_bytes, { ...options, headers: { 'Content-Type': source_mime_type,
       'X-Alorbach-Request-Id': requestId, 'X-Alorbach-Job-Token': 'signed-fixture', 'X-Alorbach-Request-Hash': 'hash-fixture',
       'X-Alorbach-Upscale-Payload': Buffer.from(JSON.stringify({ ...metadata, model, ...options.metadata })).toString('base64url'),
       ...options.headers,
@@ -157,7 +175,7 @@ test('operator image HTTP scope is default-off and cannot borrow public serving 
   assert.deepEqual(operatorImageUpscaleConfigFromEnv({ AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E: '1',
     AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E_ORIGIN: origin,
     AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E_TOKEN_SHA256: digest(ownerToken),
-    AI_MODEL_RELAY_IMAGE_UPSCALE_DOCKER: process.execPath }), startupConfig);
+    AI_MODEL_RELAY_IMAGE_UPSCALE_DOCKER: process.execPath }), { ...startupConfig, cancellationProbe: false });
   for (const config of [undefined, { ...startupConfig, enabled: '1' }, { ...startupConfig, origin: origin + '/' },
     { ...startupConfig, tokenSha256: ownerToken }]) {
     const h = await harness(config);
@@ -307,6 +325,171 @@ test('operator image cancellation is confined to its owner and the shared GPU qu
     assert.equal(h.server.jobManager.running.size, 0);
   } finally {
     release.resolve();
+    await h.close();
+  }
+});
+
+const probeFixture = () => ({ bytes: png(1024, 1024), metadata: { ...CANCELLATION_SETTINGS, source_checksum: CANCELLATION_FIXTURE_SHA256 } });
+
+test('cancellation test accepts only the pinned synthetic job and gates cancellation on worker markers', { timeout: 5000 }, async () => {
+  assert.equal(operatorImageUpscaleConfigFromEnv({ AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E_CANCELLATION: '1' }).cancellationProbe, true);
+  const h = await harness(cancellationConfig);
+  const { model } = CANCELLATION_SETTINGS;
+  const cancellation = (request_id, require_cuda_forward_barrier = true) => h.call(`${operatorPath}/cancel`, { request_id, require_cuda_forward_barrier });
+  const status = requestId => h.call(`${operatorPath}/${requestId}/status`, undefined, { method: 'GET' });
+  try {
+    assert.equal((await h.signed('wrong-model')).status, 503);
+    assert.equal((await h.signed('wrong-fixture', model)).status, 400);
+    const changed = probeFixture();
+    changed.bytes[50] ^= 1;
+    assert.equal((await h.signed('wrong-bytes', model, changed)).status, 400);
+    const changedCrop = probeFixture();
+    changedCrop.metadata.crop_pixels = { left: 1, top: 0, right: 1025, bottom: 1024, width: 1024, height: 1024 };
+    assert.equal((await h.signed('wrong-crop', model, changedCrop)).status, 400);
+    assert.equal(h.worker.calls.length, 0);
+
+    const fixture = probeFixture();
+    fixture.metadata.inference_phase = 'paused_after_first_cuda_forward';
+    h.worker.hold = deferred();
+    const active = h.signed('during-inference', model, fixture);
+    await h.worker.hold.promise;
+    assert.equal((await status('during-inference')).body.inference_phase, 'waiting');
+    h.worker.writeDiagnostic('container started\ntile 1/64\n' + 'x'.repeat(140) + firstForward);
+    assert.equal((await cancellation('during-inference')).status, 409);
+    h.worker.writeDiagnostic(firstForward.slice(0, 24));
+    assert.equal((await cancellation('during-inference')).status, 409);
+    h.worker.writeDiagnostic(firstForward.slice(24));
+    const observed = (await status('during-inference')).body;
+    assert.equal(observed.status, 'running');
+    assert.equal(observed.inference_phase, 'paused_after_first_cuda_forward');
+    assert.equal(observed.worker_sha256, CANCELLATION_WORKER_SHA256);
+
+    h.worker.cleanupGate = deferred();
+    const accepted = await cancellation('during-inference');
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.body.local_job_id, observed.local_job_id);
+    assert.equal(accepted.body.cuda_forward_barrier_observed, true);
+    const cleaning = (await status('during-inference')).body;
+    assert.equal(cleaning.status, 'cancelling');
+    assert.equal(cleaning.termination_confirmed, false);
+    h.worker.cleanupGate.resolve();
+    const finished = await active;
+    assert.equal(finished.status, 409);
+    assert.equal(finished.body.cuda_forward_barrier_observed, true);
+    assert.equal(finished.body.termination_confirmed, true);
+    assert.equal(finished.body.local_job_id, observed.local_job_id);
+
+    h.worker.hold = deferred();
+    const encoding = h.signed('after-inference', model, probeFixture());
+    await h.worker.hold.promise;
+    h.worker.writeDiagnostic(firstForward + inferenceEnded + firstForward);
+    assert.equal((await status('after-inference')).body.inference_phase, 'inference_ended');
+    assert.equal((await cancellation('after-inference')).status, 409);
+    assert.equal((await cancellation('after-inference', false)).status, 200);
+    assert.equal((await encoding).body.cuda_forward_barrier_observed, undefined);
+
+    h.worker.hold = deferred();
+    const unexpectedOutput = h.signed('output-before-marker', model, probeFixture());
+    await h.worker.hold.promise;
+    h.worker.writeOutput(Buffer.from([0]));
+    h.worker.writeDiagnostic(firstForward);
+    assert.equal((await status('output-before-marker')).body.inference_phase, 'inference_ended');
+    assert.equal((await cancellation('output-before-marker')).status, 409);
+    assert.equal((await cancellation('output-before-marker', false)).status, 200);
+    assert.equal((await unexpectedOutput).body.cuda_forward_barrier_observed, undefined);
+  } finally {
+    h.worker.cleanupGate?.resolve();
+    await h.close();
+  }
+});
+
+test('standalone image cancellation acceptance proves paired HTTP checks and cleanup with simulated worker markers', { timeout: 5000 }, async () => {
+  const h = await harness(cancellationConfig);
+  const settings = { port: h.server.address().port, origin, bridgeToken: ownerToken };
+  try {
+    h.worker.hold = deferred();
+    h.worker.autoProgress = true;
+    const report = await runImageCancellationAcceptance(settings, { windowMs: 1000 });
+    assert.equal(report.state, 'passed');
+    assert.equal(report.termination_confirmed, true);
+    assert.equal(report.serving_evidence, false);
+    assert.equal(report.cuda_forward_barrier_observed_at_cancel, true);
+    assert.equal(report.attach_cli_signal_request_accepted, true);
+    assert.equal(report.submission_terminal_status, 409);
+    for (const action of ['submit', 'progress', 'cancel', 'artifact']) {
+      assert.equal(report[`wrong_token_${action}_status`], 403);
+      assert.equal(report[`wrong_origin_${action}_status`], 403);
+    }
+    assert.equal(report.public_cancel_status, 404);
+    assert.equal(report.public_artifact_status, 404);
+    assert.equal(report.owner_artifact_status, 404);
+    assert.equal(h.hostCalls, 0);
+    assert.ok(!JSON.stringify(report).includes(ownerToken));
+    assert.ok(!JSON.stringify(report).includes(origin));
+
+    h.worker.hold = deferred();
+    h.worker.autoProgress = false;
+    const noMarker = await runImageCancellationAcceptance(settings, { windowMs: 150 });
+    assert.equal(noMarker.state, 'incomplete');
+    assert.equal(noMarker.failure, 'inference_progress_unconfirmed');
+    assert.equal(noMarker.cleanup_cancel_status, 200);
+    assert.equal(noMarker.termination_confirmed, true);
+    assert.equal(noMarker.cuda_forward_barrier_observed_at_cancel, undefined);
+
+    h.worker.hold = deferred();
+    h.worker.autoProgress = true;
+    h.worker.lateInferenceEnd = true;
+    const lateMarker = await runImageCancellationAcceptance(settings, { windowMs: 1000 });
+    assert.equal(lateMarker.state, 'incomplete');
+    assert.equal(lateMarker.failure, 'inference_cancel_completion_unverified');
+    assert.equal(lateMarker.cuda_forward_barrier_observed_at_cancel, true);
+    assert.equal(lateMarker.termination_confirmed, true);
+    assert.equal(lateMarker.attach_cli_signal_request_accepted, undefined);
+  } finally { await h.close(); }
+});
+
+test('a rejected attach CLI signal request cannot produce successful cancellation evidence', { timeout: 5000 }, async () => {
+  const h = await harness(cancellationConfig);
+  try {
+    h.worker.hold = deferred();
+    h.worker.autoProgress = true;
+    h.worker.rejectAttachSignalRequest = true;
+    const report = await runImageCancellationAcceptance({ port: h.server.address().port, origin, bridgeToken: ownerToken }, { windowMs: 1000 });
+    assert.equal(report.owner_cancel_status, 200);
+    assert.equal(report.cuda_forward_barrier_observed_at_cancel, true);
+    assert.equal(report.termination_confirmed, true);
+    assert.ok(h.worker.calls.some(args => args[3] === 'rm'));
+    assert.equal(report.state, 'incomplete');
+    assert.equal(report.failure, 'inference_cancel_completion_unverified');
+    assert.equal(report.attach_cli_signal_request_accepted, undefined);
+  } finally { await h.close(); }
+});
+
+test('closing the acceptance control pipe cancels the scoped request without claiming observed CUDA progress', { timeout: 5000 }, async () => {
+  const h = await harness(cancellationConfig);
+  h.worker.hold = deferred();
+  const child = startChild(process.execPath, [require.resolve('../scripts/upscale-image-cancellation-acceptance')], { windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const output = [];
+  const completion = new Promise((resolve, reject) => {
+    child.stdout.on('data', chunk => output.push(chunk));
+    child.stderr.resume();
+    child.once('error', reject);
+    child.once('close', resolve);
+  });
+  try {
+    child.stdin.write(JSON.stringify({ port: h.server.address().port, origin, bridgeToken: ownerToken }) + '\n');
+    await Promise.race([h.worker.hold.promise, completion.then(() => { throw new Error('Acceptance client exited before worker launch'); })]);
+    child.stdin.end();
+    assert.equal(await completion, 1);
+    const report = JSON.parse(Buffer.concat(output));
+    assert.equal(report.state, 'incomplete');
+    assert.equal(report.termination_confirmed, true);
+    assert.equal(report.cleanup_cancel_status, 200);
+    assert.equal(report.cuda_forward_barrier_observed_at_cancel, undefined);
+  } finally {
+    child.kill();
     await h.close();
   }
 });

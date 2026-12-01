@@ -19,6 +19,10 @@ const PROBE_IMAGES = Object.freeze({
 	'qwen3-forced-aligner-0.6b': 'sha256:0bd3cf33440c0f6685ebc276976be6271e78555aa880ff52c6e595b2f151267e',
 });
 const ASR_OPERATOR_MODELS = Object.freeze(Object.keys(PROBE_IMAGES));
+// Add a child and parent image ID per Whisper model after the offline overlay
+// has been built and its source hashes, inherited layers and CPU smoke reviewed.
+const WHISPER_EVIDENCE_IMAGES = Object.freeze({});
+const OPERATOR_JOB = 'operator-gpu-acceptance';
 
 // Fixed operator admission floors in MiB, using the existing host ASR model
 // profiles plus 1 GiB of headroom. They are snapshots, never GPU quotas.
@@ -80,15 +84,24 @@ function fixtureFailure(result) {
 
 /** Local startup capability with a fixed speech fixture and no HTTP dispatch. */
 function createStartupAsrProbe({ jobManager, modelId, dockerExecutable, report,
-	gpuPreflight = checkMediaOperatorGpu, createWorker = createAsrSandbox }) {
+	gpuPreflight = checkMediaOperatorGpu, createWorker = createAsrSandbox,
+	whisperEvidenceImages = WHISPER_EVIDENCE_IMAGES }) {
 	if (!(jobManager instanceof JobManager)) throw new TypeError('The shared JobManager is required.');
-	const imageId = typeof modelId === 'string' && Object.hasOwn(PROBE_IMAGES, modelId) ? PROBE_IMAGES[modelId] : null;
+	const baseImageId = typeof modelId === 'string' && Object.hasOwn(PROBE_IMAGES, modelId) ? PROBE_IMAGES[modelId] : null;
+	const reviewed = baseImageId && modelId.startsWith('whisper-') && Object.hasOwn(whisperEvidenceImages, modelId)
+		? whisperEvidenceImages[modelId] : null;
+	const instrumented = !!reviewed && reviewed.parent_image_id === baseImageId && typeof reviewed.image_id === 'string' &&
+		reviewed.image_id.length === 71 && /^sha256:[0-9a-f]{64}$/.test(reviewed.image_id) &&
+		!Object.values(PROBE_IMAGES).includes(reviewed.image_id);
+	const imageId = instrumented ? reviewed.image_id : baseImageId;
 	const base = { test: 'asr-legacy-cuda', model_id: imageId ? modelId : null, image_id: imageId,
-		fixture_sha256: FIXTURE_SHA256, activation_approved: false, inference_cancellation_verified: false, ...GPU_SCOPE };
+		fixture_sha256: FIXTURE_SHA256, activation_approved: false, ...GPU_SCOPE };
+	if (instrumented) base.parent_image_id = baseImageId;
 	const owner = { origin: 'https://asr-operator.invalid', ownerHash: randomBytes(32).toString('hex') };
-	const checks = { cuda_word_timestamps: false, observed_running_before_cancel: false, container_cancelled_and_removed_after_start: false };
+	const checks = { cuda_word_timestamps: false, observed_running_before_cancel: false,
+		container_cancelled_and_removed_after_start: false, inference_cancellation_verified: false };
 	let status = Object.freeze({ ...base, ...checks, outcome: modelId ? 'waiting_for_startup' : 'disabled', termination_confirmed: null });
-	let attempted = false, closing = false, handle, attempt;
+	let attempted = false, closing = false, handle, attempt, evidenceOutcome;
 	function record(outcome, confirmed, { code, failure_reason, sandbox_code } = {}) {
 		status = Object.freeze({ ...base, ...checks, outcome, termination_confirmed: confirmed,
 			...(code ? { code } : {}), ...(failure_reason ? { failure_reason } : {}), ...(sandbox_code ? { sandbox_code } : {}) });
@@ -109,8 +122,15 @@ function createStartupAsrProbe({ jobManager, modelId, dockerExecutable, report,
 			operatorProbe: true, timeoutMs: 120000 };
 		const settings = { language: 'en', reference_text: modelId === 'qwen3-forced-aligner-0.6b' ? REFERENCE : '' };
 		const minimumFreeMiB = MINIMUM_FREE_MIB[modelId];
+		const requestId = instrumented ? randomBytes(16).toString('hex') : undefined;
+		if (instrumented) {
+			const hash = createHash('sha256');
+			for (const chunk of repeatedFixture(bytes)) hash.update(chunk);
+			base.cancellation_fixture_sha256 = hash.digest('hex');
+		}
 		try {
-			handle = jobManager.enqueue({ ...owner, type: 'operator-gpu-acceptance', provider: 'operator-gpu-acceptance', model: modelId, resource: 'gpu' }, async ({ signal }) => {
+			handle = jobManager.enqueue({ ...owner, type: OPERATOR_JOB, provider: OPERATOR_JOB, model: modelId,
+				resource: 'gpu', requestId, allowOwnerRunningCancel: instrumented }, async ({ signal }) => {
 				status = Object.freeze({ ...base, ...checks, outcome: 'running', termination_confirmed: null });
 				const failure = (outcome, confirmed = true) => ({ success: false, outcome, termination_confirmed: confirmed });
 				const preflight = await gpuPreflight({ signal, dockerExecutable, minimumFreeMiB });
@@ -130,6 +150,27 @@ function createStartupAsrProbe({ jobManager, modelId, dockerExecutable, report,
 				const cancellationPreflight = await gpuPreflight({ signal, dockerExecutable, minimumFreeMiB });
 				if (cancellationPreflight) return cancellationPreflight;
 				if (signal.aborted) return failure('cancelled');
+				if (instrumented) {
+					let requested = false;
+					const worker = createWorker({ ...options, onWhisperDecode() {
+						if (signal.aborted || closing) return false;
+						requested = jobManager.cancelOwnedByRequestId(requestId, owner, OPERATOR_JOB, OPERATOR_JOB) === 'cancelling';
+						return requested;
+					} });
+					const cancelled = await worker.run(settings, { signal }, Readable.from(repeatedFixture(bytes)));
+					if (cancelled?.termination_confirmed !== true) return failure('quarantined', false);
+					if (closing || (!requested && signal.aborted)) return failure('cancelled');
+					if (!requested || cancelled.success !== false || cancelled.code !== 'asr_cancelled' ||
+						cancelled.whisper_inference_interrupted !== true) {
+						if (requested) evidenceOutcome = 'cancellation_failed';
+						return failure('cancellation_failed');
+					}
+					checks.observed_running_before_cancel = true;
+					checks.container_cancelled_and_removed_after_start = true;
+					checks.inference_cancellation_verified = true;
+					evidenceOutcome = 'passed';
+					return { success: true, outcome: evidenceOutcome, termination_confirmed: true };
+				}
 				const cancellation = new AbortController();
 				const cancelSignal = AbortSignal.any([signal, cancellation.signal]);
 				const worker = createWorker({ ...options, onContainerRunning() {
@@ -147,7 +188,7 @@ function createStartupAsrProbe({ jobManager, modelId, dockerExecutable, report,
 		status = Object.freeze({ ...base, ...checks, outcome: 'queued', termination_confirmed: null });
 		attempt = handle.promise.then(result => {
 			if (result?.termination_confirmed !== true) return record('quarantined', false);
-			if (result.category === 'cancelled') return record('cancelled', true);
+			if (result.category === 'cancelled') return record(evidenceOutcome || 'cancelled', true);
 			if (result.code) return record('preflight_failed', true, { code: result.code });
 			return record(result.outcome, true, result);
 		}, () => record('quarantined', false));

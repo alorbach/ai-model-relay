@@ -6,6 +6,7 @@ const { PassThrough } = require('node:stream');
 const { test } = require('node:test');
 const { createStartupAsrProbe } = require('../src/asr-legacy-operator-probe');
 const { createAsrSandbox } = require('../src/asr-sandbox');
+const { TOKEN_ENV } = require('../src/asr-whisper-evidence');
 const { JobManager } = require('../src/job-manager');
 const whisper = require('../sandbox/asr/provision-whisper-small/image.receipt.json');
 const medium = require('../sandbox/asr/provision-whisper-small/variants/whisper-medium/image.receipt.json');
@@ -20,8 +21,9 @@ const transcript = {
 	segments: [{ text: REFERENCE, start: 0, end: 3 }],
 };
 
-function mockDocker({ first = transcript, cancelRemovalFails = false, finishesBeforeCancel = false } = {}) {
+function mockDocker({ first = transcript, cancelRemovalFails = false, finishesBeforeCancel = false, evidence = {} } = {}) {
 	const containers = new Map(), calls = [], settings = [];
+	const id = 'a'.repeat(64);
 	let created = 0;
 	function spawn(command, args) {
 		const verb = args[3];
@@ -39,21 +41,58 @@ function mockDocker({ first = transcript, cancelRemovalFails = false, finishesBe
 		child.kill = () => { process.nextTick(() => finish(undefined, 1)); return true; };
 		process.nextTick(() => {
 			if (verb === 'create') {
-				containers.set(args[args.indexOf('--name') + 1], { index: ++created, running: false });
-				finish('a'.repeat(64));
+				const token = args.find(arg => arg.startsWith(TOKEN_ENV + '='))?.split('=')[1];
+				containers.set(args[args.indexOf('--name') + 1], { index: ++created, running: false, token,
+					image: args.at(-2), status: 'created' });
+				finish(id);
 				return;
 			}
-			const name = args.at(-1), container = containers.get(name);
+			const name = args.at(-1), container = name === id ? [...containers.values()].find(c => c.token) : containers.get(name);
 			if (verb === 'start') {
 				container.running = container.index === 1 || !finishesBeforeCancel;
 				if (container.index === 1) {
 					child.stdin.once('data', frame => settings.push(JSON.parse(frame.subarray(4, 4 + frame.readUInt32BE()))));
 					child.stdin.once('finish', () => { container.running = false; finish(JSON.stringify(first)); });
+				} else if (container.token) {
+					assert.equal(name, id);
+					const prefix = `relay-asr-whisper-v1 ${container.token} `;
+					container.interrupt = () => {
+						container.running = false;
+						container.status = 'exited';
+						container.exitCode = evidence.exitCode ?? 137;
+						if (evidence.doneAfterKill) child.stderr.write(prefix + 'finished\n');
+						finish(evidence.partialResult ? '{' : undefined, container.exitCode);
+					};
+					child.stdin.once('finish', () => {
+						if (evidence.noMarker || evidence.badToken) {
+							if (evidence.badToken) child.stderr.write('relay-asr-whisper-v1 ' + '0'.repeat(32) + ' decoded\n');
+							finish(JSON.stringify(first));
+						} else if (evidence.completed) {
+							child.stderr.write(prefix + 'decoded\n' + prefix + 'finished\n');
+							finish(JSON.stringify(first));
+						} else {
+							child.stderr.write('ignored diagnostic\n' + prefix.slice(0, 20));
+							child.stderr.write(prefix.slice(20) + 'decoded\n');
+						}
+					});
 				} else if (finishesBeforeCancel) {
 					child.stdin.once('finish', () => finish(JSON.stringify(first)));
 				}
 			} else if (verb === 'inspect') {
-				finish(JSON.stringify({ Running: container.running, Status: container.running ? 'running' : 'exited', ExitCode: 0, OOMKilled: false }));
+				if (name === id) {
+					finish(JSON.stringify({ id: evidence.badId ? 'b'.repeat(64) : id,
+						image: evidence.wrongImage ? whisper.image_id : container.image,
+						state: { Running: container.running, Status: container.status, ExitCode: container.exitCode || 0,
+							OOMKilled: evidence.oom === true, Error: '' } }));
+				} else {
+					finish(JSON.stringify({ Running: container.running, Status: container.running ? 'running' : 'exited', ExitCode: 0, OOMKilled: false }));
+				}
+			} else if (verb === 'kill') {
+				assert.deepEqual(args.slice(3), ['kill', '--signal', 'SIGKILL', id]);
+				evidence.onKill?.();
+				if (evidence.killFailed) { finish('', 1); return; }
+				container.interrupt();
+				finish(id);
 			} else if (verb === 'rm') {
 				if (!cancelRemovalFails || container.index === 1) containers.delete(name);
 				finish(name);
@@ -240,4 +279,88 @@ test('requires observed container startup and cancellation even if the second ru
 	assert.equal(status.inference_cancellation_verified, false);
 	assert.equal(status.termination_confirmed, true);
 	assert.equal(docker.containers.size, 0);
+});
+
+const childImageId = 'sha256:' + '7'.repeat(64);
+const reviewedWhisper = { 'whisper-small': { image_id: childImageId, parent_image_id: whisper.image_id } };
+const testEvidenceProbe = (jobManager, createWorker, whisperEvidenceImages = reviewedWhisper) =>
+	createStartupAsrProbe({ jobManager, createWorker, modelId: 'whisper-small', whisperEvidenceImages,
+		dockerExecutable: process.execPath, gpuPreflight: async () => null });
+
+test('confirms owner-bound cancellation after decoded speech and holds the shared GPU lane through removal', async () => {
+	const manager = new JobManager();
+	let queued, nextRan = false;
+	const docker = mockDocker({ evidence: { onKill() {
+		assert.equal(manager.running.values().next().value.status, 'cancelling');
+		queued = manager.enqueue({ provider: 'local-asr', resource: 'gpu' }, () => {
+			assert.equal(docker.containers.size, 0);
+			nextRan = true;
+			return { success: true, termination_confirmed: true };
+		});
+		assert.equal(manager.queue.length, 1);
+		assert.equal(nextRan, false);
+	} } });
+	const status = await testEvidenceProbe(manager, docker.createWorker).start();
+	assert.equal(status.outcome, 'passed');
+	assert.equal(status.image_id, childImageId);
+	assert.equal(status.parent_image_id, whisper.image_id);
+	assert.match(status.cancellation_fixture_sha256, /^[0-9a-f]{64}$/);
+	assert.equal(status.cuda_word_timestamps, true);
+	assert.equal(status.inference_cancellation_verified, true);
+	assert.equal(status.termination_confirmed, true);
+	assert.equal(status.activation_approved, false);
+	await queued.promise;
+	assert.equal(nextRan, true);
+	assert.deepEqual(docker.calls.map(args => args[3]), [
+		'create', 'start', 'inspect', 'rm', 'ls',
+		'create', 'inspect', 'start', 'kill', 'inspect', 'rm', 'ls',
+	]);
+	const tokenArg = docker.calls[5].find(arg => arg.startsWith(TOKEN_ENV + '='));
+	assert.match(tokenArg, /^[A-Z_]+=[0-9a-f]{32}$/);
+	assert.ok(!JSON.stringify(status).includes(tokenArg.split('=')[1]));
+});
+
+test('refuses inference evidence on missing, stale, completed, mismatched and unconfirmed observations', async t => {
+	for (const scenario of ['noMarker', 'badToken', 'completed', 'badId', 'wrongImage', 'doneAfterKill', 'oom',
+		'partialResult', 'killFailed', 'normalExit']) {
+		await t.test(scenario, async () => {
+			const docker = mockDocker({ evidence: scenario === 'normalExit' ? { exitCode: 0 } : { [scenario]: true } });
+			const manager = new JobManager();
+			const status = await testEvidenceProbe(manager, docker.createWorker).start();
+			assert.equal(status.outcome, 'cancellation_failed');
+			assert.equal(status.inference_cancellation_verified, false);
+			assert.equal(status.termination_confirmed, true);
+			assert.equal(docker.containers.size, 0);
+			if (['noMarker', 'badToken', 'completed', 'badId', 'wrongImage'].includes(scenario)) {
+				assert.equal(docker.calls.some(args => args[3] === 'kill'), false);
+			}
+		});
+	}
+});
+
+test('does not trust an overlay mapping unless it names the fixed parent and a distinct immutable child image', async () => {
+	for (const pin of [
+		{ image_id: childImageId, parent_image_id: medium.image_id },
+		{ image_id: whisper.image_id, parent_image_id: whisper.image_id },
+		{ image_id: childImageId + '\n', parent_image_id: whisper.image_id },
+	]) {
+		const docker = mockDocker();
+		const status = await testEvidenceProbe(new JobManager(), docker.createWorker, { 'whisper-small': pin }).start();
+		assert.equal(status.outcome, 'passed');
+		assert.equal(status.image_id, whisper.image_id);
+		assert.equal(status.inference_cancellation_verified, false);
+		assert.equal(docker.calls.some(args => args[3] === 'kill'), false);
+	}
+});
+
+test('keeps the GPU lane quarantined if the evidence container survives removal', async () => {
+	const docker = mockDocker({ cancelRemovalFails: true });
+	const manager = new JobManager();
+	const probe = testEvidenceProbe(manager, docker.createWorker);
+	const status = await probe.start();
+	assert.equal(status.outcome, 'quarantined');
+	assert.equal(status.inference_cancellation_verified, false);
+	assert.equal(status.termination_confirmed, false);
+	assert.equal(manager.running.values().next().value.status, 'quarantined');
+	await assert.rejects(probe.close(), { code: 'ASR_OPERATOR_GPU_SHUTDOWN_UNCONFIRMED' });
 });
