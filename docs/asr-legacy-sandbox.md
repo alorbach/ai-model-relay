@@ -287,6 +287,22 @@ startup with the same five stores, storage budget, settings and saved pairings.
 The diagnostic result leaves `cuda_word_timestamps`,
 `inference_cancellation_verified` and `activation_approved` false.
 
+#### Build48 Qwen ASR 0.6B hardware result
+
+On 2026-12-01 at 06:16 UTC, Build48 ran the same Qwen image and fixture
+through the shared Relay GPU queue. The receipt recorded
+`word_coverage_mismatch` with 12 reference tokens, 11 timed tokens and 11
+timing entries. `same_alphanumeric_sequence: false` confirms that the
+discrepancy persists after removing word boundaries. Termination and
+container cleanup were confirmed, and Build48 returned to normal operation.
+The model's activation remains unapproved.
+
+The receipt cannot establish where coverage was lost. Counts before and after
+the runner's filter, including how many spans had nonpositive duration, would
+show whether the filter accounts for the missing entry. Keeping a zero-duration
+entry would still fail the positive-duration check. A missing interval needs
+fresh alignment evidence before it can count toward acceptance.
+
 ### Cancellation during Whisper inference
 
 The currently pinned Whisper images write the transcript only after the
