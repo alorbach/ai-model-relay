@@ -311,15 +311,20 @@ that the local parent tag resolves to the model's existing image ID before
 and after the build and that its layers are the prefix of the child image's
 layers. Record the parent and child image IDs, build recipe and installer
 hashes, and the hashes of both generated workers. Review those records and
-run a CPU smoke check of the child before adding its model, child image ID
-and parent image ID to `WHISPER_EVIDENCE_IMAGES` in
+run a CPU smoke check of the child before pinning its model, child image ID
+and parent image ID in `WHISPER_EVIDENCE_IMAGES` in
 `src/asr-legacy-operator-probe.js`. An offline build uses
 `docker build --network none --pull=false --platform linux/amd64` with
 `--build-arg ASR_WHISPER_PARENT_TAG=<verified-local-tag>` and the
 `sandbox/asr/whisper-evidence` context. The CPU-only build and verification
 for Small and Medium recorded immutable child IDs, matched parent layers,
 worker and model hashes, framing, WAV and MP3 decoding, and confirmed
-container removal. Startup probe pins require separate review.
+container removal. The code pins both children exclusively for the explicit
+selectors `whisper-evidence:whisper-small` and
+`whisper-evidence:whisper-medium`; normal model selectors and the batch keep
+using the original images. Missing or mismatched child pins fail closed. These
+selectors establish inference cancellation only after a controlled GPU run
+actually reports success.
 [CPU overlay receipt](../sandbox/asr/whisper-evidence/cpu-overlay.receipt.json)
 
 The receipt references the exact CPU script components. Concatenate the

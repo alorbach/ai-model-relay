@@ -14,6 +14,7 @@ const large = require('../sandbox/asr/provision-whisper-small/variants/whisper-l
 const qwen = require('../sandbox/asr/provision-qwen-06b/image.receipt.json');
 const qwenBig = require('../sandbox/asr/provision-qwen-06b/image-17b.receipt.json');
 const qwenOverlay = require('../sandbox/asr/qwen-diagnostics/cpu-overlay.receipt.json');
+const whisperOverlay = require('../sandbox/asr/whisper-evidence/cpu-overlay.receipt.json');
 
 const REFERENCE = 'This is a short test. Speech is recognized safely inside a sandbox.';
 const transcript = {
@@ -423,8 +424,28 @@ test('requires observed container startup and cancellation even if the second ru
 const childImageId = 'sha256:' + '7'.repeat(64);
 const reviewedWhisper = { 'whisper-small': { image_id: childImageId, parent_image_id: whisper.image_id } };
 const testEvidenceProbe = (jobManager, createWorker, whisperEvidenceImages = reviewedWhisper) =>
-	createStartupAsrProbe({ jobManager, createWorker, modelId: 'whisper-small', whisperEvidenceImages,
+	createStartupAsrProbe({ jobManager, createWorker, modelId: 'whisper-evidence:whisper-small', whisperEvidenceImages,
 		dockerExecutable: process.execPath, gpuPreflight: async () => null });
+
+test('explicit Whisper evidence selectors use only the CPU-reviewed child pins', async () => {
+	for (const record of whisperOverlay.images) {
+		const docker = mockDocker();
+		const probe = createStartupAsrProbe({ jobManager: new JobManager(), createWorker: docker.createWorker,
+			modelId: `whisper-evidence:${record.model_id}`, dockerExecutable: process.execPath, gpuPreflight: async () => null });
+		const status = await probe.start();
+		assert.equal(status.outcome, 'passed');
+		assert.equal(status.probe_mode, 'whisper_inference_cancellation');
+		assert.equal(status.image_id, record.image_id);
+		assert.equal(status.parent_image_id, record.parent_image_id);
+		assert.equal(status.activation_approved, false);
+		assert.equal(status.inference_cancellation_verified, true);
+	}
+	const docker = mockDocker();
+	const unsupported = createStartupAsrProbe({ jobManager: new JobManager(), createWorker: docker.createWorker,
+		modelId: 'whisper-evidence:whisper-large-v3', dockerExecutable: process.execPath, gpuPreflight: async () => null });
+	assert.equal((await unsupported.start()).outcome, 'diagnostic_image_unavailable');
+	assert.equal(docker.calls.length, 0);
+});
 
 test('confirms owner-bound cancellation after decoded speech and holds the shared GPU lane through removal', async () => {
 	const manager = new JobManager();
@@ -485,9 +506,10 @@ test('does not trust an overlay mapping unless it names the fixed parent and a d
 	]) {
 		const docker = mockDocker();
 		const status = await testEvidenceProbe(new JobManager(), docker.createWorker, { 'whisper-small': pin }).start();
-		assert.equal(status.outcome, 'passed');
-		assert.equal(status.image_id, whisper.image_id);
+		assert.equal(status.outcome, 'diagnostic_image_unavailable');
+		assert.equal(status.image_id, null);
 		assert.equal(status.inference_cancellation_verified, false);
+		assert.equal(docker.calls.length, 0);
 		assert.equal(docker.calls.some(args => args[3] === 'kill'), false);
 	}
 });

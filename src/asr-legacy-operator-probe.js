@@ -19,9 +19,18 @@ const PROBE_IMAGES = Object.freeze({
 	'qwen3-forced-aligner-0.6b': 'sha256:0bd3cf33440c0f6685ebc276976be6271e78555aa880ff52c6e595b2f151267e',
 });
 const ASR_OPERATOR_MODELS = Object.freeze(Object.keys(PROBE_IMAGES));
-// Add a child and parent image ID per Whisper model after the offline overlay
-// has been built and its source hashes, inherited layers and CPU smoke reviewed.
-const WHISPER_EVIDENCE_IMAGES = Object.freeze({});
+// CPU-verified children in sandbox/asr/whisper-evidence/cpu-overlay.receipt.json.
+// They are used only by the explicit cancellation-evidence selector.
+const WHISPER_EVIDENCE_IMAGES = Object.freeze({
+	'whisper-small': {
+		image_id: 'sha256:5ca28a1d4cb04ce14406cd048d35d97e9ae97d465f2915a431be640bc8dc23c9',
+		parent_image_id: 'sha256:22e67454071d06a2e8b6002a66065f281fbc74157b05d875e4e9d2d30271d58c',
+	},
+	'whisper-medium': {
+		image_id: 'sha256:9cbc910284974671c13fd9d736ddbac8091bcec287ca37178d56a118f6fafb1e',
+		parent_image_id: 'sha256:bfe4e90a5c97495bc86bb639c38e64e89addf57ee53efda6d72f67d97f43e6f5',
+	},
+});
 // CPU-verified children in sandbox/asr/qwen-diagnostics/cpu-overlay.receipt.json.
 // Only an explicit one-shot diagnostic selector can use these images.
 const QWEN_DIAGNOSTIC_IMAGES = Object.freeze({
@@ -39,6 +48,7 @@ const QWEN_DIAGNOSTIC_IMAGES = Object.freeze({
 	},
 });
 const QWEN_DIAGNOSTIC_PREFIX = 'qwen-diagnostics:';
+const WHISPER_EVIDENCE_PREFIX = 'whisper-evidence:';
 const OPERATOR_JOB = 'operator-gpu-acceptance';
 
 // Fixed operator admission floors in MiB, using the existing host ASR model
@@ -114,21 +124,24 @@ function createStartupAsrProbe({ jobManager, modelId: selector, dockerExecutable
 	whisperEvidenceImages = WHISPER_EVIDENCE_IMAGES, qwenDiagnosticImages = QWEN_DIAGNOSTIC_IMAGES }) {
 	if (!(jobManager instanceof JobManager)) throw new TypeError('The shared JobManager is required.');
 	const diagnosticRequested = typeof selector === 'string' && selector.startsWith(QWEN_DIAGNOSTIC_PREFIX);
-	const modelId = diagnosticRequested ? selector.slice(QWEN_DIAGNOSTIC_PREFIX.length) : selector;
+	const whisperEvidenceRequested = typeof selector === 'string' && selector.startsWith(WHISPER_EVIDENCE_PREFIX);
+	const modelId = diagnosticRequested ? selector.slice(QWEN_DIAGNOSTIC_PREFIX.length) :
+		whisperEvidenceRequested ? selector.slice(WHISPER_EVIDENCE_PREFIX.length) : selector;
 	const knownModel = typeof modelId === 'string' && Object.hasOwn(PROBE_IMAGES, modelId) &&
-		(!diagnosticRequested || modelId.startsWith('qwen3-'));
+		(!diagnosticRequested || modelId.startsWith('qwen3-')) && (!whisperEvidenceRequested || modelId.startsWith('whisper-'));
 	const baseImageId = knownModel ? PROBE_IMAGES[modelId] : null;
 	const whisper = !!baseImageId && modelId.startsWith('whisper-');
 	const overlays = whisper ? whisperEvidenceImages : qwenDiagnosticImages;
-	const reviewed = baseImageId && (whisper || diagnosticRequested) && Object.hasOwn(overlays, modelId) ? overlays[modelId] : null;
+	const reviewed = baseImageId && (whisperEvidenceRequested || diagnosticRequested) && Object.hasOwn(overlays, modelId) ? overlays[modelId] : null;
 	const usesOverlay = !!reviewed && reviewed.parent_image_id === baseImageId && typeof reviewed.image_id === 'string' &&
 		reviewed.image_id.length === 71 && /^sha256:[0-9a-f]{64}$/.test(reviewed.image_id) &&
 		!Object.values(PROBE_IMAGES).includes(reviewed.image_id);
-	const instrumented = usesOverlay && whisper;
-	const imageId = usesOverlay ? reviewed.image_id : (diagnosticRequested ? null : baseImageId);
+	const instrumented = usesOverlay && whisperEvidenceRequested;
+	const imageId = usesOverlay ? reviewed.image_id : (diagnosticRequested || whisperEvidenceRequested ? null : baseImageId);
 	const base = { test: 'asr-legacy-cuda', model_id: knownModel ? modelId : null, image_id: imageId,
 		fixture_sha256: FIXTURE_SHA256, activation_approved: false, ...GPU_SCOPE };
 	if (diagnosticRequested) base.probe_mode = 'qwen_diagnostics';
+	if (whisperEvidenceRequested) base.probe_mode = 'whisper_inference_cancellation';
 	if (usesOverlay) base.parent_image_id = baseImageId;
 	const owner = { origin: 'https://asr-operator.invalid', ownerHash: randomBytes(32).toString('hex') };
 	const checks = { cuda_word_timestamps: false, observed_running_before_cancel: false,
