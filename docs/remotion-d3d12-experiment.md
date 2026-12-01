@@ -47,6 +47,15 @@ The completed queue result and status/log include `mesa_surfaceless: true` for
 this selected variant; this marker alone does not establish that the GPU worker
 started or that rendering succeeded.
 
+On 2026-12-01 Build49 ran this variant once through the shared Relay GPU queue.
+It returned `hardware_unavailable`, with termination confirmed. Mesa EGL again
+failed at initialization with `not_initialized`; `/dev/dxg` opened and all
+eight fixed library loads succeeded. Chromium reported no CDP renderer, neither
+WebGL context was available, and pixel readback was unavailable. The probe did
+not establish NVIDIA rendering or pass the hardware gate. The normal Build49
+service was restored with video serving and all four existing image models
+enabled; its completed-upload witness was verified.
+
 The local one-shot startup flag `AI_MODEL_RELAY_OPERATOR_REMOTION_GPU_PROBE_ONCE=d3d12` selects this fixture on a supervised Windows Bridge launch. The listening loopback server grants a single-use authorization from inside its production JobManager GPU reservation. An active or queued Relay GPU job causes refusal before the fixture starts. The pinned driver image, pre-start container inspection, hardware renderer and readback checks, independent CPU decode, and cleanup confirmation apply.
 
 Immediately before GPU start, the runner uses read-only NVIDIA-SMI measurements in a five-second admission window. Each query has up to three seconds for a fresh result. It requires the single expected RTX 3060 at index 0, at least 4096 MiB of reported free VRAM and at most 25% reported GPU utilization. After a valid but insufficient result, the runner waits one second and measures again if at least another second remains for the query. The reservation stays held during this wait. The first valid measurement that meets both thresholds allows the GPU worker to start. Persistent insufficient capacity reports `gpu_capacity_insufficient`. Missing, stale, malformed or ambiguous evidence ends the attempt with `gpu_capacity_unverified`. Each measurement represents a moment in time and VRAM availability can change during the run. [NVIDIA-SMI documentation](https://docs.nvidia.com/deploy/nvidia-smi/)
