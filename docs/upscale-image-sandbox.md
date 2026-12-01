@@ -157,8 +157,10 @@ under the original startup configuration.
 | `POST` | `/v1/relay/operator-test/image-upscale/cancel` | JSON `request_id` for a test job owned by the pairing |
 | `GET` | `/v1/relay/operator-test/image-upscale/<request_id>/artifact` | PNG from the `artifact_url` returned by a successful test job |
 
-Use the four candidate profiles `realesrgan-x2plus`, `realesrgan-x4plus`,
-`drct-classical-x4` and `hat-s-classical-x4` with the
+The pairing-scoped test route accepts the four previously exercised profiles
+`realesrgan-x2plus`, `realesrgan-x4plus`, `drct-classical-x4` and
+`hat-s-classical-x4`, plus the unapproved `swinir-classical-x2` and
+`hat-s-classical-x2` diagnostic profiles, with the
 `model-relay:local-upscale:` prefix. The test route checks the fixed candidate
 image, worker and model checkpoint pins and applies the operator GPU preflight
 inside the shared GPU queue. It rejects every other model before reading source
@@ -167,6 +169,15 @@ its artifacts and cancellation separate from legacy job routes. Successful
 test responses include `operator_test: true`, the image and worker pins and
 `publication_approved: false`. Serving approval requires validation evidence
 for the separate serving runtime.
+
+The earlier tile-boundary startup attempt for SwinIR x2 and HAT-S x2 failed
+with confirmed cleanup; its receipt did not record the cause. The CPU build
+verified both checkpoint hashes and strict architecture loading, but not CUDA
+inference. For a future targeted operator test, a worker failure may report
+`operator_failure_class` as a fixed exception category. It may also be absent;
+no raw worker messages or paths are returned. The category alone does not prove
+a root cause, and neither profile is enabled for public sandbox migration by
+this diagnostic change.
 
 ### Build44 supervised run on 2026-12-01
 

@@ -26,6 +26,38 @@ const MODELS = Object.freeze({ 2: 'model-relay:local-upscale:realesrgan-x2plus',
 const WEIGHTS = Object.freeze({ 2: '49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb', 4: '4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1' });
 const failure = (code, confirmed = true) => ({ success: false, category: 'configuration', code, termination_confirmed: confirmed });
 
+// The fixed worker emits only an exception class on failure. Operator-only
+// diagnostics may retain one bounded, allowlisted category, never raw stderr.
+function failureClassObserver() {
+  const classes = Object.freeze({ ValueError: 'value_error', RuntimeError: 'runtime_error',
+    OutOfMemoryError: 'out_of_memory_error', MemoryError: 'memory_error', ImportError: 'import_error',
+    ModuleNotFoundError: 'module_not_found_error', OSError: 'os_error', AssertionError: 'assertion_error',
+    TypeError: 'type_error' });
+  let line = '', dropping = false, category, frames = 0;
+  return {
+    write(chunk) {
+      for (const byte of chunk) {
+        if (byte === 10) {
+          if (!dropping && line) {
+            try {
+              const value = JSON.parse(line);
+              if (value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 2 &&
+                  value.state === 'failed_closed' && typeof value.error_class === 'string') {
+                frames++; category = Object.hasOwn(classes, value.error_class) ? classes[value.error_class] : 'other';
+              }
+            } catch { /* Other diagnostic output is intentionally discarded. */ }
+          }
+          line = ''; dropping = false;
+        } else if (!dropping) {
+          if (line.length >= 1024) { line = ''; dropping = true; }
+          else line += String.fromCharCode(byte);
+        }
+      }
+    },
+    result() { return frames === 1 ? category : frames > 1 ? 'ambiguous' : undefined; },
+  };
+}
+
 function validateImageUpscalePayload(payload) {
   if (!payload || typeof payload !== 'object' || !Buffer.isBuffer(payload.source_bytes) || !payload.source_bytes.length || payload.source_bytes.length > LIMITS.input_bytes) return null;
   const scale = Number(payload.scale);
@@ -162,12 +194,14 @@ function createSandbox(options, runtime, allowedModels = null) {
       const header = Buffer.from(JSON.stringify(settings)), prefix = Buffer.alloc(4); prefix.writeUInt32BE(header.length);
       const input = Readable.from([prefix, header, payload.source_bytes], { objectMode: false });
       const phase = isCancellationProbe && onInferencePhase;
+      const failureClass = isCandidate && !isCancellationProbe && options.operatorFailureDiagnostics === true ? failureClassObserver() : null;
       let forwardObserved = false, inferenceEnded = false, attachCliSignalRequestAccepted = false;
       const endInference = () => { inferenceEnded = true; phase('inference_ended'); };
       const diagnosticOptions = phase ? { onDiagnostic: observeCancellationInference(value => {
         if (value === 'inference_ended') endInference();
         else if (!inferenceEnded) { forwardObserved = true; phase(value); }
-      }), onOutput: endInference, onClosed: () => phase('worker_closed') } : {};
+      }), onOutput: endInference, onClosed: () => phase('worker_closed') } :
+        failureClass ? { onDiagnostic: chunk => failureClass.write(chunk) } : {};
       try {
         attempted = true;
         const cpuShares = isCandidate ? OPERATOR_MEDIA_CPU_ARGS : [];
@@ -175,7 +209,11 @@ function createSandbox(options, runtime, allowedModels = null) {
         if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString()) || lifetime.signal.aborted) throw new Error('create_failed');
         const execution = await cli(['container', 'start', '--attach', '--interactive', name], { input, signal: lifetime.signal, duration: timeoutMs, maxBytes: LIMITS.output_bytes + 8196, ...diagnosticOptions });
         attachCliSignalRequestAccepted = execution.reason === 'cancelled' && execution.cancellationSignalAccepted;
-        if (!execution.ok) result = failure(`local_upscale_${execution.reason || 'sandbox_failed'}`);
+        if (!execution.ok) {
+          result = failure(`local_upscale_${execution.reason || 'sandbox_failed'}`);
+          const category = failureClass?.result();
+          if (category) result.operator_failure_class = category;
+        }
         else {
           const parsed = await parseImageResult(execution.stdout, settings, lifetime.signal);
           if (!parsed) result = failure('local_upscale_manifest_invalid');

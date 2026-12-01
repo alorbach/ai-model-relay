@@ -92,6 +92,11 @@ async function harness(config, useStartup = false) {
           worker.writeDiagnostic = text => child.stderr.write(text);
           worker.writeOutput = bytes => child.stdout.write(bytes);
           if (worker.autoProgress) worker.writeDiagnostic(firstForward);
+          if (worker.failureDiagnostic) {
+            child.stderr.write(worker.failureDiagnostic.slice(0, 17));
+            child.stderr.write(worker.failureDiagnostic.slice(17));
+            done('', 1); return;
+          }
           if (worker.hold) { worker.hold.resolve(); return; }
           done(resultFrame(settings, worker.wrongWeight ? '0'.repeat(64) : PROFILES[settings.model].checksum));
         });
@@ -236,9 +241,7 @@ test('operator image HTTP uses exact candidate pins with live pairing, private a
     assert.equal((await h.signed('normalized', undefined, { target: operatorPath + '/../../jobs/upscale' })).status, 400);
     assert.equal((await h.signed('absolute-normalized', undefined, { target: 'http://127.0.0.1' + operatorPath + '/../../jobs/upscale' })).status, 400);
     assert.equal((await h.call(operatorPath, {}, { headers: { Prefer: 'respond-async' } })).status, 400);
-    assert.equal((await h.signed('legacy-should-not-run', modelId('swinir-classical-x2'))).status, 503);
     assert.equal((await h.signed('legacy-should-not-run', modelId('drct-classical-x2'))).status, 503);
-    assert.equal((await h.signed('legacy-should-not-run', modelId('hat-s-classical-x2'))).status, 503);
     assert.equal((await h.signed('legacy-should-not-run', modelId('apisr-anime-x2'))).status, 503);
     assert.equal((await h.signed('legacy-should-not-run', 'constructor')).status, 503);
     assert.equal((await h.signed('explicit-model', '', { metadata: { model: undefined } })).status, 400);
@@ -256,7 +259,8 @@ test('operator image HTTP uses exact candidate pins with live pairing, private a
     assert.equal((await h.call(`${operatorPath}/wrong-weight/artifact`, undefined, { method: 'GET' })).status, 404);
     h.worker.wrongWeight = false;
 
-    const expected = ['realesrgan-x2plus', 'realesrgan-x4plus', 'drct-classical-x4', 'hat-s-classical-x4'].map(modelId);
+    const expected = ['realesrgan-x2plus', 'realesrgan-x4plus', 'drct-classical-x4', 'hat-s-classical-x4',
+      'swinir-classical-x2', 'hat-s-classical-x2'].map(modelId);
     for (const model of expected) {
       const id = 'checks/' + model;
       const accepted = await h.signed(id, model, { metadata: { weight_sha256: 'untrusted', image_id: 'untrusted', worker_sha256: 'untrusted' } });
@@ -284,6 +288,16 @@ test('operator image HTTP uses exact candidate pins with live pairing, private a
     assert.deepEqual(h.worker.inputs.slice(1).map(item => item.model), expected);
     assert.equal(h.worker.inputs.some(item => Object.hasOwn(item, 'weight_sha256')), false);
     assert.equal(h.hostCalls, 0);
+    h.worker.failureDiagnostic = 'raw private path\n{"state":"failed_closed","error_class":"OutOfMemoryError"}\n';
+    const diagnosed = await h.signed('operator-diagnostic', modelId('swinir-classical-x2'));
+    assert.equal(diagnosed.status, 503);
+    assert.equal(diagnosed.body.operator_failure_class, 'out_of_memory_error');
+    assert.equal(JSON.stringify(diagnosed.body).includes('private path'), false);
+    h.worker.failureDiagnostic = '{"state":"failed_closed","error_class":"secret-path"}\n';
+    const unknown = await h.signed('operator-unknown-diagnostic', modelId('hat-s-classical-x2'));
+    assert.equal(unknown.body.operator_failure_class, 'other');
+    assert.equal(JSON.stringify(unknown.body).includes('secret-path'), false);
+    h.worker.failureDiagnostic = '';
     const legacy = await h.signed('public', modelId('drct-classical-x4'), { target: publicUpscale });
     assert.equal(legacy.status, 200);
     assert.equal(h.hostCalls, 1);

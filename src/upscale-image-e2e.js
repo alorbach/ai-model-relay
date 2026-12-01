@@ -7,9 +7,11 @@ const { CANCELLATION_MODEL, CANCELLATION_FIXTURE_SIZE, CANCELLATION_WORKER_SHA25
 
 const OPERATOR_IMAGE_UPSCALE_PATH = '/v1/relay/operator-test/image-upscale';
 const CHECKPOINTS = Object.freeze({
+  'model-relay:local-upscale:swinir-classical-x2': '2032ebf8f401dd3ce2fae5f3852117cb72101ec6ed8358faa64c2a3fa09ed4ac',
   'model-relay:local-upscale:realesrgan-x2plus': '49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb',
   'model-relay:local-upscale:realesrgan-x4plus': '4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1',
   'model-relay:local-upscale:drct-classical-x4': 'fe104903aa8fe897b85605a733c8c7907e40c02f066e53c6cbac2f3f0c838dd9',
+  'model-relay:local-upscale:hat-s-classical-x2': '3e249a901c2aed6b82548875e21847ef6c015a40c814237a7a0abb10c69d5ddf',
   'model-relay:local-upscale:hat-s-classical-x4': 'a92f81bd2c0c1aaa371a6e4d6cac69e749fde2e36196885ee47a4a3667542c9a',
 });
 
@@ -36,7 +38,8 @@ function createOperatorImageUpscaleContext(config, security, { spawn, gpuPreflig
   const allowsModel = model => (!cancellation || model === CANCELLATION_MODEL) &&
     Object.hasOwn(CHECKPOINTS, model) && PROFILES[model]?.checksum === CHECKPOINTS[model];
   const createCandidate = cancellation ? createCandidateImageUpscaleCancellationSandbox : createCandidateImageUpscaleSandbox;
-  const candidate = createCandidate({ enabled, dockerExecutable, timeoutMs: 120000, spawn });
+  const candidate = createCandidate({ enabled, dockerExecutable, timeoutMs: 120000, spawn,
+    operatorFailureDiagnostics: !cancellation });
   const denied = code => ({ success: false, code, category: 'configuration', termination_confirmed: true });
 
   return { enabled, origin, matchesToken, currentPairing, allowsModel, cancellation, sandbox: {
