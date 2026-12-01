@@ -36,7 +36,19 @@ const QWEN_DIAGNOSTIC_IMAGES = Object.freeze({
 		parent_image_id: 'sha256:43f1a99b518d12f142a29d8bfd1c0a50ec01d2e512614d36e85440eff6e9822d',
 	},
 });
+// CPU-verified grandchildren in sandbox/asr/qwen-alignment-retry/cpu-overlay.receipt.json.
+const QWEN_ALIGNMENT_RETRY_IMAGES = Object.freeze({
+	'qwen3-asr-0.6b': {
+		image_id: 'sha256:3e8c68a83cd2c509ae8324f6d35599610bbf3d01feef2b7d7a7d5c63e1990de1',
+		parent_image_id: 'sha256:2cdeac43eecb955832213c73200410fac504743588aba5e591defc590f5db842',
+	},
+	'qwen3-forced-aligner-0.6b': {
+		image_id: 'sha256:06b0e279c4c0a3c6a459d4dfc564feadad0a70ebd2f49cd811c58713bfeedd43',
+		parent_image_id: 'sha256:f26a529768dcdd8caeebe5ff16d792913104c8c548e64eb4d1bea529b9fec954',
+	},
+});
 const QWEN_DIAGNOSTIC_PREFIX = 'qwen-diagnostics:';
+const QWEN_ALIGNMENT_RETRY_SUFFIX = ':alignment-retry';
 const WHISPER_EVIDENCE_PREFIX = 'whisper-evidence:';
 const OPERATOR_JOB = 'operator-gpu-acceptance';
 
@@ -107,31 +119,40 @@ function wordCoverageEvidence(words) {
 		same_alphanumeric_sequence: timed.replaceAll(' ', '') === REFERENCE_NORMALIZED.replaceAll(' ', '') });
 }
 
+function verifiedOverlayId(overlays, modelId, parentImageId) {
+	if (!parentImageId || !Object.hasOwn(overlays, modelId)) return null;
+	const reviewed = overlays[modelId];
+	return reviewed && reviewed.parent_image_id === parentImageId && typeof reviewed.image_id === 'string' &&
+		reviewed.image_id.length === 71 && /^sha256:[0-9a-f]{64}$/.test(reviewed.image_id) &&
+		reviewed.image_id !== parentImageId && !Object.values(PROBE_IMAGES).includes(reviewed.image_id) ? reviewed.image_id : null;
+}
+
 /** Local startup capability with a fixed speech fixture and no HTTP dispatch. */
 function createStartupAsrProbe({ jobManager, modelId: selector, dockerExecutable, report,
 	gpuPreflight = checkMediaOperatorGpu, createWorker = createAsrSandbox,
 	whisperEvidenceImages = WHISPER_EVIDENCE_IMAGES, qwenDiagnosticImages = QWEN_DIAGNOSTIC_IMAGES }) {
 	if (!(jobManager instanceof JobManager)) throw new TypeError('The shared JobManager is required.');
 	const diagnosticRequested = typeof selector === 'string' && selector.startsWith(QWEN_DIAGNOSTIC_PREFIX);
+	const alignmentRetry = diagnosticRequested && selector.endsWith(QWEN_ALIGNMENT_RETRY_SUFFIX);
 	const whisperEvidenceRequested = typeof selector === 'string' && selector.startsWith(WHISPER_EVIDENCE_PREFIX);
-	const modelId = diagnosticRequested ? selector.slice(QWEN_DIAGNOSTIC_PREFIX.length) :
+	const modelId = diagnosticRequested ? selector.slice(QWEN_DIAGNOSTIC_PREFIX.length,
+		alignmentRetry ? -QWEN_ALIGNMENT_RETRY_SUFFIX.length : undefined) :
 		whisperEvidenceRequested ? selector.slice(WHISPER_EVIDENCE_PREFIX.length) : selector;
 	const knownModel = typeof modelId === 'string' && Object.hasOwn(PROBE_IMAGES, modelId) &&
 		(!diagnosticRequested || modelId.startsWith('qwen3-')) && (!whisperEvidenceRequested || modelId.startsWith('whisper-'));
 	const baseImageId = knownModel ? PROBE_IMAGES[modelId] : null;
-	const whisper = !!baseImageId && modelId.startsWith('whisper-');
-	const overlays = whisper ? whisperEvidenceImages : qwenDiagnosticImages;
-	const reviewed = baseImageId && (whisperEvidenceRequested || diagnosticRequested) && Object.hasOwn(overlays, modelId) ? overlays[modelId] : null;
-	const usesOverlay = !!reviewed && reviewed.parent_image_id === baseImageId && typeof reviewed.image_id === 'string' &&
-		reviewed.image_id.length === 71 && /^sha256:[0-9a-f]{64}$/.test(reviewed.image_id) &&
-		!Object.values(PROBE_IMAGES).includes(reviewed.image_id);
-	const instrumented = usesOverlay && whisperEvidenceRequested;
-	const imageId = usesOverlay ? reviewed.image_id : (diagnosticRequested || whisperEvidenceRequested ? null : baseImageId);
+	const overlayRequested = diagnosticRequested || whisperEvidenceRequested;
+	const firstOverlay = overlayRequested ? verifiedOverlayId(whisperEvidenceRequested ? whisperEvidenceImages : qwenDiagnosticImages,
+		modelId, baseImageId) : null;
+	const imageId = alignmentRetry ? verifiedOverlayId(QWEN_ALIGNMENT_RETRY_IMAGES, modelId, firstOverlay) :
+		overlayRequested ? firstOverlay : baseImageId;
+	const instrumented = !!imageId && whisperEvidenceRequested;
 	const base = { test: 'asr-legacy-cuda', model_id: knownModel ? modelId : null, image_id: imageId,
 		fixture_sha256: FIXTURE_SHA256, activation_approved: false, ...GPU_SCOPE };
 	if (diagnosticRequested) base.probe_mode = 'qwen_diagnostics';
+	if (alignmentRetry) base.alignment_retry = true;
 	if (whisperEvidenceRequested) base.probe_mode = 'whisper_inference_cancellation';
-	if (usesOverlay) base.parent_image_id = baseImageId;
+	if (imageId && overlayRequested) base.parent_image_id = alignmentRetry ? firstOverlay : baseImageId;
 	const owner = { origin: 'https://asr-operator.invalid', ownerHash: randomBytes(32).toString('hex') };
 	const checks = { cuda_word_timestamps: false, observed_running_before_cancel: false,
 		container_cancelled_and_removed_after_start: false, inference_cancellation_verified: false };

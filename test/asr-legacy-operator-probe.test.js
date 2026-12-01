@@ -14,6 +14,7 @@ const large = require('../sandbox/asr/provision-whisper-small/variants/whisper-l
 const qwen = require('../sandbox/asr/provision-qwen-06b/image.receipt.json');
 const qwenBig = require('../sandbox/asr/provision-qwen-06b/image-17b.receipt.json');
 const qwenOverlay = require('../sandbox/asr/qwen-diagnostics/cpu-overlay.receipt.json');
+const qwenRetryOverlay = require('../sandbox/asr/qwen-alignment-retry/cpu-overlay.receipt.json');
 const whisperOverlay = require('../sandbox/asr/whisper-evidence/cpu-overlay.receipt.json');
 
 const REFERENCE = 'This is a short test. Speech is recognized safely inside a sandbox.';
@@ -298,10 +299,12 @@ test('operator receipts distinguish verified worker and Docker OOM exits without
 });
 
 test('explicit Qwen diagnostics uses each CPU-verified pin and only one queued inference', async () => {
-	for (const { model_id: modelId, image_id: imageId, parent_image_id: parent } of qwenOverlay.images) {
+	const pinned = [...qwenOverlay.images, ...qwenRetryOverlay.images.map(image => ({ ...image, retry: true }))];
+	for (const { model_id: modelId, image_id: imageId, parent_image_id: parent, retry } of pinned) {
 		const manager = new JobManager(), docker = mockDocker();
 		let preflights = 0;
-		const probe = createStartupAsrProbe({ jobManager: manager, modelId: `qwen-diagnostics:${modelId}`,
+		const selector = `qwen-diagnostics:${modelId}${retry ? ':alignment-retry' : ''}`;
+		const probe = createStartupAsrProbe({ jobManager: manager, modelId: selector,
 			dockerExecutable: process.execPath, createWorker: docker.createWorker,
 			gpuPreflight({ minimumFreeMiB }) {
 				preflights++;
@@ -313,6 +316,7 @@ test('explicit Qwen diagnostics uses each CPU-verified pin and only one queued i
 		const receipt = await probe.start();
 		assert.equal(receipt.outcome, 'passed');
 		assert.equal(receipt.probe_mode, 'qwen_diagnostics');
+		assert.equal(receipt.alignment_retry, retry);
 		assert.equal(receipt.model_id, modelId);
 		assert.equal(receipt.image_id, imageId);
 		assert.equal(receipt.parent_image_id, parent);
@@ -327,6 +331,22 @@ test('explicit Qwen diagnostics uses each CPU-verified pin and only one queued i
 		assert.deepEqual(docker.calls.map(args => args[3]), ['create', 'start', 'inspect', 'rm', 'ls']);
 		assert.deepEqual(docker.calls[0].slice(-2), [imageId, '/opt/relay/legacy_asr.py']);
 		assert.equal(docker.containers.size, 0);
+	}
+});
+
+test('Qwen alignment retry refuses unsupported models and a different diagnostics parent', async () => {
+	const model = 'qwen3-asr-0.6b';
+	const baseline = qwenOverlay.images.find(image => image.model_id === model);
+	const wrongDiagnostics = { [model]: { ...baseline, image_id: `sha256:${'b'.repeat(64)}` } };
+	for (const id of ['qwen3-asr-1.7b', model]) {
+		const manager = new JobManager();
+		const probe = createStartupAsrProbe({ jobManager: manager, modelId: `qwen-diagnostics:${id}:alignment-retry`,
+			dockerExecutable: process.execPath, qwenDiagnosticImages: id === model ? wrongDiagnostics : undefined,
+			gpuPreflight: () => assert.fail('Unexpected GPU preflight'), createWorker: () => assert.fail('Unexpected worker') });
+		const receipt = await probe.start();
+		assert.equal(receipt.outcome, 'diagnostic_image_unavailable');
+		assert.equal(receipt.image_id, null);
+		assert.equal(manager.nextId, 1);
 	}
 });
 

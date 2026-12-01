@@ -12,10 +12,11 @@ const { selectCpuImages } = require('../provision-qwen-06b/verify-cpu');
 const imageId = /^sha256:[0-9a-f]{64}$/;
 const source = filename => fs.readFileSync(path.resolve(__dirname, filename), 'utf8').replace(/\r\n/g, '\n');
 const sha = value => createHash('sha256').update(value).digest('hex');
-const buildInputs = ['Dockerfile', '.dockerignore', 'instrument-workers.py'];
 
 async function main() {
-  if (process.argv.length !== 2) throw Error('This verifier accepts only the three pinned Qwen models');
+  const args = process.argv.slice(2);
+  const alignmentRetry = args.length === 1 && args[0] === 'alignment-retry';
+  if (args.length && !alignmentRetry) throw Error('Expected no argument or alignment-retry');
   const win = process.platform === 'win32';
   if (!win && process.platform !== 'linux') throw Error('The local Docker verifier requires Windows or Linux');
   const docker = process.env.ASR_PROVISION_DOCKER || (win
@@ -49,28 +50,53 @@ async function main() {
   const bigReceipt = qwen('image-17b.receipt.json');
   const paired = qwen('model.lock.json');
   const variant = qwen('model-17b.lock.json');
-  const threeImages = [...selectCpuImages(JSON.parse(smallReceipt), paired), ...selectCpuImages(JSON.parse(bigReceipt), paired, variant)];
-  const pins = [...JSON.parse(smallReceipt).images, JSON.parse(bigReceipt)];
-  const modelIds = ['qwen3-asr-0.6b', 'qwen3-forced-aligner-0.6b', 'qwen3-asr-1.7b'];
-  const memoryLimits = [6, 4, 8];
-  const buildFiles = Object.fromEntries(buildInputs.map(name => [name, source(name)]));
+  const models = selectCpuImages(JSON.parse(smallReceipt), paired);
+  const modelIds = ['qwen3-asr-0.6b', 'qwen3-forced-aligner-0.6b'];
+  const memoryLimits = [6, 4];
+  let pins = JSON.parse(smallReceipt).images;
+  let diagnosticsReceipt, knownDiagnosticBuild;
+  let recipe = source;
+  let buildInputs = ['Dockerfile', '.dockerignore', 'instrument-workers.py'];
+  if (alignmentRetry) {
+    diagnosticsReceipt = source('cpu-overlay.receipt.json');
+    knownDiagnosticBuild = JSON.parse(diagnosticsReceipt);
+    pins = modelIds.map((id, index) => {
+      const parent = knownDiagnosticBuild.images.find(entry => entry.model_id === id);
+      assert.equal(parent?.parent_image_id, models[index].image);
+      assert.equal(parent.cpu?.cpu_model_loaded, true);
+      assert.equal(parent.cpu?.container_removed, true);
+      return parent;
+    });
+    recipe = name => source(`../qwen-alignment-retry/${name}`);
+    buildInputs = ['Dockerfile', 'qwen_alignment_retry.py'];
+  } else {
+    models.push(...selectCpuImages(JSON.parse(bigReceipt), paired, variant));
+    pins.push(JSON.parse(bigReceipt));
+    modelIds.push('qwen3-asr-1.7b');
+    memoryLimits.push(8);
+  }
+  const buildFiles = Object.fromEntries(buildInputs.map(name => [name, recipe(name)]));
   const buildHashes = Object.fromEntries(Object.entries(buildFiles).map(([name, value]) => [name, sha(value)]));
-  const workerLock = source('worker.overlay.lock.json');
+  const workerLock = recipe('worker.overlay.lock.json');
   const workers = JSON.parse(workerLock);
-  assert.deepEqual(Object.keys(workers).sort(), ['asr-qwen-runner.py', 'legacy_asr.py']);
+  assert.deepEqual(Object.keys(workers).sort(), ['asr-qwen-runner.py', 'legacy_asr.py',
+    ...(alignmentRetry ? ['qwen_alignment_retry.py'] : [])]);
   assert.ok(Object.values(workers).every(digest => /^[0-9a-f]{64}$/.test(digest)));
+  if (alignmentRetry) assert.equal(workers['qwen_alignment_retry.py'], buildHashes['qwen_alignment_retry.py']);
   const baseCpu = qwen('verify-cpu.py');
   const smoke = source('verify-overlay.py');
   const anchor = "assert assets.sha256_file(relay / entry['file']) == entry['sha256']";
   assert.equal(baseCpu.split(anchor).length, 2);
   const parentWorkerLockSha = sha(qwen('worker.lock.json'));
-  const prelude = `overlay_installer_sha256 = ${JSON.stringify(buildHashes['instrument-workers.py'])}\n` +
+  const instrumentSha = knownDiagnosticBuild?.build_source_sha256['instrument-workers.py'] || buildHashes['instrument-workers.py'];
+  const prelude = `overlay_installer_sha256 = ${JSON.stringify(instrumentSha)}\n` +
     `parent_worker_lock_sha256 = ${JSON.stringify(parentWorkerLockSha)}\n` +
     `overlay_worker_sha256 = ${JSON.stringify(workers)}\n`;
   const verificationScript = Buffer.from(prelude + smoke + '\n' +
     baseCpu.replace(anchor, "assert assets.sha256_file(relay / entry['file']) == overlay_worker_sha256[entry['file']]"));
   const receipt = { build_source_sha256: buildHashes,
-    parent_receipt_sha256: { 'image.receipt.json': sha(smallReceipt), 'image-17b.receipt.json': sha(bigReceipt) },
+    parent_receipt_sha256: { 'image.receipt.json': sha(smallReceipt),
+      ...(alignmentRetry ? { 'qwen-diagnostics/cpu-overlay.receipt.json': sha(diagnosticsReceipt) } : { 'image-17b.receipt.json': sha(bigReceipt) }) },
     parent_worker_lock_sha256: parentWorkerLockSha, overlay_worker_lock_sha256: sha(workerLock),
     overlay_worker_sha256: workers, cpu_verifier_source_sha256: sha(baseCpu), cpu_smoke_source_sha256: sha(smoke),
     cpu_script_sha256: sha(verificationScript), cpu_harness_sha256: sha(source('../provision-whisper-small/verify-cpu.js')),
@@ -80,8 +106,11 @@ async function main() {
     images: [], gpu_tested: false, inference_tested: false, runtime_evidence_granted: false, activation_approved: false };
 
   const parents = pins.map((pin, index) => {
-    assert.match(pin.tag, /^relay-asr-legacy:qwen-(?:asr|aligner)-(?:06b|17b)-locked-20261130$/);
-    assert.equal(pin.image_id, threeImages[index].image);
+    if (alignmentRetry) assert.match(pin.tag, /^relay-asr-qwen-diagnostics:qwen3-(?:asr|forced-aligner)-0\.6b-[a-f0-9]{32}$/);
+    else {
+      assert.match(pin.tag, /^relay-asr-legacy:qwen-(?:asr|aligner)-(?:06b|17b)-locked-20261130$/);
+      assert.equal(pin.image_id, models[index].image);
+    }
     return inspect(pin.tag, pin.image_id);
   });
   const context = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-qwen-diagnostics-'));
@@ -92,10 +121,11 @@ async function main() {
       fs.writeFileSync(target, contents, { flag: 'wx' });
       staged.push(target);
     }
-    for (const [index, model] of threeImages.entries()) {
+    for (const [index, model] of models.entries()) {
       const modelId = modelIds[index], memoryGiB = memoryLimits[index];
       const parent = parents[index], parentTag = pins[index].tag;
-      const tag = `relay-asr-qwen-diagnostics:${modelId}-${randomUUID().replace(/-/g, '')}`;
+      const overlay = alignmentRetry ? 'alignment-retry' : 'diagnostics';
+      const tag = `relay-asr-qwen-${overlay}:${modelId}-${randomUUID().replace(/-/g, '')}`;
       inspect(parentTag, parent.Id);
       cli(['build', '--network', 'none', '--pull=false', '--platform', 'linux/amd64',
         '--build-arg', `ASR_QWEN_PARENT_TAG=${parentTag}`, '--tag', tag, context], 180000);

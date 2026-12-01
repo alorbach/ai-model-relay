@@ -363,19 +363,27 @@ audio. The returned intervals must match the original words, remain positive,
 ordered and within the source and untouched neighbors, and move nearby existing
 endpoints by at most 200 ms. The retry translates measured intervals by the
 audio slice offset. If these conditions fail, the worker reports a result
-failure. The existing diagnostic image pins stay in use until a new image
-passes separate acceptance.
+failure. Select the retry image with the suffix described below.
 
 An offline CPU integration check passed genuine first-pass Qwen results to
 both patched worker paths. Each path ran its own ForcedAligner retry on 23,040
 original samples (1.44 seconds) and returned all 12 words with positive,
 non-overlapping source intervals. The verifier confirmed container removal.
 
-To build a candidate image, check the parent tag against its immutable ID in
-the [diagnostics CPU receipt](../sandbox/asr/qwen-diagnostics/cpu-overlay.receipt.json)
-before and after the offline build. Use `docker build --network none --pull=false
---platform linux/amd64 --build-arg ASR_QWEN_PARENT_TAG=<verified-diagnostics-tag>
---tag <candidate-tag> sandbox/asr/qwen-alignment-retry`.
+The existing offline builder and CPU verifier can build these candidates with
+`node sandbox/asr/qwen-diagnostics/build-and-verify-cpu.js alignment-retry`.
+It checks the diagnostics parent identities before and after the builds and
+verifies the children on CPU. The [child image receipt](../sandbox/asr/qwen-alignment-retry/cpu-overlay.receipt.json)
+records the immutable IDs from recipe commit `487127e` and confirms container
+cleanup for both images.
+
+Use the existing one-shot setting `AI_MODEL_RELAY_OPERATOR_ASR_GPU_PROBE_ONCE`
+with `qwen-diagnostics:qwen3-asr-0.6b:alignment-retry` or
+`qwen-diagnostics:qwen3-forced-aligner-0.6b:alignment-retry` for the pinned retry
+images. These selectors use the existing shared GPU queue and capacity floor.
+The recorded `parent_image_id` identifies the immediate diagnostics parent, and
+`alignment_retry: true` identifies the retry image variant. CUDA acceptance and
+activation approval are still open.
 
 ### Cancellation during Whisper inference
 
