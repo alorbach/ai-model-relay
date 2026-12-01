@@ -440,11 +440,22 @@ termination. The existing video-upscale serving capability remained operational.
 The queue, five stores, pairings and original upload witness were checked after
 the run; the protected session fence was closed after supervised verification.
 
-SwinIR classical x2, DRCT classical x2, HAT-S classical x2 and APISR anime x2
-remain open for candidate-sandbox migration and retain their existing routes.
+At the Build48 checkpoint, SwinIR classical x2, DRCT classical x2, HAT-S
+classical x2 and APISR anime x2 still used their existing routes.
 This result concerns the running instance and small synthetic fixtures; it does
 not establish automatic configuration after an unrelated restart, print-sized
 quality or GPU-memory isolation.
+
+## Build54 APISR paired serving
+
+On 2026-12-01, the operator explicitly accepted APISR's academic and experimental
+use restrictions under GPL-3.0-only. The Relay stored the versioned
+acknowledgement in its local upscale settings. A restart of the existing Build54
+package activated the APISR anime x2 candidate sandbox. A synthetic request
+through the normal paired image API returned HTTP 200 with a verified 34 × 28
+PNG. The worker termination was confirmed and the shared GPU queue returned to
+idle. The four existing image sandbox gates, video upscale, both Whisper models
+and Qwen ASR remained operational.
 
 **Routing security invariant:** the existing `upscaleRoutes.handle()` must own
 JSON `Prefer: respond-async` requests. Under the enforced image gate, binary
