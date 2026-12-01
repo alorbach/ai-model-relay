@@ -159,8 +159,8 @@ under the original startup configuration.
 
 The pairing-scoped test route accepts the four previously exercised profiles
 `realesrgan-x2plus`, `realesrgan-x4plus`, `drct-classical-x4` and
-`hat-s-classical-x4`, plus the unapproved `swinir-classical-x2` and
-`hat-s-classical-x2` diagnostic profiles, with the
+`hat-s-classical-x4`, plus the unapproved `swinir-classical-x2`,
+`hat-s-classical-x2` and `apisr-anime-x2` diagnostic profiles, with the
 `model-relay:local-upscale:` prefix. The test route checks the fixed candidate
 image, worker and model checkpoint pins and applies the operator GPU preflight
 inside the shared GPU queue. It rejects every other model before reading source
@@ -176,8 +176,18 @@ verified both checkpoint hashes and strict architecture loading, but not CUDA
 inference. For a future targeted operator test, a worker failure may report
 `operator_failure_class` as a fixed exception category. It may also be absent;
 no raw worker messages or paths are returned. The category alone does not prove
-a root cause, and neither profile is enabled for public sandbox migration by
-this diagnostic change.
+a root cause, and none of these three profiles is enabled for public sandbox
+migration by this diagnostic change.
+
+APISR retains the academic/experimental GPL-3 restriction and its existing
+model notice. The pairing-scoped test additionally requires either the existing
+saved, versioned acknowledgement or an explicit test-only operator setting
+`AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E_APISR_TEST_ACCEPTED=1`, used only
+after the user has authorized that test. The test-only setting exists in memory
+for this operator process; it does not save an acknowledgement or authorize
+public serving. Without either acknowledgement, APISR is rejected before the
+Docker or GPU preflight. The already reviewed shared GPU queue and model/image
+pins remain unchanged.
 
 ### Build44 supervised run on 2026-12-01
 

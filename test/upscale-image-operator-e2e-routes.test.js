@@ -180,7 +180,7 @@ test('operator image HTTP scope is default-off and cannot borrow public serving 
   assert.deepEqual(operatorImageUpscaleConfigFromEnv({ AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E: '1',
     AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E_ORIGIN: origin,
     AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E_TOKEN_SHA256: digest(ownerToken),
-    AI_MODEL_RELAY_IMAGE_UPSCALE_DOCKER: process.execPath }), { ...startupConfig, cancellationProbe: false });
+    AI_MODEL_RELAY_IMAGE_UPSCALE_DOCKER: process.execPath }), { ...startupConfig, cancellationProbe: false, apisrTestAccepted: false });
   for (const config of [undefined, { ...startupConfig, enabled: '1' }, { ...startupConfig, origin: origin + '/' },
     { ...startupConfig, tokenSha256: ownerToken }]) {
     const h = await harness(config);
@@ -242,7 +242,9 @@ test('operator image HTTP uses exact candidate pins with live pairing, private a
     assert.equal((await h.signed('absolute-normalized', undefined, { target: 'http://127.0.0.1' + operatorPath + '/../../jobs/upscale' })).status, 400);
     assert.equal((await h.call(operatorPath, {}, { headers: { Prefer: 'respond-async' } })).status, 400);
     assert.equal((await h.signed('legacy-should-not-run', modelId('drct-classical-x2'))).status, 503);
-    assert.equal((await h.signed('legacy-should-not-run', modelId('apisr-anime-x2'))).status, 503);
+    const restricted = await h.signed('restricted-should-not-run', modelId('apisr-anime-x2'));
+    assert.equal(restricted.status, 503);
+    assert.equal(restricted.body.code, 'local_upscale_restriction_acknowledgement_required');
     assert.equal((await h.signed('legacy-should-not-run', 'constructor')).status, 503);
     assert.equal((await h.signed('explicit-model', '', { metadata: { model: undefined } })).status, 400);
     assert.equal(h.hostCalls, 0);
@@ -304,6 +306,24 @@ test('operator image HTTP uses exact candidate pins with live pairing, private a
     const publicCapabilities = await h.call('/v1/relay/render/capabilities', undefined, { method: 'GET' });
     assert.equal(publicCapabilities.body.image_upscale_sandbox.operational, false);
     assert.equal(JSON.stringify(publicCapabilities.body).includes(CANDIDATE_IMAGE_ID), false);
+  } finally { await h.close(); }
+});
+
+test('APISR test permission is pairing-scoped, temporary and does not enable public migration', { timeout: 5000 }, async () => {
+  assert.equal(operatorImageUpscaleConfigFromEnv({ AI_MODEL_RELAY_OPERATOR_IMAGE_UPSCALE_E2E_APISR_TEST_ACCEPTED: '1' }).apisrTestAccepted, true);
+  const h = await harness({ ...startupConfig, apisrTestAccepted: true });
+  try {
+    const model = modelId('apisr-anime-x2');
+    assert.equal((await h.signed('restricted-foreign', model, { token: otherToken })).status, 403);
+    const result = await h.signed('restricted-operator', model);
+    assert.equal(result.status, 200);
+    assert.equal(result.body.operator_test, true);
+    assert.equal(result.body.publication_approved, false);
+    assert.equal(result.body.response.provenance.weight_checksum, PROFILES[model].checksum);
+    const capability = await h.call('/v1/relay/render/capabilities', undefined, { method: 'GET' });
+    assert.equal(capability.body.image_upscale_sandbox.operational, false);
+    assert.equal(capability.body.image_upscale_sandbox.unmigrated_models.includes(model), true);
+    assert.equal(h.hostCalls, 0);
   } finally { await h.close(); }
 });
 

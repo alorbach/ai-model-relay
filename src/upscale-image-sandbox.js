@@ -10,7 +10,7 @@ const CANDIDATE_WORKER = require('./upscale-image-worker');
 const { CANCELLATION_WORKER, CANCELLATION_WORKER_SHA256, matchesCancellationFixture, observeCancellationInference } = require('./upscale-image-cancellation');
 const { validateImagePng } = require('./upscale-image-integrity');
 const { PROFILES, MIGRATABLE_MODELS } = require('./upscale-image-models');
-const { hasRestrictedUseAcknowledgement, savedRestrictedUseAcknowledgement } = require('./upscale-image-consent');
+const { APISR_MODEL, createRestrictedUseAcknowledgement, hasRestrictedUseAcknowledgement, savedRestrictedUseAcknowledgement } = require('./upscale-image-consent');
 const { OPERATOR_MEDIA_CPU_ARGS } = require('./media-operator-probe-config');
 const IMAGE_ID = 'sha256:a38632ca301d717677eecff746d5b07a026a50857e580831b91552d95d37456d';
 const WORKER_SHA256 = '88ab0eef3fb1dfd938ff49d96f26089411a3541ad39dcc0460195ca0f97afa9b';
@@ -96,7 +96,7 @@ async function parseImageResult(bytes, settings, signal) {
   return { output: { width: output.width, height: output.height, mime_type: 'image/png', byte_size: data.length, checksum: output.checksum }, provenance, data };
 }
 
-function createSandbox(options, runtime, allowedModels = null) {
+function createSandbox(options, runtime, allowedModels = null, operatorTestAcknowledgement = null) {
   const executable = options.dockerExecutable || '', image = options.imageId || '';
   const platform = options.platform || process.platform, spawnProcess = options.spawn || spawn;
   const arch = options.arch || process.arch;
@@ -182,7 +182,8 @@ function createSandbox(options, runtime, allowedModels = null) {
       if (allowedModels && !allowedModels.has(settings.model)) return failure('local_upscale_sandbox_model_unavailable');
       if (isCancellationProbe && !matchesCancellationFixture(settings, payload.source_bytes)) return failure('local_upscale_cancellation_fixture_invalid');
       if (!isCandidate && !PROFILES[settings.model].image_verified) return failure('local_upscale_sandbox_model_unavailable');
-      if (PROFILES[settings.model].academic_only && !hasRestrictedUseAcknowledgement(settings.model, savedRestrictedUseAcknowledgement(settings.model))) return failure('local_upscale_restriction_acknowledgement_required');
+      if (PROFILES[settings.model].academic_only && !hasRestrictedUseAcknowledgement(settings.model,
+        operatorTestAcknowledgement || savedRestrictedUseAcknowledgement(settings.model))) return failure('local_upscale_restriction_acknowledgement_required');
       if (!configured() || quarantined) return failure(quarantined ? 'local_upscale_termination_unconfirmed' : 'local_upscale_sandbox_disabled', !quarantined);
       if (occupied || session.signal?.aborted) return failure(occupied ? 'local_upscale_busy' : 'local_upscale_cancelled');
       occupied = true;
@@ -253,7 +254,9 @@ function createUpscaleImageSandbox(options = {}) {
 // Operator probes and the pairing-scoped test route use the candidate image.
 // Serving routes use createUpscaleImageSandbox with the reviewed pin.
 function createCandidateImageUpscaleSandbox(options = {}) {
-  return createSandbox({ ...options, imageId: CANDIDATE_IMAGE_ID }, CANDIDATE_RUNTIME);
+  const testAcknowledgement = options.operatorRestrictedTestAccepted === true
+    ? createRestrictedUseAcknowledgement(APISR_MODEL, true) : null;
+  return createSandbox({ ...options, imageId: CANDIDATE_IMAGE_ID }, CANDIDATE_RUNTIME, null, testAcknowledgement);
 }
 
 function createCandidateImageUpscaleCancellationSandbox(options = {}) {
