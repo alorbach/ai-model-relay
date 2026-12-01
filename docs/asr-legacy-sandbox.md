@@ -426,6 +426,14 @@ evidence is pinned fails closed through the existing API. ForcedAligner uses
 the existing configured model entry and still requires reference text and a
 language or locale.
 
+On 1 December 2026, Build54 enabled only the Qwen ASR 0.6B sandbox gate. One
+paired `POST /v1/transcribe` request completed through the shared GPU queue
+with HTTP 200 and 12 valid CUDA word timestamps from the pinned image. The
+queue returned to idle and the worker container was removed. The ForcedAligner
+sandbox gate remained off. A later ForcedAligner capacity check returned
+`operator_gpu_device_active` again, so Build54 continued serving without a
+ForcedAligner probe or restart.
+
 ### Cancellation during Whisper inference
 
 The currently pinned Whisper images write the transcript only after the
