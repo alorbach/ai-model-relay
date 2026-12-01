@@ -4,7 +4,8 @@ The supervised Build 44 run passed four fixed CUDA fixtures through the Relay's
 operator HTTP path. Build 45 passed the fixed malformed-media and input-size
 checks through the same shared queue and ran successful CUDA controls before
 and after them. Build 46 passed cancellation and timeout at a synchronized
-post-forward barrier on real CUDA. Production acceptance remains subject to the
+post-forward barrier on real CUDA. Build 48 passed a bounded process-local
+CUDA allocator OOM and recovery. Production acceptance remains subject to the
 gates below.
 
 ## Observed Build 44 operator HTTP acceptance
@@ -94,6 +95,33 @@ artifact remains private under its normal retention policy. Build 46 returned
 to normal mode, and the temporary operator credential was rejected. The
 report recorded `passed`, `safe_to_stop: true` and `serving_evidence: false`.
 
+## Observed Build 48 CUDA allocator OOM acceptance
+
+On 2026-12-01 at 06:11–06:13 UTC, version 1.0.12 build 48
+(`7e245739c2b8eb326b1d380dae94d7c15e7f6373`) ran two jobs on the shared
+JobManager using the same immutable video image. The test-worker SHA-256 was
+`18743dbf6def823f5504818c59c4a0edcadb3fcbbb9ef746a3544d67cff54dca`.
+
+| Case | Queue job | Observed result | Owner artifact |
+| --- | ---: | --- | --- |
+| `allocator-oom` | 1 | `failed` with `upscale_cuda_allocator_oom`. Worker marker and Docker exit state matched. | HTTP 404 |
+| `after-allocator-oom` | 2 | `completed` with independent CPU verification and matching download digest. | HTTP 200, 2,589 bytes |
+
+The failed job confirmed termination, container absence and workspace
+cleanup. Both test uploads were deleted and verified absent. The protected
+session verified an idle queue, Docker quiescence and the five stores. The
+private control artifact remains subject to normal retention. The report
+recorded `passed`, `safe_to_stop: true` and `serving_evidence: false`. Its
+verified SHA-256 is
+`da5ba58fef93305ead2a048cd98426d21ec3c2b4d93f149e7641b8c5f85f6bec`.
+Normal Build 48 readiness was confirmed at 06:14:31 UTC with the five
+stores, existing upload witness and paired origins verified. The temporary
+operator credential returned HTTP 404.
+
+This case confirms a real PyTorch CUDA allocator refusal under the 16 MiB
+process-local limit and successful recovery. Host VRAM exhaustion and system
+memory limits remain open.
+
 ## Reproducible CPU checks
 
 Run `node test/upscale-video-sandbox.test.js`,
@@ -180,12 +208,12 @@ the queue is idle. Record an admission refusal as a blocked gate.
 
 | Gate | Required recorded evidence | Current result |
 | --- | --- | --- |
-| Shared queue | JobManager IDs and queue ordering with other GPU consumers; cancellation before start causes no GPU launch | Four Build 44 jobs, five Build 45 jobs and three Build 46 jobs matched shared JobManager records. Real contention and queued cancellation remain open. |
-| CUDA and output | 2x and 4x actual CUDA inference, independent full output decode, exact VFR and PCM signatures for audio/no-audio fixtures | Passed for four Build 44 fixtures, two Build 45 no-audio 2× controls and the Build 46 recovery control. |
+| Shared queue | JobManager IDs and queue ordering with other GPU consumers; cancellation before start causes no GPU launch | Four Build 44 jobs, five Build 45 jobs, three Build 46 jobs and two Build 48 jobs matched shared JobManager records. Real contention and queued cancellation remain open. |
+| CUDA and output | 2x and 4x actual CUDA inference, independent full output decode, exact VFR and PCM signatures for audio/no-audio fixtures | Passed for four Build 44 fixtures, two Build 45 no-audio 2× controls and the Build 46 and Build 48 recovery controls. |
 | Hostile decoder inputs | Truncated/corrupt Matroska, excessive dimensions/frames/packets, wrong streams/codecs, unsupported timing, oversized data; no downloadable artifact | Build 45 passed three fixed invalid-media cases and a pre-queue oversized input rejection. Broader real decoder stress coverage remains open. |
-| Resource boundary | Actual RAM/tmpfs/output limits and bounded wall time; GPU OOM failure causes no publication and subsequent queued work remains safe | Build 45 confirmed the input byte limit. Build 46 confirmed the timer at the post-forward barrier. RAM, tmpfs, output storage, GPU OOM and timeout outside the barrier remain open. |
+| Resource boundary | Actual RAM/tmpfs/output limits and bounded wall time; GPU OOM failure causes no publication and subsequent queued work remains safe | Build 45 confirmed the input byte limit. Build 46 confirmed the post-forward timer. Build 48 confirmed allocator OOM cleanup and recovery under a process-local limit. RAM, tmpfs, output storage, host VRAM exhaustion and timeout outside the barrier remain open. |
 | Abort and timeout | Observe abort and timeout at the tested execution stages, CLI termination and exact-name container absence before lane release | Build 46 passed at the synchronized post-forward barrier. GPU-kernel interruption and abort/timeout during independent verification remain open. |
-| Storage lifecycle | Failed/cancelled jobs produce no accessible artifact; leases and pending storage released only after confirmed cleanup | The rejected Build 45 jobs and stopped Build 46 jobs exposed no artifacts. All 13 test uploads across Builds 44–46 were deleted and verified absent. |
+| Storage lifecycle | Failed/cancelled jobs produce no accessible artifact; leases and pending storage released only after confirmed cleanup | The rejected Build 45 jobs, stopped Build 46 jobs and Build 48 allocator OOM exposed no artifacts. All 15 test uploads across these four builds were deleted and verified absent. |
 | Independent review | Review actual implementation plus image identity and the complete real evidence set for serving | Pending |
 
 For every case record the immutable image ID, Relay build/revision, case identity,
@@ -236,8 +264,8 @@ and source deletion. If admission remains uncertain after an idempotent retry,
 the report includes the request and upload IDs for correlation. It sets
 `serving_evidence: false` after a successful fixture run. The serving assertions
 remain governed by the real acceptance gates above. Queue observations under
-competing real workloads, broader hostile input coverage and resource
-exhaustion including CUDA OOM remain open. The coordinator route tests cover
+competing real workloads, broader hostile input coverage and host resource
+exhaustion remain open. The coordinator route tests cover
 the HTTP contract and quarantine behavior using worker doubles.
 
 ## Scoped failure and recovery acceptance
@@ -296,9 +324,8 @@ request. A pass requires the typed allocator exception, matching Docker exit
 state, confirmed cleanup, artifact absence and a successful recovery job.
 [PyTorch 2.5.1 allocator API](https://github.com/pytorch/pytorch/blob/v2.5.1/torch/cuda/memory.py)
 
-The allocator case is prepared and tested with Docker CLI doubles. Its CUDA
-run is pending. Host VRAM exhaustion, GPU contention and system memory limits
-remain separate acceptance gates.
+Build 48 passed this case on CUDA. Host VRAM exhaustion, GPU contention and
+system memory limits remain separate acceptance gates.
 
 `node --test test/upscale-video-fault-acceptance.test.js` runs the cases over
 loopback HTTP with real shared storage and JobManager, using Docker CLI doubles.
