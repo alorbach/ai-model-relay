@@ -22,6 +22,19 @@ sandbox executions can use owner-scoped running cancellation on that API.
 Unselected local models and cloud providers continue through their existing
 runtimes.
 
+Both Whisper gates were enabled in the serving Build50 on 1 December 2026.
+Two short paired API requests ran in sequence through the shared GPU queue:
+
+- **Whisper Small** completed through `/v1/transcribe`. The queue record and
+  the pinned sandbox's success contract confirm CUDA transcription with word
+  timestamps. The result recorder retained no word count for this request.
+- **Whisper Medium** completed through `/v1/relay/jobs/transcribe` with HTTP
+  200. Its response directly confirmed the pinned CUDA image and timestamps
+  for 12 words.
+
+Both gates stayed active. The protected ready receipt confirmed an idle queue,
+container cleanup, and the existing video and four image-model gates.
+
 ## All-model operator configuration
 
 `AI_MODEL_RELAY_ASR_LEGACY_SANDBOX_ENABLED=1` selects the original all-model
