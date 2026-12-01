@@ -1,0 +1,26 @@
+src/upscale-image-e2e.js
+  s_a693de8e77e04c::t_031996f8c65922 10,14,41-42
+test/upscale-image-operator-e2e-routes.test.js
+  s_a693de8e77e04c::t_3e569f51aac690 95-99,262-263,291-300
+docs/upscale-image-sandbox.md
+  s_a693de8e77e04c::t_f55511c1b73449 160-163,173-180
+  s_a693de8e77e04c::t_3825cfc65fd082 181
+src/upscale-image-sandbox.js
+  s_a693de8e77e04c::t_5d2d6b024b1230 29-60,197,203-204,212-216
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "394a8b62144e883c218d1ea97a7b6921a5138e2f",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
