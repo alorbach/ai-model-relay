@@ -14,7 +14,8 @@ const { createUpscaleRoutes, upscaleConfigFromEnv, UPSCALE_PREFIX: PUBLIC } = re
 const { EXPERIMENT_IMAGE, MAX_INPUT_BYTES } = require('../src/upscale-video-sandbox');
 const { OPERATOR_VIDEO_PREFIX: OPERATOR, OPERATOR_VIDEO_BARRIER_ENV, VIDEO_FAULT_CASES,
   VIDEO_ACCEPTANCE_FIXTURES, VIDEO_BARRIER_MARKER, VIDEO_BARRIER_PAUSED, VIDEO_BARRIER_WORKER_SHA256,
-  observeVideoBarrier } = require('../src/upscale-video-operator-acceptance');
+  VIDEO_OOM_CASE, VIDEO_OOM_WORKER_SHA256, VIDEO_OOM_MARKER, VIDEO_OOM_EXIT_CODE,
+  observeVideoMarker } = require('../src/upscale-video-operator-acceptance');
 const { createRenderUploadRoutes } = require('../src/render-upload-routes');
 const { RenderStorageBudget } = require('../src/render-storage-budget');
 const { JobManager } = require('../src/job-manager');
@@ -84,7 +85,7 @@ function mockImageCancellation(jobManager, mode, onAdmission) {
 }
 
 async function harness(t, { enabled = true, inventoryFailure = false, faultSession = '', loseVideoReceipt = false,
-  lifecycle = false, barrierMode = 'complete', timeoutMs = lifecycle ? 12000 : 2000 } = {}) {
+  lifecycle = false, barrierMode = 'complete', oomMode = 'confirmed', timeoutMs = lifecycle ? 12000 : 2000 } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'upscale-fault-'));
   const jobManager = new JobManager();
   const containers = new Map(), producerFixtures = [], inventories = [], verifiedStarts = [];
@@ -120,6 +121,11 @@ async function harness(t, { enabled = true, inventoryFailure = false, faultSessi
         producerFixtures.push(hash);
         if (container.barrierNonce) {
           assert.equal(hash, VIDEO_ACCEPTANCE_FIXTURES[0].sha256);
+          if (container.allocatorOom) {
+            child.stderr.write(`${VIDEO_OOM_MARKER}${container.barrierNonce}\n`);
+            container.exitCode = oomMode === 'daemon-mismatch' ? 1 : VIDEO_OOM_EXIT_CODE;
+            return end('', VIDEO_OOM_EXIT_CODE);
+          }
           const marker = `${VIDEO_BARRIER_MARKER}${container.barrierNonce}\n`;
           const writeMarker = () => {
             child.stderr.write('Tile 1/4\n' + marker.slice(0, 20));
@@ -153,7 +159,9 @@ async function harness(t, { enabled = true, inventoryFailure = false, faultSessi
           const container = { cpu };
           if (!cpu && args.includes('-c')) {
             assert.deepEqual(args.slice(-5, -3), [EXPERIMENT_IMAGE, '-c']);
-            assert.equal(digest(args.at(-3)), VIDEO_BARRIER_WORKER_SHA256);
+            const worker = digest(args.at(-3));
+            assert.ok([VIDEO_BARRIER_WORKER_SHA256, VIDEO_OOM_WORKER_SHA256].includes(worker));
+            container.allocatorOom = worker === VIDEO_OOM_WORKER_SHA256;
             assert.equal(args.at(-2), '2');
             assert.match(args.at(-1), /^[0-9a-f]{32}$/);
             for (const arg of ['--mount', '--volume', '--privileged']) assert.ok(!args.includes(arg));
@@ -161,7 +169,8 @@ async function harness(t, { enabled = true, inventoryFailure = false, faultSessi
           }
           containers.set(name, container);
           end('a'.repeat(64));
-        } else if (operation === 'inspect') end(JSON.stringify({ Running: false, Status: 'exited', ExitCode: 0, OOMKilled: false }));
+        } else if (operation === 'inspect') end(JSON.stringify({ Running: false, Status: 'exited',
+          ExitCode: containers.get(args.at(-1))?.exitCode ?? 0, OOMKilled: false }));
         else if (operation === 'rm') {
           const name = args.at(-1);
           const container = containers.get(name);
@@ -403,7 +412,7 @@ test('running cancellation and timeout acceptance remain disabled without the li
   assert.equal(upscaleConfigFromEnv({}).operatorVideoLifecycleAcceptance, false);
   assert.equal(upscaleConfigFromEnv({ [OPERATOR_VIDEO_BARRIER_ENV]: '1' }).operatorVideoLifecycleAcceptance, true);
   assert.equal((await runVideoLifecycleAcceptance(h.config)).failure, 'operator_lifecycle_acceptance_unavailable');
-  for (const acceptance_case of ['cancel-running', 'timeout-running']) {
+  for (const acceptance_case of ['cancel-running', 'timeout-running', VIDEO_OOM_CASE]) {
     const response = await call('POST', OPERATOR, { request_id: `blocked-${acceptance_case}`, acceptance_case,
       payload: { upload_id: randomUUID(), source_mime_type: 'video/x-matroska', scale: 2 } });
     assert.equal(response.status, 400);
@@ -586,11 +595,11 @@ test('interrupted lifecycle cleanup waits for the cancel barrier before requesti
   assert.equal(h.containers.size, 0);
 });
 
-test('barrier marker observer requires a dedicated, complete nonce-bound line', () => {
+test('worker marker observer requires a dedicated, complete nonce-bound line', () => {
   const nonce = '1'.repeat(32);
   const marker = VIDEO_BARRIER_MARKER + nonce;
   let observed = 0;
-  const consume = observeVideoBarrier(nonce, () => observed++);
+  const consume = observeVideoMarker(VIDEO_BARRIER_MARKER, nonce, () => observed++);
   for (const chunk of ['\tTile 1/4\n', 'x'.repeat(300) + marker + '\n', marker + 'x\n',
     VIDEO_BARRIER_MARKER + '2'.repeat(32) + '\n', marker.slice(0, 5), marker.slice(5) + '\r']) {
     consume(Buffer.from(chunk));
@@ -598,6 +607,33 @@ test('barrier marker observer requires a dedicated, complete nonce-bound line', 
   }
   consume(Buffer.from('\n' + marker + '\n'));
   assert.equal(observed, 1);
+});
+
+test('allocator OOM acceptance requires the nonce-bound marker and matching Docker exit before admitting a control', async t => {
+  for (const oomMode of ['confirmed', 'daemon-mismatch']) {
+    await t.test(oomMode, async subtest => {
+      const h = await harness(subtest, { lifecycle: true, oomMode });
+      const report = await runVideoLifecycleAcceptance(h.config, undefined, { allocatorOom: true });
+      const proved = oomMode === 'confirmed';
+      assert.equal(report.state, proved ? 'passed' : 'incomplete', JSON.stringify(report));
+      assert.equal(report.safe_to_stop, true);
+      assert.equal(report.serving_evidence, false);
+      assert.equal(report.worker_sha256, VIDEO_OOM_WORKER_SHA256);
+      assert.equal(report.cases.length, proved ? 2 : 1);
+      const [oom, control] = report.cases;
+      assert.equal(oom.terminal_code, proved ? 'upscale_cuda_allocator_oom' : 'upscale_acceptance_oom_unverified');
+      assert.equal(oom.terminal_status, 'failed');
+      assert.equal(oom.artifact_status, 404);
+      assert.equal(oom.upload_absence_status, 404);
+      assert.equal(oom.producer_cleanup_confirmed, true);
+      assert.equal(oom.storage_cleanup_confirmed, true);
+      assert.equal(oom.verifier_cleanup_confirmed, null);
+      if (proved) assert.equal(control.terminal_status, 'completed');
+      assert.equal(h.verifiedStarts.length, proved ? 1 : 0);
+      assert.equal(h.containers.size, 0);
+      assert.equal(h.routes.availability().operational, false);
+    });
+  }
 });
 
 test('unconfirmed inventory retains the lane and source and aborts the remaining plan', async t => {

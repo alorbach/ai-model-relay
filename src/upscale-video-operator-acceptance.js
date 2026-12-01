@@ -25,10 +25,16 @@ const VIDEO_BARRIER_CASES = Object.freeze({
 const VIDEO_BARRIER_PAUSED = 'paused_after_first_cuda_forward';
 const VIDEO_BARRIER_TIMEOUT_MS = 5000;
 const VIDEO_BARRIER_MARKER = 'relay-video-barrier-v1:';
+const VIDEO_OOM_CASE = 'allocator-oom';
+const VIDEO_OOM_SPEC = Object.freeze({ fixture: VIDEO_ACCEPTANCE_FIXTURES[0], scale: 2, expected: 'cuda_allocator_oom' });
+const VIDEO_OOM_MARKER = 'relay-video-allocator-oom-v1:';
+const VIDEO_OOM_EXIT_CODE = 76;
+const VIDEO_OOM_LIMIT_BYTES = 16 * 1024 ** 2;
+const VIDEO_OOM_ALLOCATION_BYTES = 64 * 1024 ** 2;
 
 // Wrap the producer from the pinned image without changing its pipeline or
 // model. Scale 2 is the only supported acceptance fixture profile.
-const VIDEO_BARRIER_WORKER = String.raw`
+const videoProbeWorker = hook => String.raw`
 import sys
 from threading import Event
 
@@ -49,10 +55,7 @@ def runner_for(scale):
         if not isinstance(output, torch.Tensor) or not output.is_cuda:
             raise SystemExit(1)
         torch.cuda.synchronize(output.device)
-        sys.stderr.write('${VIDEO_BARRIER_MARKER}' + nonce + '\n')
-        sys.stderr.flush()
-        Event().wait()
-        raise SystemExit(1)
+${hook}
 
     runner.model.register_forward_hook(after_forward)
     return runner
@@ -60,10 +63,28 @@ def runner_for(scale):
 experiment.runner_for = runner_for
 experiment.main()
 `;
+const VIDEO_BARRIER_WORKER = videoProbeWorker(String.raw`        sys.stderr.write('${VIDEO_BARRIER_MARKER}' + nonce + '\n')
+        sys.stderr.flush()
+        Event().wait()
+        raise SystemExit(1)`);
 const VIDEO_BARRIER_WORKER_SHA256 = createHash('sha256').update(VIDEO_BARRIER_WORKER).digest('hex');
+const VIDEO_OOM_WORKER = videoProbeWorker(String.raw`        device = output.device
+        total_bytes = torch.cuda.get_device_properties(device).total_memory
+        if total_bytes <= ${VIDEO_OOM_ALLOCATION_BYTES} or torch.cuda.get_allocator_backend() != 'native':
+            raise SystemExit(1)
+        torch.cuda.empty_cache()
+        torch.cuda.set_per_process_memory_fraction(${VIDEO_OOM_LIMIT_BYTES} / total_bytes, device)
+        try:
+            torch.empty((${VIDEO_OOM_ALLOCATION_BYTES},), dtype=torch.uint8, device=device)
+        except torch.cuda.OutOfMemoryError:
+            sys.stderr.write('${VIDEO_OOM_MARKER}' + nonce + '\n')
+            sys.stderr.flush()
+            raise SystemExit(${VIDEO_OOM_EXIT_CODE})
+        raise SystemExit(1)`);
+const VIDEO_OOM_WORKER_SHA256 = createHash('sha256').update(VIDEO_OOM_WORKER).digest('hex');
 
-function observeVideoBarrier(nonce, onMarker) {
-  const marker = VIDEO_BARRIER_MARKER + nonce;
+function observeVideoMarker(prefix, nonce, onMarker) {
+  const marker = prefix + nonce;
   let line = '', overlong = false, observed = false;
   return chunk => {
     for (const [index, part] of chunk.toString('latin1').split('\n').entries()) {
@@ -112,6 +133,8 @@ module.exports = {
   OPERATOR_VIDEO_PREFIX, OPERATOR_VIDEO_HEADER, OPERATOR_VIDEO_TOKEN_HASH_ENV, OPERATOR_VIDEO_FAULTS_ENV, OPERATOR_VIDEO_BARRIER_ENV,
   VIDEO_ACCEPTANCE_FIXTURES, VIDEO_FAULT_CASES, VIDEO_BARRIER_CASES,
   VIDEO_BARRIER_PAUSED, VIDEO_BARRIER_TIMEOUT_MS, VIDEO_BARRIER_MARKER,
-  VIDEO_BARRIER_WORKER, VIDEO_BARRIER_WORKER_SHA256, observeVideoBarrier,
+  VIDEO_BARRIER_WORKER, VIDEO_BARRIER_WORKER_SHA256,
+  VIDEO_OOM_CASE, VIDEO_OOM_SPEC, VIDEO_OOM_MARKER, VIDEO_OOM_EXIT_CODE, VIDEO_OOM_LIMIT_BYTES, VIDEO_OOM_ALLOCATION_BYTES,
+  VIDEO_OOM_WORKER, VIDEO_OOM_WORKER_SHA256, observeVideoMarker,
   operatorVideoTokenMatches, identifyVideoAcceptanceFixture, readVideoAcceptanceFixture,
 };

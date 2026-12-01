@@ -10,6 +10,7 @@ const { BLENDER_STORAGE_BOUNDS } = require('./relay-settings');
 const { createUpscaleVideoSandbox, validateUpscalePayload, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, EXPERIMENT_IMAGE } = require('./upscale-video-sandbox');
 const { OPERATOR_VIDEO_PREFIX, OPERATOR_VIDEO_TOKEN_HASH_ENV, OPERATOR_VIDEO_FAULTS_ENV, OPERATOR_VIDEO_BARRIER_ENV,
   VIDEO_FAULT_CASES, VIDEO_BARRIER_CASES, VIDEO_BARRIER_PAUSED, VIDEO_BARRIER_WORKER_SHA256, VIDEO_BARRIER_TIMEOUT_MS,
+  VIDEO_OOM_CASE, VIDEO_OOM_SPEC, VIDEO_OOM_WORKER_SHA256,
   operatorVideoTokenMatches, identifyVideoAcceptanceFixture, readVideoAcceptanceFixture } = require('./upscale-video-operator-acceptance');
 const PREFIX = '/v1/relay/jobs/render/upscale';
 const ITEM = /^\/([0-9a-f-]{36})(?:\/(cancel|artifacts\/result))?$/;
@@ -96,7 +97,7 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
       ...(job.operatorFixture ? { acceptance_only: true, serving_evidence: false, fixture: job.operatorFixture.name,
         image_id: configuredImageId, content_verified: Boolean(job.artifact) } : {}),
       ...(job.faultCase ? { acceptance_case: job.faultCase, acceptance_observations: { ...job.observations } } : {}),
-      ...(job.barrierCase ? { acceptance_worker_sha256: VIDEO_BARRIER_WORKER_SHA256,
+      ...(job.acceptanceWorkerSha256 ? { acceptance_worker_sha256: job.acceptanceWorkerSha256,
         ...(active?.status === 'running' && job.barrierActive ? { inference_phase: VIDEO_BARRIER_PAUSED } : {}) } : {}),
       ...(job.code ? { code: job.code } : {}), ...(job.terminationConfirmed !== undefined ? { termination_confirmed: job.terminationConfirmed } : {}),
       artifacts: job.artifact ? [{ index: 'result', mime_type: 'video/x-matroska', size_bytes: job.artifact.sizeBytes, sha256: job.artifact.sha256, url: `${job.prefix}/${job.id}/artifacts/result` }] : [] };
@@ -134,7 +135,7 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
         ...(job.barrierCase ? { videoBarrier: { testCase: job.faultCase, onPhase(paused) {
           job.barrierActive = paused;
           if (paused) job.observations.cuda_forward_barrier_observed = true;
-        } } } : {}) };
+        } } } : {}), ...(job.allocatorOom ? { videoAllocatorOom: VIDEO_OOM_CASE } : {}) };
       attempted = true;
       encoding = Promise.resolve().then(() => sandbox.runStream(settings, workerSession, input, output))
         .catch(() => failure('upscale_termination_unconfirmed', false)).then(value => {
@@ -148,10 +149,10 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
         if (!source.closed || !input.readableEnded) throw new Error('source_incomplete');
       })]);
       if (!input.readableEnded || controller.signal.aborted) throw new Error('source_incomplete');
-      if (job.barrierCase) {
-        // A barrier case can only stop. Never start the verifier or writer.
+      if (job.acceptanceWorkerSha256) {
+        // Instrumented failure cases never start the verifier or writer.
         await encoding;
-        throw new Error('acceptance_barrier_stopped');
+        throw new Error('acceptance_worker_stopped');
       }
       verifySource = await openSource();
       verifierAttempted = true;
@@ -193,6 +194,7 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
       else if (session.signal?.aborted) result = failure('upscale_cancelled');
       else if (error.code === 'LIMIT_EXCEEDED') result = failure('upscale_artifact_quota');
       else if (job.barrierCase) result = failure(encodeResult?.barrier_stop === 'barrier_timeout' ? 'upscale_timeout' : 'upscale_acceptance_barrier_unverified');
+      else if (job.allocatorOom) result = failure(encodeResult?.code === 'upscale_cuda_allocator_oom' ? encodeResult.code : 'upscale_acceptance_oom_unverified');
       else result = failure('upscale_artifact_invalid');
     } finally {
       output.destroy(); verifyInput.destroy(); source?.destroy(); verifySource?.destroy(); input?.destroy(); verifiedStream?.destroy();
@@ -244,7 +246,8 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
       const ready = executionAvailability().ready;
       send(200, { success: true, serving_evidence: false, fault_acceptance: operatorFaultAcceptance && ready, image_id: configuredImageId,
         ...(operatorLifecycleAcceptance && ready ? { lifecycle_acceptance: true,
-          lifecycle_worker_sha256: VIDEO_BARRIER_WORKER_SHA256, lifecycle_timeout_ms: VIDEO_BARRIER_TIMEOUT_MS } : {}) });
+          lifecycle_worker_sha256: VIDEO_BARRIER_WORKER_SHA256, lifecycle_timeout_ms: VIDEO_BARRIER_TIMEOUT_MS,
+          allocator_oom_worker_sha256: VIDEO_OOM_WORKER_SHA256 } : {}) });
       return true;
     }
     const ownerHash = sha(token), ownerKey = `${origin}\n${ownerHash}`;
@@ -306,7 +309,8 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
       const settings = validateUpscalePayload(body.payload); if (!settings) throw new Error('invalid');
       const faultCase = body.acceptance_case;
       const barrier = operator && operatorLifecycleAcceptance && typeof faultCase === 'string' && Object.hasOwn(VIDEO_BARRIER_CASES, faultCase);
-      const fault = barrier ? VIDEO_BARRIER_CASES[faultCase] :
+      const allocatorOom = operator && operatorLifecycleAcceptance && faultCase === VIDEO_OOM_CASE;
+      const fault = allocatorOom ? VIDEO_OOM_SPEC : barrier ? VIDEO_BARRIER_CASES[faultCase] :
         operator && operatorFaultAcceptance && typeof faultCase === 'string' && Object.hasOwn(VIDEO_FAULT_CASES, faultCase) ? VIDEO_FAULT_CASES[faultCase] : undefined;
       if (faultCase !== undefined && (!fault || settings.scale !== fault.scale)) { fail(400, 'upscale_acceptance_case_invalid'); return true; }
       const hash = sha(JSON.stringify(fault ? { settings, faultCase } : settings)), existing = jobs.get(keys.get(key));
@@ -320,7 +324,11 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
       if (jobs.size >= 4096 || [...jobs.values()].filter(job => !job.finishedAt).length >= 32 || [...jobs.values()].filter(job => job.ownerKey === ownerKey && !job.finishedAt).length >= 4) { fail(429, 'upscale_queue_full'); return true; }
       let prepared, lease, store;
       const job = { id: crypto.randomUUID(), prefix, ownerKey, ownerHash, origin, key, hash, retentionMs: currentRetentionMs(), requestId: body.request_id, status: 'preparing', prepared: new Promise(resolve => { prepared = resolve; }) };
-      if (fault) { job.faultCase = faultCase; job.observations = {}; job.barrierCase = barrier; }
+      if (fault) {
+        job.faultCase = faultCase; job.observations = {}; job.barrierCase = barrier; job.allocatorOom = allocatorOom;
+        if (allocatorOom) job.acceptanceWorkerSha256 = VIDEO_OOM_WORKER_SHA256;
+        else if (barrier) job.acceptanceWorkerSha256 = VIDEO_BARRIER_WORKER_SHA256;
+      }
       jobs.set(job.id, job); keys.set(key, job.id);
       try {
         // Recover every configured storage root before the first pin/admission.
@@ -346,7 +354,7 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
         job.managerId = admitted.id; job.status = 'queued'; lease = null;
         job.settled = admitted.promise.then(async result => {
           const status = result.quarantined ? 'quarantined' : result.category === 'cancelled' ? 'cancelled' : result.success ? 'completed' : 'failed';
-          if (!job.barrierCase) job.status = status;
+          if (!job.acceptanceWorkerSha256) job.status = status;
           job.code = result.code; job.terminationConfirmed = result.termination_confirmed;
           if (result.success) job.artifact = job.pendingArtifact;
           delete job.pendingArtifact;
@@ -354,7 +362,7 @@ function createUpscaleRoutes({ config = {}, jobManager, security, requirePairing
             job.finishedAt = Date.now(); job.expiresAt = job.artifact?.expiresAt || job.finishedAt + job.retentionMs;
             if (!result.success && job.storageRequest) await store.remove(job.storageRequest);
             await pinned.release();
-            if (job.barrierCase) job.observations.storage_cleanup_confirmed = true;
+            if (job.acceptanceWorkerSha256) job.observations.storage_cleanup_confirmed = true;
           }
           job.status = status;
           // An uncertain worker preserves its disk marker AND upload lease.

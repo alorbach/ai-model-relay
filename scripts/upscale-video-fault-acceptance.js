@@ -9,7 +9,8 @@ const { findTerminalJob, queue } = require('./build44-upscale-acceptance');
 const { EXPERIMENT_IMAGE, MAX_INPUT_BYTES } = require('../src/upscale-video-sandbox');
 const { MODELS } = require('../src/upscale-sandbox');
 const { OPERATOR_VIDEO_PREFIX, OPERATOR_VIDEO_HEADER, VIDEO_ACCEPTANCE_FIXTURES, VIDEO_FAULT_CASES,
-  VIDEO_BARRIER_CASES, VIDEO_BARRIER_PAUSED, VIDEO_BARRIER_WORKER_SHA256, VIDEO_BARRIER_TIMEOUT_MS } = require('../src/upscale-video-operator-acceptance');
+  VIDEO_BARRIER_CASES, VIDEO_BARRIER_PAUSED, VIDEO_BARRIER_WORKER_SHA256, VIDEO_BARRIER_TIMEOUT_MS,
+  VIDEO_OOM_CASE, VIDEO_OOM_SPEC, VIDEO_OOM_WORKER_SHA256, VIDEO_OOM_LIMIT_BYTES, VIDEO_OOM_ALLOCATION_BYTES } = require('../src/upscale-video-operator-acceptance');
 
 const UPLOADS = '/v1/relay/render/uploads';
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -17,12 +18,12 @@ const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'quarantined']);
 const CASE_DEADLINE_MS = 120000;
 const CHUNK_BYTES = 1024 ** 2;
 const TERMINAL_CODES = new Set(['upscale_artifact_invalid', 'upscale_artifact_quota', 'upscale_cancelled',
-  'upscale_timeout', 'upscale_acceptance_barrier_unverified', 'upscale_termination_unconfirmed',
+  'upscale_timeout', 'upscale_acceptance_barrier_unverified', 'upscale_cuda_allocator_oom', 'upscale_acceptance_oom_unverified', 'upscale_termination_unconfirmed',
   'upscale_storage_cleanup_unconfirmed', 'local_job_cancelled', 'local_gpu_termination_unconfirmed']);
 const FAILURE_CODES = new Set(['job_identity_unverified', 'observation_deadline', 'upload_admission_unverified', 'upload_chunk_rejected',
   'upload_finalization_unverified', 'unexpected_size_rejection', 'job_admission_unverified', 'oversized_job_admitted',
   'termination_unconfirmed', 'control_download_unverified', 'fault_cleanup_or_artifact_unverified', 'media_rejection_unverified',
-  'artifact_owner_scope_unverified', 'cuda_forward_barrier_unverified', 'cuda_forward_stop_unverified']);
+  'artifact_owner_scope_unverified', 'cuda_forward_barrier_unverified', 'cuda_forward_stop_unverified', 'cuda_allocator_oom_unverified']);
 const digest = value => createHash('sha256').update(value).digest('hex');
 const healthyControl = label => ({ label, fixture: VIDEO_ACCEPTANCE_FIXTURES[0], scale: 2, expected: 'completed' });
 const testedFault = label => ({ label, caseName: label, ...VIDEO_FAULT_CASES[label] });
@@ -33,6 +34,7 @@ const PLAN = [
 ];
 const LIFECYCLE_PLAN = [...Object.entries(VIDEO_BARRIER_CASES).map(([label, spec]) => ({ label, caseName: label, barrier: true, ...spec })),
   healthyControl('after-lifecycle')];
+const ALLOCATOR_OOM_PLAN = [{ label: VIDEO_OOM_CASE, caseName: VIDEO_OOM_CASE, allocatorOom: true, ...VIDEO_OOM_SPEC }, healthyControl('after-allocator-oom')];
 
 function requireObservation(ok, code) {
   if (!ok) throw new Error(code);
@@ -72,9 +74,11 @@ async function runCase(call, spec, bytes, signal, wrongAcceptanceToken) {
   const result = { case: spec.label, expected: spec.expected, input_size_bytes: bytes.length,
     input_sha256: digest(bytes), requested_scale: spec.scale, state: 'failed' };
   let uploadRoute, jobRoute, jobId, terminal, admissionUncertain = false, uploadUncertain = false;
+  const workerSha = spec.allocatorOom ? VIDEO_OOM_WORKER_SHA256 : spec.barrier ? VIDEO_BARRIER_WORKER_SHA256 : undefined;
   const matchesJob = job => job?.id === jobId && job.request_id === result.request_id && job.status_url === jobRoute &&
     job.cancel_url === `${jobRoute}/cancel` && job.acceptance_only === true && job.serving_evidence === false &&
-    job.image_id === EXPERIMENT_IMAGE && job.fixture === spec.fixture?.name && job.acceptance_case === spec.caseName;
+    job.image_id === EXPERIMENT_IMAGE && job.fixture === spec.fixture?.name && job.acceptance_case === spec.caseName &&
+    job.acceptance_worker_sha256 === workerSha;
   const recordTerminal = value => {
     terminal = value;
     result.terminal_status = value.status;
@@ -87,9 +91,12 @@ async function runCase(call, spec, bytes, signal, wrongAcceptanceToken) {
       result.producer_cleanup_confirmed = observations?.producer_cleanup_confirmed === true;
       const verifierCleaned = observations?.verifier_cleanup_confirmed;
       result.verifier_cleanup_confirmed = typeof verifierCleaned === 'boolean' ? verifierCleaned : null;
+      if (workerSha) {
+        result.worker_sha256 = value.acceptance_worker_sha256;
+        result.storage_cleanup_confirmed = observations?.storage_cleanup_confirmed === true;
+      }
       if (spec.barrier) {
         result.cuda_forward_barrier_observed = observations?.cuda_forward_barrier_observed === true;
-        result.storage_cleanup_confirmed = observations?.storage_cleanup_confirmed === true;
         result.stop_at_cuda_forward_barrier = ['cancelled', 'barrier_timeout'].includes(observations?.stop_at_cuda_forward_barrier)
           ? observations.stop_at_cuda_forward_barrier : null;
       }
@@ -143,9 +150,8 @@ async function runCase(call, spec, bytes, signal, wrongAcceptanceToken) {
     admissionUncertain = false;
     result.job_id = jobId;
     requireObservation(spec.expected !== 'size-limit', 'oversized_job_admitted');
-    const matchesBarrierJob = job => matchesJob(job) && job.acceptance_worker_sha256 === VIDEO_BARRIER_WORKER_SHA256;
     if (spec.barrier) {
-      const progress = await waitForJob(call, jobRoute, matchesBarrierJob, signal, CASE_DEADLINE_MS,
+      const progress = await waitForJob(call, jobRoute, matchesJob, signal, CASE_DEADLINE_MS,
         job => job.status === 'running' && job.inference_phase === VIDEO_BARRIER_PAUSED);
       if (TERMINAL.has(progress.status)) recordTerminal(progress);
       requireObservation(progress.status === 'running' && progress.inference_phase === VIDEO_BARRIER_PAUSED &&
@@ -157,10 +163,10 @@ async function runCase(call, spec, bytes, signal, wrongAcceptanceToken) {
         const cancel = await call('POST', `${jobRoute}/cancel`);
         result.owner_cancel_status = cancel.status;
         requireObservation(cancel.status === 200 && cancel.body?.success === true && cancel.body.cancel_requested === true &&
-          matchesBarrierJob(cancel.body.job), 'cuda_forward_stop_unverified');
+          matchesJob(cancel.body.job), 'cuda_forward_stop_unverified');
       }
     }
-    recordTerminal(await waitForJob(call, jobRoute, spec.barrier ? matchesBarrierJob : matchesJob, signal, CASE_DEADLINE_MS));
+    recordTerminal(await waitForJob(call, jobRoute, matchesJob, signal, CASE_DEADLINE_MS));
     signal?.throwIfAborted();
     const artifactRoute = `${jobRoute}/artifacts/result`;
     const artifact = await call('GET', artifactRoute, undefined, undefined, { artifact: true, prefixBytes: 4 });
@@ -183,6 +189,9 @@ async function runCase(call, spec, bytes, signal, wrongAcceptanceToken) {
           result.terminal_code === (cancellation ? 'local_job_cancelled' : 'upscale_timeout') &&
           result.cuda_forward_barrier_observed && result.storage_cleanup_confirmed && result.verifier_cleanup_confirmed === null &&
           result.stop_at_cuda_forward_barrier === (cancellation ? 'cancelled' : 'barrier_timeout'), 'cuda_forward_stop_unverified');
+      } else if (spec.allocatorOom) {
+        requireObservation(terminal.status === 'failed' && result.terminal_code === 'upscale_cuda_allocator_oom' &&
+          result.storage_cleanup_confirmed && result.verifier_cleanup_confirmed === null, 'cuda_allocator_oom_unverified');
       } else {
         requireObservation(terminal.status === 'failed' && result.terminal_code === 'upscale_artifact_invalid', 'media_rejection_unverified');
       }
@@ -241,7 +250,7 @@ async function runCase(call, spec, bytes, signal, wrongAcceptanceToken) {
         Number.isSafeInteger(result.output_size_bytes) && result.output_size_bytes > 0 && /^[a-f0-9]{64}$/.test(result.output_sha256)
       : result.artifact_count === 0 && result.server_content_verified === false && result.artifact_status === 404);
     result.safe_to_stop = !admissionUncertain && !uploadUncertain && (!uploadRoute || result.upload_absence_status === 404) &&
-      (!jobRoute || (result.termination_confirmed === true && (!spec.barrier || result.storage_cleanup_confirmed))) && artifactAccountedFor;
+      (!jobRoute || (result.termination_confirmed === true && (!workerSha || result.storage_cleanup_confirmed))) && artifactAccountedFor;
     if (admissionUncertain) result.admission_uncertain = true;
     if (uploadUncertain) result.upload_admission_uncertain = true;
   }
@@ -273,26 +282,34 @@ async function runFaultAcceptance(config, signal, { protectedSession = false, ob
   return report;
 }
 
-async function runVideoLifecycleAcceptance(config, signal) {
+async function runVideoLifecycleAcceptance(config, signal, { allocatorOom = false } = {}) {
   const call = client(config);
-  const report = { state: 'incomplete', scope: 'post-CUDA-forward video lifecycle acceptance', serving_evidence: false,
+  const report = { state: 'incomplete', scope: allocatorOom ? 'video process-local CUDA allocator OOM acceptance' : 'post-CUDA-forward video lifecycle acceptance', serving_evidence: false,
     safe_to_stop: false, cases: [] };
   try {
     signal?.throwIfAborted();
     const ready = await call('GET', OPERATOR_VIDEO_PREFIX);
     if (ready.status !== 200 || ready.body?.success !== true || ready.body.fault_acceptance !== true ||
         ready.body.lifecycle_acceptance !== true || ready.body.serving_evidence !== false || ready.body.image_id !== EXPERIMENT_IMAGE ||
-        ready.body.lifecycle_worker_sha256 !== VIDEO_BARRIER_WORKER_SHA256 || ready.body.lifecycle_timeout_ms !== VIDEO_BARRIER_TIMEOUT_MS) {
+        (allocatorOom ? ready.body.allocator_oom_worker_sha256 !== VIDEO_OOM_WORKER_SHA256 :
+          ready.body.lifecycle_worker_sha256 !== VIDEO_BARRIER_WORKER_SHA256 || ready.body.lifecycle_timeout_ms !== VIDEO_BARRIER_TIMEOUT_MS)) {
       report.failure = 'operator_lifecycle_acceptance_unavailable';
       return report;
     }
     report.image_id = EXPERIMENT_IMAGE;
-    report.worker_sha256 = VIDEO_BARRIER_WORKER_SHA256;
-    report.timeout_after_barrier_ms = VIDEO_BARRIER_TIMEOUT_MS;
-    const fixtures = await loadFixtures(LIFECYCLE_PLAN);
+    if (allocatorOom) {
+      report.worker_sha256 = VIDEO_OOM_WORKER_SHA256;
+      report.allocator_limit_bytes = VIDEO_OOM_LIMIT_BYTES;
+      report.requested_allocation_bytes = VIDEO_OOM_ALLOCATION_BYTES;
+    } else {
+      report.worker_sha256 = VIDEO_BARRIER_WORKER_SHA256;
+      report.timeout_after_barrier_ms = VIDEO_BARRIER_TIMEOUT_MS;
+    }
+    const plan = allocatorOom ? ALLOCATOR_OOM_PLAN : LIFECYCLE_PLAN;
+    const fixtures = await loadFixtures(plan);
     const wrongAcceptanceToken = config.acceptanceToken === '0'.repeat(64) ? '1'.repeat(64) : '0'.repeat(64);
     let before = await queue(call, config.port);
-    for (const spec of LIFECYCLE_PLAN) {
+    for (const spec of plan) {
       report.safe_to_stop = false;
       const result = await runCase(call, spec, fixtures.get(spec.fixture.name), signal, wrongAcceptanceToken);
       report.cases.push(result);
@@ -326,12 +343,13 @@ if (require.main === module) {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   const args = process.argv.slice(2);
-  const lifecycle = args[0] === '--lifecycle';
+  const allocatorOom = args[0] === '--allocator-oom';
+  const lifecycle = allocatorOom || args[0] === '--lifecycle';
   const [port, output] = lifecycle ? args.slice(1) : args;
   const run = lifecycle ? runVideoLifecycleAcceptance : runFaultAcceptance;
   run({ port: Number(port), origin: process.env.AI_MODEL_RELAY_VIDEO_ACCEPTANCE_ORIGIN,
     bridgeToken: process.env.AI_MODEL_RELAY_VIDEO_ACCEPTANCE_BRIDGE_TOKEN,
-    acceptanceToken: process.env.AI_MODEL_RELAY_VIDEO_ACCEPTANCE_TOKEN }, controller.signal).then(async report => {
+    acceptanceToken: process.env.AI_MODEL_RELAY_VIDEO_ACCEPTANCE_TOKEN }, controller.signal, { allocatorOom }).then(async report => {
     const json = JSON.stringify(report, null, 2) + '\n';
     if (output) await fs.writeFile(output, json, { flag: 'wx', mode: 0o600 });
     process.stdout.write(json);

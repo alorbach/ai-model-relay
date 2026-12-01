@@ -6,7 +6,9 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
-const { VIDEO_BARRIER_CASES, VIDEO_BARRIER_WORKER, VIDEO_BARRIER_TIMEOUT_MS, observeVideoBarrier } = require('./upscale-video-operator-acceptance');
+const { VIDEO_BARRIER_CASES, VIDEO_BARRIER_WORKER, VIDEO_BARRIER_TIMEOUT_MS, VIDEO_BARRIER_MARKER,
+  VIDEO_OOM_CASE, VIDEO_OOM_SPEC, VIDEO_OOM_WORKER, VIDEO_OOM_MARKER, VIDEO_OOM_EXIT_CODE,
+  observeVideoMarker } = require('./upscale-video-operator-acceptance');
 const EXPERIMENT_IMAGE = 'sha256:cbb9b88f23033f05a8160db466a79841983095bad98468ba4dbab9eabb06a330';
 const VERIFY_SCRIPT = require('./upscale-video-verifier');
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -35,7 +37,7 @@ function createUpscaleVideoSandbox(options = {}) {
     const timer = setTimeout(() => { expired = true; controller.abort(WORKER_DEADLINE); }, timeoutMs);
     return { signal: controller.signal, get expired() { return expired; }, close() { clearTimeout(timer); parent?.removeEventListener('abort', abort); } };
   }
-  function cli(args, { input, output, signal, duration = 10000, maxInputBytes = MAX_INPUT_BYTES, barrier } = {}) {
+  function cli(args, { input, output, signal, duration = 10000, maxInputBytes = MAX_INPUT_BYTES, barrier, onStderr } = {}) {
     return new Promise(resolve => {
       let child, timer, stopTimer, closed = false, done = false, awaiting = false, reason = '', bytes = 0, errors = 0, parts = [], transfer = Promise.resolve(), feed = Promise.resolve();
       let barrierTimer, barrierActive = false, barrierStop, exited = false;
@@ -46,12 +48,12 @@ function createUpscaleVideoSandbox(options = {}) {
           barrier.onPhase(false);
         }
       };
-      const observeStderr = barrier && observeVideoBarrier(barrier.nonce, () => {
+      const observeStderr = onStderr || (barrier && observeVideoMarker(VIDEO_BARRIER_MARKER, barrier.nonce, () => {
         if (reason || exited || closed || done) return;
         barrierActive = true;
         if (barrier.testCase === 'timeout-running') barrierTimer = setTimeout(() => stop('barrier_timeout'), VIDEO_BARRIER_TIMEOUT_MS);
         barrier.onPhase(true);
-      });
+      }));
       const settle = (code, confirmed) => {
         if (done) return; done = true; clearTimeout(timer); clearTimeout(stopTimer); signal?.removeEventListener('abort', abort);
         leaveBarrier();
@@ -85,7 +87,7 @@ function createUpscaleVideoSandbox(options = {}) {
           feed = pipeline(input, bound, child.stdin).catch(() => stop('input_error'));
         }
         if (output) {
-          const outputLimit = barrier ? 0 : MAX_OUTPUT_BYTES;
+          const outputLimit = barrier || onStderr ? 0 : MAX_OUTPUT_BYTES;
           const bound = new Transform({ transform(chunk, enc, cb) { bytes += chunk.length; cb(bytes > outputLimit ? new Error('output_limit') : null, chunk); } });
           transfer = pipeline(child.stdout, bound, output, { end: false }).catch(() => stop(bytes > outputLimit ? 'output_limit' : 'stream_error'));
         } else child.stdout.on('data', chunk => { bytes += chunk.length; if (bytes > 65536) stop('output_limit'); else parts.push(Buffer.from(chunk)); });
@@ -115,6 +117,11 @@ function createUpscaleVideoSandbox(options = {}) {
     const inventory = await cli(['container', 'ls', '--all', '--filter', `name=^/${name}$`, '--format', '{{.ID}}']);
     return inventory.ok && inventory.stdout.toString().trim() === '';
   }
+  async function exitedWith(name, signal, exitCode) {
+    const inspected = await cli(['container', 'inspect', '--format', '{{json .State}}', name], { signal });
+    let state; try { state = JSON.parse(inspected.stdout.toString()); } catch {}
+    return inspected.ok && state?.Running === false && state.Status === 'exited' && state.ExitCode === exitCode && state.OOMKilled === false;
+  }
   return {
     availability() { return { operational: false, execution_configured: configured() && !quarantined, content_verification_available: configured() && !quarantined, real_container_validated: false, quarantined, user_configured_host_mounts: false, nvidia_driver_injection: true, network: 'none_with_loopback', gpu_memory_isolated: false, max_input_bytes: MAX_INPUT_BYTES, max_output_bytes: MAX_OUTPUT_BYTES }; },
     async verifyVideo(payload, source, input, signal, sourceBytes) {
@@ -139,10 +146,8 @@ function createUpscaleVideoSandbox(options = {}) {
         const created = await create(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--runtime', 'runc', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--cpus', '2', '--memory', '3g', '--memory-swap', '3g', '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${MAX_OUTPUT_BYTES}:${MAX_OUTPUT_BYTES}`, '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777', '--env', 'NVIDIA_VISIBLE_DEVICES=void', '--entrypoint', '/usr/local/bin/python', image, '-c', VERIFY_SCRIPT, String(settings.scale)]);
         if (!created || lifetime.signal.aborted) throw new Error('create_failed');
         const execution = await cli(['container', 'start', '--attach', '--interactive', name], { input: framed, signal: lifetime.signal, duration: timeoutMs, maxInputBytes: MAX_INPUT_BYTES + MAX_OUTPUT_BYTES + 4 });
-        if (execution.ok && execution.stdout.toString().trim() === 'RELAY_UPSCALE_VIDEO_OK') {
-          const inspected = await cli(['container', 'inspect', '--format', '{{json .State}}', name], { signal: lifetime.signal });
-          let state; try { state = JSON.parse(inspected.stdout.toString()); } catch {}
-          if (inspected.ok && state?.Running === false && state.Status === 'exited' && state.ExitCode === 0 && state.OOMKilled === false) result = { success: true, content_verified: true, publication_approved: false, termination_confirmed: true };
+        if (execution.ok && execution.stdout.toString().trim() === 'RELAY_UPSCALE_VIDEO_OK' && await exitedWith(name, lifetime.signal, 0)) {
+          result = { success: true, content_verified: true, publication_approved: false, termination_confirmed: true };
         }
       } catch { /* Never publish parser diagnostics or filesystem information. */ }
       finally {
@@ -162,14 +167,20 @@ function createUpscaleVideoSandbox(options = {}) {
       if (occupied || session.signal?.aborted) { input?.destroy?.(); return failed(occupied ? 'upscale_busy' : 'upscale_cancelled'); }
       if (!input?.[Symbol.asyncIterator] || !output?.write) { input?.destroy?.(); return failed('upscale_stream_invalid'); }
       const barrier = session.videoBarrier;
-      if (barrier && (options.operatorVideoLifecycleAcceptance !== true || options.operatorFaultAcceptance !== true ||
-          !Object.hasOwn(VIDEO_BARRIER_CASES, barrier.testCase) || settings.scale !== VIDEO_BARRIER_CASES[barrier.testCase].scale ||
-          typeof barrier.onPhase !== 'function')) {
+      const allocatorOom = session.videoAllocatorOom === VIDEO_OOM_CASE;
+      const instrumented = barrier || allocatorOom;
+      if (instrumented && (options.operatorVideoLifecycleAcceptance !== true || options.operatorFaultAcceptance !== true ||
+          (barrier && (allocatorOom || !Object.hasOwn(VIDEO_BARRIER_CASES, barrier.testCase) ||
+            settings.scale !== VIDEO_BARRIER_CASES[barrier.testCase].scale || typeof barrier.onPhase !== 'function')) ||
+          (allocatorOom && settings.scale !== VIDEO_OOM_SPEC.scale))) {
         input.destroy?.();
         return failed('upscale_acceptance_case_invalid');
       }
-      const nonce = barrier ? crypto.randomBytes(16).toString('hex') : undefined;
-      const command = barrier ? ['-c', VIDEO_BARRIER_WORKER, String(settings.scale), nonce] : ['/opt/relay/experiment.py', String(settings.scale)];
+      const nonce = instrumented ? crypto.randomBytes(16).toString('hex') : undefined;
+      const command = instrumented ? ['-c', allocatorOom ? VIDEO_OOM_WORKER : VIDEO_BARRIER_WORKER, String(settings.scale), nonce]
+        : ['/opt/relay/experiment.py', String(settings.scale)];
+      let allocatorMarkerObserved = false;
+      const observeAllocatorOom = allocatorOom ? observeVideoMarker(VIDEO_OOM_MARKER, nonce, () => { allocatorMarkerObserved = true; }) : undefined;
       occupied = true;
       const name = `relay-upscale-${crypto.randomUUID()}`;
       const lifetime = deadline(session.signal);
@@ -179,17 +190,19 @@ function createUpscaleVideoSandbox(options = {}) {
         const created = await create(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', '--memory', '3g', '--memory-swap', '3g', '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${MAX_OUTPUT_BYTES}:${MAX_OUTPUT_BYTES}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777', '--env', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility', '--env', 'RELAY_UPSCALE_PROTOTYPE=offline-container-experiment', '--env', 'OMP_NUM_THREADS=2', '--env', 'OPENBLAS_NUM_THREADS=1', '--entrypoint', '/usr/local/bin/python', image, ...command]);
         if (!created || lifetime.signal.aborted) throw new Error('create_failed');
         const execution = await cli(['container', 'start', '--attach', '--interactive', name], { signal: lifetime.signal, input, output, duration: timeoutMs,
-          barrier: barrier && { ...barrier, nonce } });
+          barrier: barrier && { ...barrier, nonce }, onStderr: observeAllocatorOom });
         if (barrier) {
           const code = { barrier_timeout: 'upscale_timeout', cancelled: 'upscale_cancelled' }[execution.barrierStop];
           result = failed(code || 'upscale_acceptance_barrier_unverified');
           if (execution.barrierStop) result.barrier_stop = execution.barrierStop;
+        } else if (allocatorOom) {
+          const verified = allocatorMarkerObserved && !execution.reason && !execution.ok && execution.termination_confirmed === true &&
+            execution.bytes === 0 && await exitedWith(name, lifetime.signal, VIDEO_OOM_EXIT_CODE);
+          result = failed(verified ? 'upscale_cuda_allocator_oom' : 'upscale_acceptance_oom_unverified');
         } else if (!execution.ok) result = failed(`upscale_${execution.reason || 'failed'}`);
         else if (!execution.bytes) result = failed('upscale_output_empty');
         else {
-          const inspected = await cli(['container', 'inspect', '--format', '{{json .State}}', name], { signal: lifetime.signal });
-          let state; try { state = JSON.parse(inspected.stdout.toString()); } catch {}
-          result = inspected.ok && state?.Running === false && state.Status === 'exited' && state.ExitCode === 0 && state.OOMKilled === false ? { success: true, backend: 'cuda-realesrgan', mime_type: 'video/x-matroska', size_bytes: execution.bytes, termination_confirmed: true, content_verified: false, publication_approved: false } : failed('upscale_exit_unconfirmed');
+          result = await exitedWith(name, lifetime.signal, 0) ? { success: true, backend: 'cuda-realesrgan', mime_type: 'video/x-matroska', size_bytes: execution.bytes, termination_confirmed: true, content_verified: false, publication_approved: false } : failed('upscale_exit_unconfirmed');
         }
       } catch { result = failed('upscale_sandbox_failed'); }
       finally {

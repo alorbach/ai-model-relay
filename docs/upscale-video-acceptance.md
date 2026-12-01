@@ -283,6 +283,23 @@ The lifecycle cases use the pinned image and a wrapper that writes a
 nonce-bound marker after CUDA synchronization. The operator gate stays off
 by default, and the reports carry `serving_evidence: false`.
 
+The same operator configuration supports a separate bounded CUDA allocator
+OOM case followed by a verified 2× control:
+
+```powershell
+node scripts/upscale-video-fault-acceptance.js --allocator-oom 8765 C:\path\to\new-video-oom-report.json
+```
+
+After the synchronized forward, the test worker sets a 16 MiB process-local
+limit on the native PyTorch CUDA allocator and makes one 64 MiB CUDA allocation
+request. A pass requires the typed allocator exception, matching Docker exit
+state, confirmed cleanup, artifact absence and a successful recovery job.
+[PyTorch 2.5.1 allocator API](https://github.com/pytorch/pytorch/blob/v2.5.1/torch/cuda/memory.py)
+
+The allocator case is prepared and tested with Docker CLI doubles. Its CUDA
+run is pending. Host VRAM exhaustion, GPU contention and system memory limits
+remain separate acceptance gates.
+
 `node --test test/upscale-video-fault-acceptance.test.js` runs the cases over
 loopback HTTP with real shared storage and JobManager, using Docker CLI doubles.
 Those tests also cover disabled and unauthorized requests, missing or
