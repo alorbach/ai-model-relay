@@ -80,3 +80,34 @@ The Build39 Bridge recorded sufficient capacity after two checks, started the GP
 The Build40 Bridge recorded sufficient capacity and confirmed cleanup. Chromium reached the end of the pre-render check. Its expected flags were present, but CDP reported no usable renderer. Neither WebGL context could be created and the pixel readback was unavailable. The probe returned `hardware_unavailable` before bundling or rendering.
 
 Remotion accepts the native `egl` flag. Chromium's upstream Ozone headless factory allows EGLANGLE, so a flag change alone gives no basis to expect native EGL support in the packaged Chromium build. The separate Mesa EGL observation isolates the EGL/driver boundary without changing the existing Chromium configuration. [Remotion 4.0.547 browser source](https://raw.githubusercontent.com/remotion-dev/remotion/v4.0.547/packages/renderer/src/open-browser.ts), [Chromium headless factory](https://raw.githubusercontent.com/chromium/chromium/main/ui/ozone/platform/headless/headless_surface_factory.cc)
+
+## Queue-bound one-shot diagnosis on Build45
+
+On 2026-12-01 at 04:26:05 UTC, the installed Build45 Relay recorded
+`hardware_unavailable` for one D3D12 startup probe in its shared GPU queue.
+The reported probe duration was 22,638 ms and `termination_confirmed` was
+`true`. The capacity check was `sufficient` after one sample in 95 ms.
+Host exclusivity remained `unverified`.
+
+| Observation | Recorded categories |
+| --- | --- |
+| Mesa EGL | Stage `initialize`, outcome `error` |
+| Chromium | Stage `pre_render`, outcome `rejected`, browser check step `complete` |
+| CDP and WebGL contexts | CDP `unavailable`. WebGL and WebGL2 both `context_unavailable` |
+| Chromium feature status | WebGL `disabled`. WebGL2 `unavailable` |
+| Chromium flags and readback | Flags `expected`, readback `unavailable` |
+
+Build45 returned to normal mode with the one-shot probe disabled. The normal
+launch began at 04:26:41 UTC. The readiness receipt confirmed service readiness
+and verified the existing completed upload. It carried forward the same
+categorical probe result and recorded `public_serving_evidence_asserted: false`.
+The local log inspection found one matching probe event after the diagnostic
+launch and no later probe event after the normal launch.
+
+The protected receipt projects allowlisted categories from the local Relay
+log. The log remains writable by the Windows user running the Relay, and the
+launch-time and process checks support attribution within that trust boundary.
+A process with write access under the same account could fabricate those
+categories. The EGL failure's underlying cause remains unresolved. Remotion
+hardware acceptance remains unverified, and the probe recorded
+`publication_approved: false`.
