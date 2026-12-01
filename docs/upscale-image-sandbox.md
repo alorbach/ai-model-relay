@@ -399,8 +399,23 @@ and closes it during shutdown. Binary image POSTs to the shared `/jobs/upscale`
 path skip the video coordinator and reach the image handler; when its enforcement
 gate is off, they continue to the legacy image branch. JSON `Prefer:
 respond-async` requests stay with the video coordinator. This wiring is present
-in source; no deployed or active production instance is established by the
-isolated acceptances.
+in source; the isolated acceptances alone did not establish a deployed instance.
+
+## Build48 paired serving
+
+On 2026-12-01, the running Build48 Relay enabled the candidate sandbox gates
+for Real-ESRGAN x2plus and x4plus, DRCT classical x4, and HAT-S classical x4.
+One synthetic request per model passed through the normal paired image API and
+the shared GPU queue. Each returned a verified PNG and confirmed worker
+termination. The existing video-upscale serving capability remained operational.
+The queue, five stores, pairings and original upload witness were checked after
+the run; the protected session fence was closed after supervised verification.
+
+SwinIR classical x2, DRCT classical x2, HAT-S classical x2 and APISR anime x2
+remain open for candidate-sandbox migration and retain their existing routes.
+This result concerns the running instance and small synthetic fixtures; it does
+not establish automatic configuration after an unrelated restart, print-sized
+quality or GPU-memory isolation.
 
 **Routing security invariant:** the existing `upscaleRoutes.handle()` must own
 JSON `Prefer: respond-async` requests. Under the enforced image gate, binary

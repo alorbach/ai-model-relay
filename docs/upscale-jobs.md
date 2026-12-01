@@ -203,13 +203,14 @@ video contract above.
 
 The sandbox accepts one static PNG, JPEG, or WebP image per request, at most
 64 MiB, with at most 24 MiPixels and an 8192-pixel maximum source side. It
-accepts only Real-ESRGAN x2plus/x4plus at the matching native scale and its
+accepts the enabled model at its matching native scale and its
 `retain_native_x2`/`retain_native_x4` output policy. The crop is expressed in raw
 source coordinates; output is RGB8 PNG at exactly the selected scale, with no
 downsampling or inherited image metadata. Output is limited to
 64 MiPixels, 16384 pixels on either side, and 256 MiB. It uses fp16 and tile 128.
-Other image models and scales are rejected; the host runtime's SwinIR, DRCT,
-HAT-S, and APISR options are not exposed by this sandbox.
+The original sandbox image supports Real-ESRGAN x2plus/x4plus; the separately
+gated candidate image also supports the selected DRCT and HAT-S x4 profiles.
+Unselected models retain their existing routes.
 
 The image HTTP adapter uses the existing binary `POST /v1/relay/jobs/upscale`
 contract and returns the completed result in the HTTP response; it does not
@@ -231,7 +232,7 @@ does not release or cancel another coordinator's reservation. A successful job
 returns HTTP 200 with the existing result envelope and `gateway_completion`;
 there is no server-side estimate or print-quality guarantee.
 
-The default-disabled gate requires `AI_MODEL_RELAY_IMAGE_UPSCALE_ENFORCE_SANDBOX`
+The default-disabled original sandbox gate requires `AI_MODEL_RELAY_IMAGE_UPSCALE_ENFORCE_SANDBOX`
 and `AI_MODEL_RELAY_IMAGE_UPSCALE_ENABLED` to equal `1`, the configured and
 validated image IDs plus validated worker hash to match their compiled pins, and
 all four CUDA, integrity, owner-binding, and cancellation evidence flags described in
@@ -242,7 +243,17 @@ For gradual migration, the four individually selected candidate-image models
 listed in [configuration.md](configuration.md) also require their own CUDA and
 integrity evidence flags, in addition to the shared gates. Each selected model
 fails closed if its sandbox cannot be used; unselected models retain their
-existing route. Selecting a model does not itself run a probe or enable serving.
+existing route. A selected candidate model is claimed even when the original
+enforcement switch is off. Selecting a model does not itself run a probe or
+enable serving.
+
+On 2026-12-01, the running Build48 Relay enabled Real-ESRGAN x2plus/x4plus,
+DRCT classical x4 and HAT-S classical x4 for the candidate sandbox. A normal
+paired API smoke request passed for each, with verified output and confirmed
+termination; video-upscale serving remained operational. SwinIR classical x2,
+DRCT classical x2, HAT-S classical x2 and APISR anime x2 remain open for
+sandbox migration and retain their existing routes. These small fixtures do not
+establish print-sized quality or persistent configuration across restarts.
 
 Recorded evidence is limited to the pinned image and synthetic fixtures. The
 image sandbox acceptance passed x2/x4, crops, RGBA conversion, corrupt input,
