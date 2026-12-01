@@ -1,0 +1,104 @@
+test/upscale-video-fault-acceptance.test.js
+  s_a693de8e77e04c::t_1411c4ec933a3a 27,30,59-62,75,122,128,130-131,133-134,138-139,152-153,158,160-162,168,172-181
+  s_a693de8e77e04c::t_8e83242a486f55 1-26,28-29,31-58,63-74,76-121,123-127,129,132,135-137,140-151,154-157,159,163-167,169-171,182-198
+src/upscale-video-operator-acceptance.js
+  s_a693de8e77e04c::t_e97b6ddabf738a 9,15-19,29-30,49
+  s_a693de8e77e04c::t_bd39d82d2c5c7f 50
+src/upscale-image-sandbox.js
+  s_a693de8e77e04c::t_cb7d7b39a0ec6b 92-93
+  s_a693de8e77e04c::t_11fb35f2dd64e7 80,87,164,176,197
+  s_a693de8e77e04c::t_111fbc30c50c78 77,86,101,109,165-169,195-196,198
+  s_a693de8e77e04c::t_bfdb3ed255597a 10,21,72-73,106-108,110,113,147,150,163,175,192,218-222
+test/upscale-image-operator-e2e-routes.test.js
+  s_a693de8e77e04c::t_92419edab026d7 32,338,352,364,371,378,389,416,437,445,490
+  s_a693de8e77e04c::t_1601120fd75b96 93,390-399
+  s_a693de8e77e04c::t_11fb35f2dd64e7 417,447
+  s_a693de8e77e04c::t_68b0259b9a80b1 18-19,30,33,56-57,79-80,91-92,94,102-103,162,178
+  s_a693de8e77e04c::t_051566c8d19e42 69-70,448-464
+  s_a693de8e77e04c::t_9b9b4c5cd4d475 4,64-68,71,438-443,446,466-489,491-494
+  s_a693de8e77e04c::t_5ae258f1925459 444
+  s_a693de8e77e04c::t_4f9264aa13d0fd 331-337,339-351,353-363,365-370,372-377,379-388,400-415,418-436,465,495
+scripts/upscale-video-fault-acceptance.js
+  s_a693de8e77e04c::t_3cb2a99f2491fd 1-19,21-44,46-52,54-125,127-142,144-152,154-179,182-196,198-213,215-222
+  s_a693de8e77e04c::t_1e8fab158b58db 20,45,53,126,143,153,180-181,197,214
+sandbox/asr/whisper-evidence/Dockerfile
+  s_a693de8e77e04c::t_b4969a7c71ea43 1-8
+src/upscale-image-cancellation.js
+  s_a693de8e77e04c::t_7775c84e8001c4 1-9,11-23,25-28,31,40-47,49-59,61-65,67
+  s_a693de8e77e04c::t_10b09dd8efe766 10,24,29-30,32-39,60,66
+  s_a693de8e77e04c::t_3d33712b1d87cf 48
+scripts/upscale-image-cancellation-acceptance.js
+  s_a693de8e77e04c::t_8d20f6c0441cd6 83
+  s_a693de8e77e04c::t_f55f83ab7284e6 7,127,132-133,140
+  s_a693de8e77e04c::t_5151616f2adef8 10,30-31,58
+  s_a693de8e77e04c::t_2ea03717e93bff 1-6,8-9,11-29,32-57,59-79,82,84-87,89-92,94-126,128-131,134-139,141-147
+  s_a693de8e77e04c::t_92419edab026d7 80-81
+  s_a693de8e77e04c::t_11fb35f2dd64e7 88,93
+sandbox/asr/whisper-evidence/.dockerignore
+  s_a693de8e77e04c::t_ce4aa7e7e3d3c9 1-3
+test/sandbox-python.test.js
+  s_a693de8e77e04c::t_16298d94068f61 17
+src/asr-sandbox.js
+  s_a693de8e77e04c::t_f4db6c631f6763 11,63-64,67,74,105-109,143-191,213,217,220-225
+docs/upscale-image-sandbox.md
+  s_a693de8e77e04c::t_0b90fc54faa0d6 197-202,204-207,222-237
+  s_a693de8e77e04c::t_cd80b42f13ffda 8-11,33,169-195
+  s_a693de8e77e04c::t_425f273d718fac 82-83
+  s_a693de8e77e04c::t_6a0fbe551c25b0 139,253
+  s_a693de8e77e04c::t_1c4067b7363100 78-79
+  s_a693de8e77e04c::t_fe6c471a1ef105 215-221
+  s_a693de8e77e04c::t_707d06c1ef4475 196,203,208-214
+test/asr-legacy-operator-probe.test.js
+  s_a693de8e77e04c::t_18e8e06d5d022e 9,24,26,44-47,50,56-77,82-95
+  s_a693de8e77e04c::t_97c7a5ea103346 283-366
+sandbox/asr/whisper-evidence/test_instrument_workers.py
+  s_a693de8e77e04c::t_16298d94068f61 9,59-64
+  s_a693de8e77e04c::t_3493f996096cb5 1-8,10-58,65-94
+src/upscale-coordinator-routes.js
+  s_a693de8e77e04c::t_47eb5726bc2b84 11-12,27,44,95,182-185,217-221,274-275,279-282,293,305
+docs/asr-legacy-sandbox.md
+  s_a693de8e77e04c::t_ce4aa7e7e3d3c9 168-169,194-227,230-235
+docs/upscale-video-acceptance.md
+  s_a693de8e77e04c::t_e3a4a9d9e6b149 205,212-213,215-220,223
+  s_a693de8e77e04c::t_c37ded0eee983b 1,3-35,125,129,178-183
+  s_a693de8e77e04c::t_48c0f1c13fdc10 184-204,206,210-211,214,221-222,226-228
+  s_a693de8e77e04c::t_3cd3dbf7b7e072 124
+  s_a693de8e77e04c::t_b082baab382ab8 207-209,224-225
+src/upscale-image-routes.js
+  s_a693de8e77e04c::t_36ab005f51adf4 253
+  s_a693de8e77e04c::t_aa43f57be93f20 12,29-30,88,105,117-128,148,150,156,158,160,185-186,188,194-196,214-215,248-249,254
+  s_a693de8e77e04c::t_1db93954c23ccb 8,146-147,149,157,159,251
+  s_a693de8e77e04c::t_11fb35f2dd64e7 222-223,250,252
+src/asr-whisper-evidence.js
+  s_a693de8e77e04c::t_18e8e06d5d022e 36-37
+  s_a693de8e77e04c::t_8f969475629f12 1-35,38-41
+src/upscale-image-e2e.js
+  s_a693de8e77e04c::t_905482a9953960 5-6,19,34-39,42,44,52,54
+package.json
+  s_a693de8e77e04c::t_e44bf128f76884 13-14
+sandbox/asr/whisper-evidence/instrument-workers.py
+  s_a693de8e77e04c::t_b4969a7c71ea43 1-63
+src/asr-legacy-operator-probe.js
+  s_a693de8e77e04c::t_0ed5edb980286b 22-25,87-88,90-93,96,98-99,101-102,104,125-130,132-133,153-173,191
+  s_a693de8e77e04c::t_18e8e06d5d022e 94-95
+scripts/build44-upscale-acceptance.js
+  s_a693de8e77e04c::t_1a97518b9d39d7 265
+test/fixtures/upscale-video/truncated.mkv
+  s_a693de8e77e04c::t_603e9c8a26e9da 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "417e483a9fa34f2cb5b3fdf56df1b8ec8f382e2c",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
