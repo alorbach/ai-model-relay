@@ -1,0 +1,26 @@
+sandbox/asr/qwen-inference-evidence/cpu-overlay.receipt.json
+  s_a693de8e77e04c::t_288426a0505ce7 1-187
+test/asr-legacy-operator-probe.test.js
+  s_a693de8e77e04c::t_b3f83589f79ae4 18,357-358,365,369
+  s_a693de8e77e04c::t_a396ae7445e988 363
+docs/asr-legacy-sandbox.md
+  s_a693de8e77e04c::t_b3f83589f79ae4 400-404
+src/asr-qwen-evidence.js
+  s_a693de8e77e04c::t_b3f83589f79ae4 3,5-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b7d75ac15ce211e252b0557d6b008d701216dadf",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
