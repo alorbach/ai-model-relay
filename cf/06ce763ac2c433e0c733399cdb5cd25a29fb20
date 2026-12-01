@@ -1,0 +1,31 @@
+test/blender-partial-routes.test.js
+  s_a693de8e77e04c::t_dc8481f8a0c984 43-46,89-95
+sandbox/blender/stream-bootstrap.py
+  s_a693de8e77e04c::t_636e788ceef104 87-88,90,94-96
+  s_a693de8e77e04c::t_2b01a76c059def 10-19,84-86
+docs/render-blender-sandbox.md
+  s_a693de8e77e04c::t_84db842e9d44f6 25-29
+src/render-blender-sandbox.js
+  s_a693de8e77e04c::t_37c39c2e3ec5d0 141-177,192,218-225,271,286-288
+src/render-blender-routes.js
+  s_a693de8e77e04c::t_57c13894b6f882 98,239-244,268,290-291,293,303-306
+  s_a693de8e77e04c::t_508fcef9ed0194 223-224,266,292,296
+test/blender-stream-sandbox.test.js
+  s_a693de8e77e04c::t_acb1d6239014b8 11,24-31,43,46,55-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cf06ce763ac2c433e0c733399cdb5cd25a29fb20",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
