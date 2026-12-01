@@ -201,8 +201,8 @@ startup configuration. The mode accepts only the SHA-256-pinned synthetic
 1024 × 1024 RGB PNG with a full-image crop and Real-ESRGAN x4plus. It uses the
 same candidate Docker image and a distinct inline Python worker pinned to
 SHA-256 `437b02a10ee33b8dfab910bfc3ca46d4dce88eaf2cf2e3fe75641c89db955ff3`.
-The host supplies the exact worker source to `python -c`, so the new worker
-requires its own validation with the existing immutable Docker image.
+The host supplies the exact worker source to `python -c` inside the existing
+immutable Docker image. This pin is specific to the cancellation test.
 
 A forward hook emits a fixed marker after the first real model forward returns
 a CUDA tensor and `torch.cuda.synchronize` completes. The hook then holds the
@@ -230,11 +230,25 @@ job. A lost control pipe or a missed marker triggers ordinary cleanup of the
 client's request and an incomplete result. The sanitized result records cleanup
 separately and carries `serving_evidence: false`.
 
-The Build44 hardware run above used the original candidate worker and covered
-successful completion. Hardware cancellation evidence for the instrumented
-worker is pending. The CPU-only integration test exercises marker parsing,
-owner checks, queued and active cancellation and cleanup with simulated Docker
-output through the Relay HTTP handler and JobManager.
+#### Build45 supervised cancellation on 2026-12-01
+
+The Build45 operator session passed the fixed Real-ESRGAN x4plus cancellation
+case between 03:44:32 and 03:44:56 UTC. The owner observed the instrumented
+worker in `paused_after_first_cuda_forward`. The barrier-qualified cancel
+returned HTTP 200. The original submission returned HTTP 409, and the status
+route and matching shared JobManager entry recorded `cancelled`. The receipt
+confirmed that the attach CLI signal request was accepted and that worker
+termination was confirmed. The owner's artifact lookup returned HTTP 404.
+
+An incorrect token or Origin returned HTTP 403 on submission, status,
+cancellation and artifact requests. The public cancellation and artifact
+routes both returned HTTP 404. The protected session linked the image and video
+reports by SHA-256 and recorded `safe_to_stop: true` and
+`serving_evidence: false`. [Protected session client](../scripts/build45-upscale-failure-acceptance.js)
+
+The CPU-only integration test also exercises marker parsing, owner checks,
+queued and active cancellation and cleanup with simulated Docker output through
+the Relay HTTP handler and JobManager.
 
 ```powershell
 node test/upscale-image-operator-e2e-routes.test.js

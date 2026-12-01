@@ -13,6 +13,17 @@ const MAX_INPUT_BYTES = 20 * 1024 ** 2;
 const MAX_OUTPUT_BYTES = 8 * 1024 ** 2;
 const MAX_DURATION_SECONDS = 600;
 const MAX_LEGACY_SETTINGS_BYTES = 256 * 1024;
+// Reserved exit statuses emitted by the offline, source-verified Qwen operator overlay.
+const QWEN_DIAGNOSTIC_CODES = Object.freeze({
+  20: 'asr_qwen_audio_decode_failed',
+  21: 'asr_qwen_cuda_initialization_failed',
+  22: 'asr_qwen_runtime_import_failed',
+  23: 'asr_qwen_model_load_failed',
+  24: 'asr_qwen_audio_preparation_failed',
+  25: 'asr_qwen_inference_failed',
+  26: 'asr_qwen_result_failed',
+  27: 'asr_qwen_cuda_out_of_memory',
+});
 const failed = (code, confirmed = true) => ({ success: false, code, termination_confirmed: confirmed });
 
 // A separate contract for the existing base64 API. Model paths and provider are
@@ -60,6 +71,7 @@ function createAsrSandbox(options = {}) {
   const platform = options.platform || process.platform, spawnProcess = options.spawn || spawn;
   const timeoutMs = options.timeoutMs ?? 900000;
   const stopGraceMs = 1000;
+  const operatorDiagnostics = options.legacyContract === true && options.operatorProbe === true && options.verifyRemoval === true;
   const collectWhisperEvidence = options.legacyContract === true && options.operatorProbe === true &&
     options.verifyRemoval === true && typeof options.onWhisperDecode === 'function';
   let occupied = false, quarantined = false;
@@ -141,7 +153,7 @@ function createAsrSandbox(options = {}) {
     return result;
   }
 
-  async function inspectEvidenceContainer(id, signal) {
+  async function inspectExactContainer(id, signal) {
     const format = '{"id":{{json .Id}},"image":{{json .Image}},"state":{{json .State}}}';
     const inspected = await cli(['container', 'inspect', '--format', format, id], { signal, duration: 2000 });
     if (!inspected.ok) return null;
@@ -151,8 +163,19 @@ function createAsrSandbox(options = {}) {
     } catch { return null; }
   }
 
+  async function classifyOperatorExit(id, execution, signal) {
+    if (!operatorDiagnostics || execution.reason || execution.termination_confirmed !== true || signal?.aborted) return null;
+    const state = await inspectExactContainer(id, signal);
+    if (state?.Running !== false || state.Status !== 'exited' || state.Error !== '' ||
+      !Number.isInteger(state.ExitCode) || state.ExitCode !== execution.code || state.ExitCode === 0) return null;
+    if (state.OOMKilled === true) return 'asr_container_out_of_memory';
+    if (state.OOMKilled !== false) return null;
+    const qwenCode = options.qwenDiagnostic === true ? QWEN_DIAGNOSTIC_CODES[state.ExitCode] : null;
+    return qwenCode || 'asr_worker_exit_failed';
+  }
+
   async function startWhisperEvidence(id, token, io) {
-    const initial = await inspectEvidenceContainer(id, io.signal);
+    const initial = await inspectExactContainer(id, io.signal);
     if (io.signal?.aborted) return { reason: 'cancelled' };
     if (initial?.Running !== false || initial.Status !== 'created') return { reason: 'evidence_image_unconfirmed' };
 
@@ -182,7 +205,7 @@ function createAsrSandbox(options = {}) {
       execution.reason || execution.code !== 137 || execution.stdout.length !== 0 || !progress.verify()) {
       return { reason: io.signal?.aborted ? 'cancelled' : (execution.reason || 'inference_progress_unconfirmed') };
     }
-    const exited = await inspectEvidenceContainer(id);
+    const exited = await inspectExactContainer(id);
     return {
       reason: 'cancelled',
       whisperEvidence: exited?.Running === false && exited.Status === 'exited' &&
@@ -217,10 +240,12 @@ function createAsrSandbox(options = {}) {
         if (evidenceToken) settingsEnv.push('--env', `${TOKEN_ENV}=${evidenceToken}`);
         const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', '2', ...cpuShares, '--memory', memory, '--memory-swap', memory, '--pids-limit', '64', '--ulimit', 'core=0', '--ulimit', `fsize=${MAX_INPUT_BYTES}:${MAX_INPUT_BYTES}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777', '--env', 'NVIDIA_DRIVER_CAPABILITIES=compute,utility', '--env', 'HF_HUB_OFFLINE=1', '--env', 'TRANSFORMERS_OFFLINE=1', '--env', 'OMP_NUM_THREADS=2', '--env', 'HOME=/tmp', ...settingsEnv, '--entrypoint', '/usr/bin/python3', image, options.legacyContract === true ? '/opt/relay/legacy_asr.py' : '/opt/relay/asr.py'], { signal: session.signal });
         if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString())) throw new Error('create_failed');
+        const id = created.stdout.toString().trim();
         const io = { signal: session.signal, input, prefix, duration: timeoutMs, limit: MAX_OUTPUT_BYTES };
-        const execution = evidenceToken ? await startWhisperEvidence(created.stdout.toString().trim(), evidenceToken, io) : await start(name, io);
+        const execution = evidenceToken ? await startWhisperEvidence(id, evidenceToken, io) : await start(name, io);
         if (!execution.ok) {
-          result = failed(`asr_${execution.reason || 'failed'}`);
+          const diagnostic = await classifyOperatorExit(id, execution, session.signal);
+          result = failed(diagnostic || `asr_${execution.reason || 'failed'}`);
           if (execution.whisperEvidence === true) result.whisper_inference_interrupted = true;
         }
         else {
@@ -245,4 +270,4 @@ function createAsrSandbox(options = {}) {
     },
   };
 }
-module.exports = { createAsrSandbox, validateAsrSettings, validateLegacyAsrSettings, parseResult, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, MAX_DURATION_SECONDS, MAX_LEGACY_SETTINGS_BYTES };
+module.exports = { createAsrSandbox, validateAsrSettings, validateLegacyAsrSettings, parseResult, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, MAX_DURATION_SECONDS, MAX_LEGACY_SETTINGS_BYTES, QWEN_DIAGNOSTIC_CODES };

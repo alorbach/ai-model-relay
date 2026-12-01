@@ -1,0 +1,245 @@
+{
+  "verified_at_utc": "2026-12-01T03:54:49.926Z",
+  "build_source_sha256": {
+    "Dockerfile": "e85b0f6ed691be91edff9f2dae7dc02e1119f256e64b32a001da9fabda658691",
+    ".dockerignore": "c414a494c53d43985cf80eaefcccd30d2e90eb6efbf791e143743404b7ddbf58",
+    "instrument-workers.py": "859ed69fdc949607c58f0c571000da1b736f9565c1b26410df41bda109828170"
+  },
+  "parent_receipt_sha256": {
+    "image.receipt.json": "8793283a9764ddd6c3ffc2c0ab2749c6403e5294c24a0bf41400b4a31244bac3",
+    "image-17b.receipt.json": "6c077c2a145182094886e212b2d9d0860f9840307b00874a9c63fe927d7e2b09"
+  },
+  "parent_worker_lock_sha256": "2b92a78e23e7c6f3eaf1b61be02d9e371e2028082b478966a435c0c6af5a8a67",
+  "overlay_worker_lock_sha256": "de8ad418729e4c5ae5366e92f4cdc80b3a2988653deb914cb723967291bb4550",
+  "overlay_worker_sha256": {
+    "legacy_asr.py": "a26de836792746dad6c956b2305e6284197ff430f57156428124f8ca5dd21436",
+    "asr-qwen-runner.py": "eee46f4bb1664af585a132a084b6a6b337ae5b43096651551a4e8a74ff26357f"
+  },
+  "cpu_verifier_source_sha256": "de0af918b29410ca8db83cfbbf413e2fd8c00cf78dbf577df14d819da80a58b7",
+  "cpu_smoke_source_sha256": "4a86be092ef5692fdf90e1cf53e13597cbd5586e2644c64a1d8fa9d4adb726c4",
+  "cpu_script_sha256": "faa533f7e347dcad92a0bdce1b6551d6be9343a5053f1094cdaafbd5a4de16ee",
+  "cpu_harness_sha256": "a73937f3a467be50cdd69b68f3b6d1586fd7161ac0a4b34b9a87b9ad0934cfcb",
+  "build_harness_sha256": "827722d6b617c42426ab1a618f2565dd044de01590f2f26475dda2a0a22bef68",
+  "input_line_endings": "LF",
+  "build": {
+    "platform": "linux/amd64",
+    "builder": "docker_legacy",
+    "network": "none",
+    "pull": false
+  },
+  "verification": {
+    "runtime": "runc",
+    "network": "none",
+    "host_mounts": false,
+    "read_only_root": true
+  },
+  "images": [
+    {
+      "model_id": "qwen3-asr-0.6b",
+      "image_id": "sha256:2cdeac43eecb955832213c73200410fac504743588aba5e591defc590f5db842",
+      "tag": "relay-asr-qwen-diagnostics:qwen3-asr-0.6b-a13a54a3d99a453ca5538a490c87f257",
+      "parent_image_id": "sha256:dc74aa05d145c8b91dae19eb99ff26456ba3b34e89eda32ff01239d28a1b66b5",
+      "parent_tag": "relay-asr-legacy:qwen-asr-06b-locked-20261130",
+      "inherited_layers": [
+        "sha256:9eb9a78eeb101ab215acf43ffb2a709d5fca9ca2a22178564c7ee5cc30774c60",
+        "sha256:f3098f2e4408e57b4f0787f1e18511cd06ddecfad252a0f51f478088fe0052df",
+        "sha256:da331f07f3e9fb1214ced70513485eefe47e1d0a647b4af8fa5afb176b40b2a7",
+        "sha256:f108605b29eebcf199a536318658e173a8b1eb01172bdef33740acc5e50ee9ef",
+        "sha256:b6024dd3821efbc5721ea803f6867e155911ddd5f53e0416c6efd0d9086c1bd4",
+        "sha256:1d4f567069f30d4d411359d1aad8b386642597b322a20ecd4c8bee68aa87faeb",
+        "sha256:c0677e57a483cf19766ff4c42b44cdc89915bdb47caa202acc706144a3397adc",
+        "sha256:cce9c55b7d9f8e0cf6c4430e55c102fda45335fad6a687323ab8a5b093114164",
+        "sha256:4f00df16d21dc0d43e30c671412d2f0bea5cc2f0ca143fc247c4d850eafae311",
+        "sha256:a5f719b10b7d3d554f2cd98c7575f7e581de314dfbed79a8bdd74cfd543ab62a",
+        "sha256:a86dbe6109739bfdb3e13b90aa12d5dab3cfad69d6f3484e23fb7f505e8fb02a",
+        "sha256:4d89fee2666e2bfdcf0c8f3d0da9c983ab88cb78cb7bd40e0c1d708aa5e14eb8",
+        "sha256:934a37f3c700a83741c76ae2ccd813cd060289b4bbbb16701fe6272fb786015d"
+      ],
+      "overlay_layers": [
+        "sha256:d9255350652e46f5b03e1b2e50c3d514580a727bcf831c8f9451db46921c2f73",
+        "sha256:daf8c0c8c66e6ba2b361cc83e15d9fe2f59fafcfbb570692a4227a104d402abc"
+      ],
+      "added_bytes": 20023,
+      "memory_limit_gib": 6,
+      "build_config_verified": true,
+      "parent_tag_rechecked": true,
+      "invalid_media_exit_verified": 20,
+      "cpu": {
+        "success": true,
+        "provider": "qwen-asr",
+        "device": "cpu",
+        "dtype": "bfloat16",
+        "cpu_model_loaded": true,
+        "repository": "Qwen/Qwen3-ASR-0.6B",
+        "revision": "5eb144179a02acc5e5ba31e748d22b0cf3e303b0",
+        "model_lock_sha256": "f8182c0bc05342a42d93c8a4bd29e748392a457bc91cf73c512e3e83b1a700ae",
+        "model_file_modes": [
+          "0555"
+        ],
+        "model_owner_uid": 0,
+        "model_directory_mode": "0555",
+        "model_directory_owner_uid": 0,
+        "runtime_uid": 10001,
+        "model_sha256_verified": true,
+        "worker_sha256_verified": true,
+        "gpu_devices_present": false,
+        "ffmpeg_decode_verified": true,
+        "stream_settings_verified": true,
+        "gpu_tested": false,
+        "inference_tested": false,
+        "runtime_evidence_granted": false,
+        "runtime_versions": {
+          "torch": "2.5.1",
+          "numpy": "1.26.4",
+          "qwen-asr": "0.0.6",
+          "transformers": "4.57.6"
+        },
+        "models_loaded": 2,
+        "termination_confirmed": true,
+        "container_removed": true,
+        "cli_close_confirmed": true,
+        "removal_command_succeeded": true
+      }
+    },
+    {
+      "model_id": "qwen3-forced-aligner-0.6b",
+      "image_id": "sha256:f26a529768dcdd8caeebe5ff16d792913104c8c548e64eb4d1bea529b9fec954",
+      "tag": "relay-asr-qwen-diagnostics:qwen3-forced-aligner-0.6b-63358f951d854491965345a47a310699",
+      "parent_image_id": "sha256:0bd3cf33440c0f6685ebc276976be6271e78555aa880ff52c6e595b2f151267e",
+      "parent_tag": "relay-asr-legacy:qwen-aligner-06b-locked-20261130",
+      "inherited_layers": [
+        "sha256:9eb9a78eeb101ab215acf43ffb2a709d5fca9ca2a22178564c7ee5cc30774c60",
+        "sha256:f3098f2e4408e57b4f0787f1e18511cd06ddecfad252a0f51f478088fe0052df",
+        "sha256:da331f07f3e9fb1214ced70513485eefe47e1d0a647b4af8fa5afb176b40b2a7",
+        "sha256:f108605b29eebcf199a536318658e173a8b1eb01172bdef33740acc5e50ee9ef",
+        "sha256:b6024dd3821efbc5721ea803f6867e155911ddd5f53e0416c6efd0d9086c1bd4",
+        "sha256:1d4f567069f30d4d411359d1aad8b386642597b322a20ecd4c8bee68aa87faeb",
+        "sha256:c0677e57a483cf19766ff4c42b44cdc89915bdb47caa202acc706144a3397adc",
+        "sha256:cce9c55b7d9f8e0cf6c4430e55c102fda45335fad6a687323ab8a5b093114164",
+        "sha256:4f00df16d21dc0d43e30c671412d2f0bea5cc2f0ca143fc247c4d850eafae311",
+        "sha256:a5f719b10b7d3d554f2cd98c7575f7e581de314dfbed79a8bdd74cfd543ab62a",
+        "sha256:a86dbe6109739bfdb3e13b90aa12d5dab3cfad69d6f3484e23fb7f505e8fb02a",
+        "sha256:4d89fee2666e2bfdcf0c8f3d0da9c983ab88cb78cb7bd40e0c1d708aa5e14eb8",
+        "sha256:52741826f578cbee7c4eb914db416b176284f5672062f99d0ccca710eaf1587c"
+      ],
+      "overlay_layers": [
+        "sha256:20017dd0ae424bffc09f84dd3c365950fa5de718e79b5efc22ec5825e729b9e8",
+        "sha256:5528a4b31bac1d63692cd847946eddab232d199385c781066470826680803608"
+      ],
+      "added_bytes": 20023,
+      "memory_limit_gib": 4,
+      "build_config_verified": true,
+      "parent_tag_rechecked": true,
+      "invalid_media_exit_verified": 20,
+      "cpu": {
+        "success": true,
+        "provider": "qwen-aligner",
+        "device": "cpu",
+        "dtype": "bfloat16",
+        "cpu_model_loaded": true,
+        "repository": "Qwen/Qwen3-ForcedAligner-0.6B",
+        "revision": "c7cbfc2048c462b0d63a45797104fc9db3ad62b7",
+        "model_lock_sha256": "f8182c0bc05342a42d93c8a4bd29e748392a457bc91cf73c512e3e83b1a700ae",
+        "model_file_modes": [
+          "0555"
+        ],
+        "model_owner_uid": 0,
+        "model_directory_mode": "0555",
+        "model_directory_owner_uid": 0,
+        "runtime_uid": 10001,
+        "model_sha256_verified": true,
+        "worker_sha256_verified": true,
+        "gpu_devices_present": false,
+        "ffmpeg_decode_verified": true,
+        "stream_settings_verified": true,
+        "gpu_tested": false,
+        "inference_tested": false,
+        "runtime_evidence_granted": false,
+        "runtime_versions": {
+          "torch": "2.5.1",
+          "numpy": "1.26.4",
+          "qwen-asr": "0.0.6",
+          "transformers": "4.57.6"
+        },
+        "models_loaded": 1,
+        "termination_confirmed": true,
+        "container_removed": true,
+        "cli_close_confirmed": true,
+        "removal_command_succeeded": true
+      }
+    },
+    {
+      "model_id": "qwen3-asr-1.7b",
+      "image_id": "sha256:a8ecb1fd820f2f40222bed82ac4e444ee4831caa7f729b713b747a93601cd69b",
+      "tag": "relay-asr-qwen-diagnostics:qwen3-asr-1.7b-f0327ded8aeb4fc3b8071a0c97d0fd19",
+      "parent_image_id": "sha256:43f1a99b518d12f142a29d8bfd1c0a50ec01d2e512614d36e85440eff6e9822d",
+      "parent_tag": "relay-asr-legacy:qwen-asr-17b-locked-20261130",
+      "inherited_layers": [
+        "sha256:9eb9a78eeb101ab215acf43ffb2a709d5fca9ca2a22178564c7ee5cc30774c60",
+        "sha256:f3098f2e4408e57b4f0787f1e18511cd06ddecfad252a0f51f478088fe0052df",
+        "sha256:da331f07f3e9fb1214ced70513485eefe47e1d0a647b4af8fa5afb176b40b2a7",
+        "sha256:f108605b29eebcf199a536318658e173a8b1eb01172bdef33740acc5e50ee9ef",
+        "sha256:b6024dd3821efbc5721ea803f6867e155911ddd5f53e0416c6efd0d9086c1bd4",
+        "sha256:1d4f567069f30d4d411359d1aad8b386642597b322a20ecd4c8bee68aa87faeb",
+        "sha256:c0677e57a483cf19766ff4c42b44cdc89915bdb47caa202acc706144a3397adc",
+        "sha256:cce9c55b7d9f8e0cf6c4430e55c102fda45335fad6a687323ab8a5b093114164",
+        "sha256:4f00df16d21dc0d43e30c671412d2f0bea5cc2f0ca143fc247c4d850eafae311",
+        "sha256:a5f719b10b7d3d554f2cd98c7575f7e581de314dfbed79a8bdd74cfd543ab62a",
+        "sha256:a86dbe6109739bfdb3e13b90aa12d5dab3cfad69d6f3484e23fb7f505e8fb02a",
+        "sha256:4d89fee2666e2bfdcf0c8f3d0da9c983ab88cb78cb7bd40e0c1d708aa5e14eb8",
+        "sha256:52741826f578cbee7c4eb914db416b176284f5672062f99d0ccca710eaf1587c",
+        "sha256:6bc098f97d6e32f91a06a37653f74f01bc16d7d8822c0a94f4aa751cc7565821",
+        "sha256:3a80e70da08a59eef45de84c72f93718c9de852ff53f7d9f72bbe34d988b5f51"
+      ],
+      "overlay_layers": [
+        "sha256:25a34b327217c4903b5874cdf6c8734cc87883bdf0cd2c82612eacd153140041",
+        "sha256:746b2c5239ddae9ab9368824f5d448363b2717d23bb7594352e19f1a8d38d013"
+      ],
+      "added_bytes": 20023,
+      "memory_limit_gib": 8,
+      "build_config_verified": true,
+      "parent_tag_rechecked": true,
+      "invalid_media_exit_verified": 20,
+      "cpu": {
+        "success": true,
+        "provider": "qwen-asr",
+        "device": "cpu",
+        "dtype": "bfloat16",
+        "cpu_model_loaded": true,
+        "repository": "Qwen/Qwen3-ASR-1.7B",
+        "revision": "7278e1e70fe206f11671096ffdd38061171dd6e5",
+        "model_lock_sha256": "7fa180e4fec490647a26f092694c1479e938437181f99e81ab1f738e54ac148c",
+        "model_file_modes": [
+          "0555"
+        ],
+        "model_owner_uid": 0,
+        "model_directory_mode": "0555",
+        "model_directory_owner_uid": 0,
+        "runtime_uid": 10001,
+        "model_sha256_verified": true,
+        "worker_sha256_verified": true,
+        "gpu_devices_present": false,
+        "ffmpeg_decode_verified": true,
+        "stream_settings_verified": true,
+        "gpu_tested": false,
+        "inference_tested": false,
+        "runtime_evidence_granted": false,
+        "runtime_versions": {
+          "torch": "2.5.1",
+          "numpy": "1.26.4",
+          "qwen-asr": "0.0.6",
+          "transformers": "4.57.6"
+        },
+        "models_loaded": 2,
+        "termination_confirmed": true,
+        "container_removed": true,
+        "cli_close_confirmed": true,
+        "removal_command_succeeded": true
+      }
+    }
+  ],
+  "gpu_tested": false,
+  "inference_tested": false,
+  "runtime_evidence_granted": false,
+  "activation_approved": false
+}

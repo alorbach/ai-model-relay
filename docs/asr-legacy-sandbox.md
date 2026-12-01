@@ -176,11 +176,64 @@ carry categories only. The probe keeps raw transcripts, words, worker messages
 and stack traces out of its receipts. The exact normalized comparison remains
 part of the fixture.
 
+A startup probe can distinguish `asr_worker_exit_failed` from
+`asr_container_out_of_memory` when Docker independently confirms the exact
+container ID, image ID, matching nonzero exit status and OOM state. For a CLI
+failure, timeout, cancellation or unverifiable Docker state, the receipt keeps
+the existing generic category. The worker must still confirm removal before
+the queue releases its GPU reservation.
+
 The legacy API gate still requires separate acceptance. German speech accuracy
 and sustained long-audio inference also require separate tests. This change
 contains no real CUDA probe result or legacy HTTP acceptance evidence. The
 prior Tiny upload coordinator experiment is documented in
 [`asr-coordinator-e2e.md`](asr-coordinator-e2e.md).
+
+### Qwen ASR and ForcedAligner failure stages
+
+The operator-only [Qwen diagnostics overlay](../sandbox/asr/qwen-diagnostics/Dockerfile)
+checks the exact parent worker source hashes and provider manifest before
+adding fixed exits. The top-level worker passes through the recognized Qwen
+runner exits and discards the runner's stderr. The Relay classifies these
+exits only for a reviewed child image with the matching pinned parent.
+
+| Exit status | Receipt category |
+|---|---|
+| 20 | `asr_qwen_audio_decode_failed` |
+| 21 | `asr_qwen_cuda_initialization_failed` |
+| 22 | `asr_qwen_runtime_import_failed` |
+| 23 | `asr_qwen_model_load_failed` |
+| 24 | `asr_qwen_audio_preparation_failed` |
+| 25 | `asr_qwen_inference_failed` |
+| 26 | `asr_qwen_result_failed` |
+| 27 | `asr_qwen_cuda_out_of_memory` |
+
+Run `node sandbox/asr/qwen-diagnostics/build-and-verify-cpu.js` from the
+repository root to reproduce the offline build and CPU smoke using the local
+images in the Qwen provisioning receipts. The harness requires `runc` and
+uses the local Docker CLI. Set `ASR_PROVISION_DOCKER` to an absolute executable
+path if needed. The harness normalizes the build context to LF, checks each
+parent tag against its immutable ID before and after the build, and checks
+the parent layer prefix and inherited runtime configuration. It creates
+unique local child tags and prints the receipt after all three tests pass.
+
+The [CPU overlay receipt](../sandbox/asr/qwen-diagnostics/cpu-overlay.receipt.json)
+identifies the verified children for Qwen ASR 0.6B, ForcedAligner 0.6B and Qwen
+ASR 1.7B. All three passed source hash, model inventory, model load, framed
+settings and FFmpeg decode checks in CPU-only containers. The actual legacy
+entrypoint returned exit 20 for invalid synthetic media. The verifier
+confirmed each container's removal and every CLI client's closure. The
+receipt records the pinned input hashes and ordered layers. Image IDs may
+vary on rebuilds because Docker image metadata includes build timestamps.
+
+Adding a reviewed child to `QWEN_DIAGNOSTIC_IMAGES` in
+`src/asr-legacy-operator-probe.js` would select it for its next supervised
+CUDA probe through the shared Relay queue. That map remains empty. CUDA
+inference, error categories that require CUDA, cancellation during inference
+and legacy HTTP admission still need separate evidence.
+
+Run the overlay unit tests with
+`python -B sandbox/asr/qwen-diagnostics/test_instrument_workers.py`.
 
 ### Cancellation during Whisper inference
 

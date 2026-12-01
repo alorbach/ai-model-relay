@@ -21,7 +21,7 @@ const transcript = {
 	segments: [{ text: REFERENCE, start: 0, end: 3 }],
 };
 
-function mockDocker({ first = transcript, cancelRemovalFails = false, finishesBeforeCancel = false, evidence = {} } = {}) {
+function mockDocker({ first = transcript, firstExit, cancelRemovalFails = false, finishesBeforeCancel = false, evidence = {} } = {}) {
 	const containers = new Map(), calls = [], settings = [];
 	const id = 'a'.repeat(64);
 	let created = 0;
@@ -47,12 +47,18 @@ function mockDocker({ first = transcript, cancelRemovalFails = false, finishesBe
 				finish(id);
 				return;
 			}
-			const name = args.at(-1), container = name === id ? [...containers.values()].find(c => c.token) : containers.get(name);
+			const name = args.at(-1), container = name === id ? [...containers.values()][0] : containers.get(name);
 			if (verb === 'start') {
 				container.running = container.index === 1 || !finishesBeforeCancel;
 				if (container.index === 1) {
 					child.stdin.once('data', frame => settings.push(JSON.parse(frame.subarray(4, 4 + frame.readUInt32BE()))));
-					child.stdin.once('finish', () => { container.running = false; finish(JSON.stringify(first)); });
+					child.stdin.once('finish', () => {
+						container.running = false;
+						container.status = 'exited';
+						container.exitCode = firstExit?.code ?? 0;
+						if (firstExit) child.stderr.write('private worker diagnostics');
+						finish(firstExit ? undefined : JSON.stringify(first), container.exitCode);
+					});
 				} else if (container.token) {
 					assert.equal(name, id);
 					const prefix = `relay-asr-whisper-v1 ${container.token} `;
@@ -80,10 +86,11 @@ function mockDocker({ first = transcript, cancelRemovalFails = false, finishesBe
 				}
 			} else if (verb === 'inspect') {
 				if (name === id) {
-					finish(JSON.stringify({ id: evidence.badId ? 'b'.repeat(64) : id,
-						image: evidence.wrongImage ? whisper.image_id : container.image,
-						state: { Running: container.running, Status: container.status, ExitCode: container.exitCode || 0,
-							OOMKilled: evidence.oom === true, Error: '' } }));
+					const failure = container.index === 1 ? firstExit : undefined;
+					finish(JSON.stringify({ id: evidence.badId || failure?.badId ? 'b'.repeat(64) : id,
+						image: evidence.wrongImage || failure?.wrongImage ? whisper.image_id : container.image,
+						state: { Running: container.running, Status: container.status, ExitCode: failure?.stateCode ?? container.exitCode ?? 0,
+							OOMKilled: evidence.oom === true || failure?.oom === true, Error: failure?.daemonError ?? '' } }));
 				} else {
 					finish(JSON.stringify({ Running: container.running, Status: container.running ? 'running' : 'exited', ExitCode: 0, OOMKilled: false }));
 				}
@@ -242,6 +249,48 @@ test('operator receipts classify failures without copying worker output', async 
 		assert.equal(runs, 1);
 		assert.ok(!JSON.stringify(status).includes(privateValue));
 		assert.ok(!JSON.stringify(status).includes(REFERENCE));
+	}
+});
+
+test('operator receipts distinguish verified worker and Docker OOM exits without raw errors', async () => {
+	for (const [firstExit, code] of [
+		[{ code: 1 }, 'asr_worker_exit_failed'],
+		[{ code: 137, oom: true }, 'asr_container_out_of_memory'],
+		[{ code: 23 }, 'asr_worker_exit_failed'],
+		[{ code: 1, stateCode: 23 }, 'asr_failed'],
+		[{ code: 1, wrongImage: true }, 'asr_failed'],
+		[{ code: 1, badId: true }, 'asr_failed'],
+		[{ code: 1, daemonError: 'private daemon diagnostics' }, 'asr_failed'],
+	]) {
+		const manager = new JobManager(), docker = mockDocker({ firstExit });
+		const receipt = await testProbe(manager, docker.createWorker, 'qwen3-asr-0.6b').start();
+		assert.equal(receipt.outcome, 'inference_failed');
+		assert.equal(receipt.sandbox_code, code);
+		assert.equal(receipt.termination_confirmed, true);
+		assert.ok(!JSON.stringify(receipt).includes('private'));
+		assert.deepEqual(docker.calls.map(args => args[3]), ['create', 'start', 'inspect', 'rm', 'ls']);
+		assert.equal(docker.containers.size, 0);
+	}
+});
+
+test('only a Qwen diagnostic child with the correct pinned parent enables stage exits', async () => {
+	const modelId = 'qwen3-forced-aligner-0.6b';
+	const parent = qwen.images.find(image => image.provider === 'qwen-aligner').image_id;
+	const child = 'sha256:' + '7'.repeat(64);
+	for (const [parentId, imageId, code] of [
+		[parent, child, 'asr_qwen_model_load_failed'],
+		[whisper.image_id, parent, 'asr_worker_exit_failed'],
+	]) {
+		const docker = mockDocker({ firstExit: { code: 23 } });
+		const probe = createStartupAsrProbe({ jobManager: new JobManager(), createWorker: docker.createWorker,
+			modelId, dockerExecutable: process.execPath, gpuPreflight: async () => null,
+			qwenDiagnosticImages: { [modelId]: { parent_image_id: parentId, image_id: child } } });
+		const receipt = await probe.start();
+		assert.equal(receipt.image_id, imageId);
+		assert.equal(receipt.parent_image_id, imageId === child ? parent : undefined);
+		assert.equal(receipt.sandbox_code, code);
+		assert.equal(receipt.activation_approved, false);
+		assert.equal(docker.containers.size, 0);
 	}
 });
 
