@@ -1,0 +1,42 @@
+scripts/upscale-video-fault-acceptance.js
+  s_a693de8e77e04c::t_6ddb03afced8fb 12
+  s_a693de8e77e04c::t_14f938a2031c66 210-218
+  s_a693de8e77e04c::t_e92f89fc2c85c7 8,10-11,20-21,25,34-35,41,43,57,65,90-95,146-163,180-188,244,255,276-322,328-332,338
+src/upscale-video-sandbox.js
+  s_a693de8e77e04c::t_1cce75775f82e9 38,42-49,51-54,57,59,67,69-70,74-76,88-90,92-96,98,164-172,179,181-183,186-187
+  s_a693de8e77e04c::t_3fc49568066022 15,35,41,50,68,80,97,199
+  s_a693de8e77e04c::t_bd24aeecb6a448 184-185
+  s_a693de8e77e04c::t_8c62535852e1ee 9
+src/upscale-video-operator-acceptance.js
+  s_a693de8e77e04c::t_1cce75775f82e9 10,21-82,112-113
+  s_a693de8e77e04c::t_e994eaa2d630a7 114-115
+src/upscale-coordinator-routes.js
+  s_a693de8e77e04c::t_bd24aeecb6a448 11,29,47,99-100,133-137,151,155,204-210,244-247,308-310,323,348-349,357,359,377-379
+  s_a693de8e77e04c::t_14f938a2031c66 376
+  s_a693de8e77e04c::t_31bfa76c455ffc 152-154,192-196
+  s_a693de8e77e04c::t_ddebc13c0aa6e2 12
+test/upscale-video-fault-acceptance.test.js
+  s_a693de8e77e04c::t_6ddb03afced8fb 16-17
+  s_a693de8e77e04c::t_12ca58ba7f3989 521,528,530-535,543,549-564,566-586
+  s_a693de8e77e04c::t_ead78912d4bba1 13,15,22,86,90-91,109,118,121-128,130-134,136,140-141,153-162,167-168,193,204
+  s_a693de8e77e04c::t_520de5bb85203f 137-139,487-501
+  s_a693de8e77e04c::t_20d84c8bbc83c8 92,135,234,400,403-405,408,415-472,504-520,522-527,529,536-542,544-548,565,587-601
+  s_a693de8e77e04c::t_22ac458080d549 87,129,191,473-486,502-503
+  s_a693de8e77e04c::t_9c28ac014f7a87 602
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "45d62b4261f0b6ddd74922a8a728342726d5d2a3",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
