@@ -49,11 +49,13 @@ test('only explicit local media startup requests are recorded and public status 
 	assert.equal(cold.server.operatorMediaProbeBatchStatus().outcome, 'disabled');
 	await cold.server.prepareShutdown();
 
-	process.env[OPERATOR_ASR_GPU_PROBE_ENV] = 'whisper-small';
+	process.env[OPERATOR_ASR_GPU_PROBE_ENV] = 'qwen-diagnostics:qwen3-asr-0.6b';
 	process.env[OPERATOR_IMAGE_UPSCALE_GPU_PROBE_ENV] = 'true';
 	const loose = await startServer(startupOptions);
 	t.after(() => loose.server.prepareShutdown());
 	assert.equal(loose.server.operatorAsrProbeStatus().outcome, 'configuration_required');
+	assert.equal(loose.server.operatorAsrProbeStatus().probe_mode, 'qwen_diagnostics');
+	assert.equal(loose.server.operatorAsrProbeStatus().model_id, 'qwen3-asr-0.6b');
 	assert.equal(loose.server.operatorImageUpscaleProbeStatus().outcome, 'disabled');
 	await loose.server.prepareShutdown();
 
@@ -67,10 +69,10 @@ test('only explicit local media startup requests are recorded and public status 
 	assert.equal(server.jobManager.nextId, 1);
 	const reply = await fetch(`http://127.0.0.1:${port}/v1/capabilities`, { signal: AbortSignal.timeout(5000) });
 	assert.equal(reply.status, 200);
-	assert.doesNotMatch(await reply.text(), /relay_queue_shared_gpu|asr-legacy-cuda|image-upscale-cuda-models-v1/);
+	assert.doesNotMatch(await reply.text(), /relay_queue_shared_gpu|asr-legacy-cuda|image-upscale-cuda-models-v1|qwen_diagnostics/);
 	const status = await fetch(`http://127.0.0.1:${port}/v1/status`, { signal: AbortSignal.timeout(5000) });
 	assert.equal(status.status, 503); // Providers have not refreshed in this fixture.
-	assert.doesNotMatch(await status.text(), /relay_queue_shared_gpu|asr-legacy-cuda|image-upscale-cuda-models-v1/);
+	assert.doesNotMatch(await status.text(), /relay_queue_shared_gpu|asr-legacy-cuda|image-upscale-cuda-models-v1|qwen_diagnostics/);
 	await server.prepareShutdown();
 });
 

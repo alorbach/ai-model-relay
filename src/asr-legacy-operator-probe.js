@@ -22,8 +22,23 @@ const ASR_OPERATOR_MODELS = Object.freeze(Object.keys(PROBE_IMAGES));
 // Add a child and parent image ID per Whisper model after the offline overlay
 // has been built and its source hashes, inherited layers and CPU smoke reviewed.
 const WHISPER_EVIDENCE_IMAGES = Object.freeze({});
-// Diagnostic children require the same independent review and CPU provenance.
-const QWEN_DIAGNOSTIC_IMAGES = Object.freeze({});
+// CPU-verified children in sandbox/asr/qwen-diagnostics/cpu-overlay.receipt.json.
+// Only an explicit one-shot diagnostic selector can use these images.
+const QWEN_DIAGNOSTIC_IMAGES = Object.freeze({
+	'qwen3-asr-0.6b': {
+		image_id: 'sha256:2cdeac43eecb955832213c73200410fac504743588aba5e591defc590f5db842',
+		parent_image_id: 'sha256:dc74aa05d145c8b91dae19eb99ff26456ba3b34e89eda32ff01239d28a1b66b5',
+	},
+	'qwen3-forced-aligner-0.6b': {
+		image_id: 'sha256:f26a529768dcdd8caeebe5ff16d792913104c8c548e64eb4d1bea529b9fec954',
+		parent_image_id: 'sha256:0bd3cf33440c0f6685ebc276976be6271e78555aa880ff52c6e595b2f151267e',
+	},
+	'qwen3-asr-1.7b': {
+		image_id: 'sha256:a8ecb1fd820f2f40222bed82ac4e444ee4831caa7f729b713b747a93601cd69b',
+		parent_image_id: 'sha256:43f1a99b518d12f142a29d8bfd1c0a50ec01d2e512614d36e85440eff6e9822d',
+	},
+});
+const QWEN_DIAGNOSTIC_PREFIX = 'qwen-diagnostics:';
 const OPERATOR_JOB = 'operator-gpu-acceptance';
 
 // Fixed operator admission floors in MiB, using the existing host ASR model
@@ -86,26 +101,31 @@ function fixtureFailure(result) {
 }
 
 /** Local startup capability with a fixed speech fixture and no HTTP dispatch. */
-function createStartupAsrProbe({ jobManager, modelId, dockerExecutable, report,
+function createStartupAsrProbe({ jobManager, modelId: selector, dockerExecutable, report,
 	gpuPreflight = checkMediaOperatorGpu, createWorker = createAsrSandbox,
 	whisperEvidenceImages = WHISPER_EVIDENCE_IMAGES, qwenDiagnosticImages = QWEN_DIAGNOSTIC_IMAGES }) {
 	if (!(jobManager instanceof JobManager)) throw new TypeError('The shared JobManager is required.');
-	const baseImageId = typeof modelId === 'string' && Object.hasOwn(PROBE_IMAGES, modelId) ? PROBE_IMAGES[modelId] : null;
+	const diagnosticRequested = typeof selector === 'string' && selector.startsWith(QWEN_DIAGNOSTIC_PREFIX);
+	const modelId = diagnosticRequested ? selector.slice(QWEN_DIAGNOSTIC_PREFIX.length) : selector;
+	const knownModel = typeof modelId === 'string' && Object.hasOwn(PROBE_IMAGES, modelId) &&
+		(!diagnosticRequested || modelId.startsWith('qwen3-'));
+	const baseImageId = knownModel ? PROBE_IMAGES[modelId] : null;
 	const whisper = !!baseImageId && modelId.startsWith('whisper-');
 	const overlays = whisper ? whisperEvidenceImages : qwenDiagnosticImages;
-	const reviewed = baseImageId && Object.hasOwn(overlays, modelId) ? overlays[modelId] : null;
+	const reviewed = baseImageId && (whisper || diagnosticRequested) && Object.hasOwn(overlays, modelId) ? overlays[modelId] : null;
 	const usesOverlay = !!reviewed && reviewed.parent_image_id === baseImageId && typeof reviewed.image_id === 'string' &&
 		reviewed.image_id.length === 71 && /^sha256:[0-9a-f]{64}$/.test(reviewed.image_id) &&
 		!Object.values(PROBE_IMAGES).includes(reviewed.image_id);
 	const instrumented = usesOverlay && whisper;
-	const imageId = usesOverlay ? reviewed.image_id : baseImageId;
-	const base = { test: 'asr-legacy-cuda', model_id: imageId ? modelId : null, image_id: imageId,
+	const imageId = usesOverlay ? reviewed.image_id : (diagnosticRequested ? null : baseImageId);
+	const base = { test: 'asr-legacy-cuda', model_id: knownModel ? modelId : null, image_id: imageId,
 		fixture_sha256: FIXTURE_SHA256, activation_approved: false, ...GPU_SCOPE };
+	if (diagnosticRequested) base.probe_mode = 'qwen_diagnostics';
 	if (usesOverlay) base.parent_image_id = baseImageId;
 	const owner = { origin: 'https://asr-operator.invalid', ownerHash: randomBytes(32).toString('hex') };
 	const checks = { cuda_word_timestamps: false, observed_running_before_cancel: false,
 		container_cancelled_and_removed_after_start: false, inference_cancellation_verified: false };
-	let status = Object.freeze({ ...base, ...checks, outcome: modelId ? 'waiting_for_startup' : 'disabled', termination_confirmed: null });
+	let status = Object.freeze({ ...base, ...checks, outcome: selector ? 'waiting_for_startup' : 'disabled', termination_confirmed: null });
 	let attempted = false, closing = false, handle, attempt, evidenceOutcome;
 	function record(outcome, confirmed, { code, failure_reason, sandbox_code } = {}) {
 		status = Object.freeze({ ...base, ...checks, outcome, termination_confirmed: confirmed,
@@ -115,16 +135,17 @@ function createStartupAsrProbe({ jobManager, modelId, dockerExecutable, report,
 	}
 
 	function start() {
-		if (attempted || closing || !modelId) return attempt;
+		if (attempted || closing || !selector) return attempt;
 		attempted = true;
-		if (!imageId) return (attempt = Promise.resolve(record('unknown_model', true)));
+		if (!knownModel) return (attempt = Promise.resolve(record('unknown_model', true)));
+		if (!imageId) return (attempt = Promise.resolve(record('diagnostic_image_unavailable', true)));
 		if (typeof dockerExecutable !== 'string' || !path.isAbsolute(dockerExecutable) ||
 			!['linux', 'win32'].includes(process.platform)) return (attempt = Promise.resolve(record('configuration_required', true)));
 		if (relayGpuSlotBusy(jobManager)) return (attempt = Promise.resolve(record('busy', true)));
 		let bytes;
 		try { bytes = readFixture(); } catch { return (attempt = Promise.resolve(record('fixture_unavailable', true))); }
 		const options = { enabled: true, dockerExecutable, imageId, legacyContract: true, verifyRemoval: true,
-			operatorProbe: true, qwenDiagnostic: usesOverlay && !whisper, timeoutMs: 120000 };
+			operatorProbe: true, qwenDiagnostic: diagnosticRequested, timeoutMs: 120000 };
 		const settings = { language: 'en', reference_text: modelId === 'qwen3-forced-aligner-0.6b' ? REFERENCE : '' };
 		const minimumFreeMiB = MINIMUM_FREE_MIB[modelId];
 		const requestId = instrumented ? randomBytes(16).toString('hex') : undefined;
@@ -151,6 +172,7 @@ function createStartupAsrProbe({ jobManager, modelId, dockerExecutable, report,
 				const reason = fixtureFailure(inference);
 				if (reason) return { ...failure('inference_failed'), failure_reason: reason };
 				checks.cuda_word_timestamps = true;
+				if (diagnosticRequested) return { success: true, outcome: 'passed', termination_confirmed: true };
 
 				const cancellationPreflight = await gpuPreflight({ signal, dockerExecutable, minimumFreeMiB });
 				if (cancellationPreflight) return cancellationPreflight;

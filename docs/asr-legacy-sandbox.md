@@ -94,11 +94,12 @@ behavior is unchanged.
 
 ## Local CUDA startup probe
 
-Relay reads a single model slug from `AI_MODEL_RELAY_OPERATOR_ASR_GPU_PROBE_ONCE`
-on startup. The tray consumes this request when it creates the Bridge child.
+Relay reads a single ASR probe selector from `AI_MODEL_RELAY_OPERATOR_ASR_GPU_PROBE_ONCE`
+on startup. The selector can be a standard model slug or a Qwen diagnostic
+selector. The tray consumes this request when it creates the Bridge child.
 Set the absolute `AI_MODEL_RELAY_ASR_DOCKER` path to the local Docker CLI. The
-packaged app includes the digest-pinned WAV fixture. The probe accepts these
-six slugs.
+packaged app includes the digest-pinned WAV fixture. The standard probe accepts
+these six slugs.
 
 - `whisper-small`, `whisper-medium`, `whisper-large-v3`
 - `qwen3-asr-0.6b`, `qwen3-asr-1.7b`, `qwen3-forced-aligner-0.6b`
@@ -152,7 +153,7 @@ Operator containers use the existing two-CPU cap and Docker CPU shares 128.
 CPU shares adjust relative CPU scheduling under load. GPU priority remains
 unverified.
 
-The first run checks the exact digest-pinned 5.815-second English WAV,
+The standard probe first checks the exact digest-pinned 5.815-second English WAV,
 the expected transcript and positive, bounded word timings. The alignment test
 supplies the same fixed sentence as reference. The second run repeats the audio
 for 480 seconds and aborts when Docker independently reports that specific
@@ -226,11 +227,31 @@ confirmed each container's removal and every CLI client's closure. The
 receipt records the pinned input hashes and ordered layers. Image IDs may
 vary on rebuilds because Docker image metadata includes build timestamps.
 
-Adding a reviewed child to `QWEN_DIAGNOSTIC_IMAGES` in
-`src/asr-legacy-operator-probe.js` would select it for its next supervised
-CUDA probe through the shared Relay queue. That map remains empty. CUDA
-inference, error categories that require CUDA, cancellation during inference
-and legacy HTTP admission still need separate evidence.
+For a protected one-shot Bridge launch, set
+`AI_MODEL_RELAY_OPERATOR_ASR_GPU_PROBE_ONCE` to one of these exact selectors.
+
+- `qwen-diagnostics:qwen3-asr-0.6b`
+- `qwen-diagnostics:qwen3-forced-aligner-0.6b`
+- `qwen-diagnostics:qwen3-asr-1.7b`
+
+Use the reviewed build containing the diagnostic pins and set
+`AI_MODEL_RELAY_ASR_DOCKER` to the absolute path of the local Docker CLI.
+Verify the receipt's exact child is present on that Docker engine before
+launching it, and leave the other startup probe flags unset for this run.
+The tray consumes the selector when it creates the Bridge child. Plain model
+slugs and the combined media batch keep their standard ASR images and checks.
+
+The diagnostic probe holds the same Relay GPU queue reservation and applies
+the same preflight limits as the standard probe, including 7024 MiB minimum
+free VRAM for both 0.6B models and 11024 MiB for ASR 1.7B. It runs only the
+short speech fixture. A missing or mismatched pin stops the attempt without
+falling back to the base image. Check the local `Operator ASR hardware probe.`
+receipt for `probe_mode: qwen_diagnostics`, the exact parent and child IDs,
+`termination_confirmed`, and either `cuda_word_timestamps` or the reported
+failure category. Unconfirmed cleanup quarantines the GPU lane. A passing
+diagnostic receipt leaves all cancellation checks and `activation_approved`
+false. CUDA inference, cancellation during inference and legacy HTTP
+admission still require their corresponding real evidence.
 
 Run the overlay unit tests with
 `python -B sandbox/asr/qwen-diagnostics/test_instrument_workers.py`.

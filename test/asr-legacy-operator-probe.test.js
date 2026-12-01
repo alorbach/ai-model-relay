@@ -13,6 +13,7 @@ const medium = require('../sandbox/asr/provision-whisper-small/variants/whisper-
 const large = require('../sandbox/asr/provision-whisper-small/variants/whisper-large-v3/image.receipt.json');
 const qwen = require('../sandbox/asr/provision-qwen-06b/image.receipt.json');
 const qwenBig = require('../sandbox/asr/provision-qwen-06b/image-17b.receipt.json');
+const qwenOverlay = require('../sandbox/asr/qwen-diagnostics/cpu-overlay.receipt.json');
 
 const REFERENCE = 'This is a short test. Speech is recognized safely inside a sandbox.';
 const transcript = {
@@ -21,7 +22,7 @@ const transcript = {
 	segments: [{ text: REFERENCE, start: 0, end: 3 }],
 };
 
-function mockDocker({ first = transcript, firstExit, cancelRemovalFails = false, finishesBeforeCancel = false, evidence = {} } = {}) {
+function mockDocker({ first = transcript, firstExit, firstRemovalFails = false, cancelRemovalFails = false, finishesBeforeCancel = false, evidence = {} } = {}) {
 	const containers = new Map(), calls = [], settings = [];
 	const id = 'a'.repeat(64);
 	let created = 0;
@@ -101,7 +102,7 @@ function mockDocker({ first = transcript, firstExit, cancelRemovalFails = false,
 				container.interrupt();
 				finish(id);
 			} else if (verb === 'rm') {
-				if (!cancelRemovalFails || container.index === 1) containers.delete(name);
+				if (container.index === 1 ? !firstRemovalFails : !cancelRemovalFails) containers.delete(name);
 				finish(name);
 			} else if (verb === 'ls') {
 				const filter = args[args.indexOf('--filter') + 1];
@@ -273,25 +274,92 @@ test('operator receipts distinguish verified worker and Docker OOM exits without
 	}
 });
 
-test('only a Qwen diagnostic child with the correct pinned parent enables stage exits', async () => {
-	const modelId = 'qwen3-forced-aligner-0.6b';
-	const parent = qwen.images.find(image => image.provider === 'qwen-aligner').image_id;
-	const child = 'sha256:' + '7'.repeat(64);
-	for (const [parentId, imageId, code] of [
-		[parent, child, 'asr_qwen_model_load_failed'],
-		[whisper.image_id, parent, 'asr_worker_exit_failed'],
-	]) {
-		const docker = mockDocker({ firstExit: { code: 23 } });
-		const probe = createStartupAsrProbe({ jobManager: new JobManager(), createWorker: docker.createWorker,
-			modelId, dockerExecutable: process.execPath, gpuPreflight: async () => null,
-			qwenDiagnosticImages: { [modelId]: { parent_image_id: parentId, image_id: child } } });
+test('explicit Qwen diagnostics uses each CPU-verified pin and only one queued inference', async () => {
+	for (const { model_id: modelId, image_id: imageId, parent_image_id: parent } of qwenOverlay.images) {
+		const manager = new JobManager(), docker = mockDocker();
+		let preflights = 0;
+		const probe = createStartupAsrProbe({ jobManager: manager, modelId: `qwen-diagnostics:${modelId}`,
+			dockerExecutable: process.execPath, createWorker: docker.createWorker,
+			gpuPreflight({ minimumFreeMiB }) {
+				preflights++;
+				assert.equal(minimumFreeMiB, modelId === 'qwen3-asr-1.7b' ? 11024 : 7024);
+				assert.equal(manager.running.size, 1);
+				assert.equal(manager.running.values().next().value.resource, 'gpu');
+				return null;
+			} });
 		const receipt = await probe.start();
+		assert.equal(receipt.outcome, 'passed');
+		assert.equal(receipt.probe_mode, 'qwen_diagnostics');
+		assert.equal(receipt.model_id, modelId);
 		assert.equal(receipt.image_id, imageId);
-		assert.equal(receipt.parent_image_id, imageId === child ? parent : undefined);
-		assert.equal(receipt.sandbox_code, code);
+		assert.equal(receipt.parent_image_id, parent);
 		assert.equal(receipt.activation_approved, false);
+		assert.equal(receipt.cuda_word_timestamps, true);
+		assert.equal(receipt.observed_running_before_cancel, false);
+		assert.equal(receipt.container_cancelled_and_removed_after_start, false);
+		assert.equal(receipt.inference_cancellation_verified, false);
+		assert.equal(receipt.termination_confirmed, true);
+		assert.equal(preflights, 1);
+		assert.deepEqual(docker.settings, [{ language: 'en', reference_text: modelId === 'qwen3-forced-aligner-0.6b' ? REFERENCE : '' }]);
+		assert.deepEqual(docker.calls.map(args => args[3]), ['create', 'start', 'inspect', 'rm', 'ls']);
+		assert.deepEqual(docker.calls[0].slice(-2), [imageId, '/opt/relay/legacy_asr.py']);
 		assert.equal(docker.containers.size, 0);
 	}
+});
+
+test('Qwen diagnostic stage exits report a fixed code for the pinned child', async () => {
+	const modelId = 'qwen3-forced-aligner-0.6b';
+	const expected = qwenOverlay.images.find(image => image.model_id === modelId);
+	const docker = mockDocker({ firstExit: { code: 23 } });
+	const receipt = await testProbe(new JobManager(), docker.createWorker, `qwen-diagnostics:${modelId}`).start();
+	assert.equal(receipt.outcome, 'inference_failed');
+	assert.equal(receipt.failure_reason, 'worker_failed');
+	assert.equal(receipt.sandbox_code, 'asr_qwen_model_load_failed');
+	assert.equal(receipt.image_id, expected.image_id);
+	assert.equal(receipt.parent_image_id, expected.parent_image_id);
+	assert.equal(receipt.activation_approved, false);
+	assert.ok(!JSON.stringify(receipt).includes('private'));
+	assert.equal(docker.containers.size, 0);
+});
+
+test('Qwen diagnostics refuses unknown selectors and bad pins before touching Docker', async () => {
+	const modelId = 'qwen3-forced-aligner-0.6b';
+	const { parent_image_id: parent, image_id: child } = qwenOverlay.images.find(image => image.model_id === modelId);
+	for (const [model, pin, outcome] of [
+		['whisper-small', null, 'unknown_model'], ['', null, 'unknown_model'], ['constructor', null, 'unknown_model'],
+		[modelId, null, 'diagnostic_image_unavailable'],
+		[modelId, { parent_image_id: whisper.image_id, image_id: child }, 'diagnostic_image_unavailable'],
+		[modelId, { parent_image_id: parent, image_id: parent }, 'diagnostic_image_unavailable'],
+	]) {
+		const manager = new JobManager();
+		const probe = createStartupAsrProbe({ jobManager: manager, modelId: `qwen-diagnostics:${model}`,
+			dockerExecutable: process.execPath, gpuPreflight: () => assert.fail('Unexpected GPU preflight'),
+			createWorker: () => assert.fail('Unexpected worker'), qwenDiagnosticImages: { [modelId]: pin } });
+		const receipt = await probe.start();
+		assert.equal(receipt.outcome, outcome);
+		assert.equal(receipt.image_id, null);
+		assert.equal(receipt.termination_confirmed, true);
+		assert.equal(manager.nextId, 1);
+	}
+});
+
+test('Qwen diagnostics keeps the capacity gate and quarantines unconfirmed first-worker cleanup', async () => {
+	const modelId = 'qwen-diagnostics:qwen3-asr-1.7b';
+	const capacity = createStartupAsrProbe({ jobManager: new JobManager(), modelId, dockerExecutable: process.execPath,
+		createWorker: () => assert.fail('Capacity refusal cannot start a worker'), gpuPreflight: () => ({
+			success: false, code: 'operator_gpu_vram_insufficient', termination_confirmed: true,
+		}) });
+	const refused = await capacity.start();
+	assert.equal(refused.outcome, 'preflight_failed');
+	assert.equal(refused.code, 'operator_gpu_vram_insufficient');
+	const manager = new JobManager(), docker = mockDocker({ firstExit: { code: 25 }, firstRemovalFails: true });
+	const probe = testProbe(manager, docker.createWorker, modelId);
+	const receipt = await probe.start();
+	assert.equal(receipt.outcome, 'quarantined');
+	assert.equal(receipt.sandbox_code, undefined);
+	assert.equal(receipt.termination_confirmed, false);
+	assert.equal(manager.running.values().next().value.status, 'quarantined');
+	await assert.rejects(probe.close(), { code: 'ASR_OPERATOR_GPU_SHUTDOWN_UNCONFIRMED' });
 });
 
 test('missing worker timestamps preserve the classified operator verifier code', async () => {

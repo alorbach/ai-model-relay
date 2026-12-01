@@ -77,6 +77,12 @@ async function run() {
 		await tray.restart();
 		assert.deepStrictEqual(tray.forkEnvironments.map((env) => env[probeFlag]), [mode, undefined, undefined]);
 	}
+	const diagnosticSelector = 'qwen-diagnostics:qwen3-asr-0.6b';
+	const asrLaunch = { [asrProbeFlag]: diagnosticSelector };
+	const diagnosticTray = await launchTray(asrLaunch);
+	assert.strictEqual(Object.hasOwn(asrLaunch, asrProbeFlag), false);
+	await diagnosticTray.restart();
+	assert.deepStrictEqual(diagnosticTray.forkEnvironments.map((env) => env[asrProbeFlag]), [diagnosticSelector, undefined]);
 
 	for (const firstForkFailure of ['throw', 'error']) {
 		const retry = { [probeFlag]: '1', [asrProbeFlag]: 'whisper-small', [imageProbeFlag]: '1', [mediaProbeFlag]: '1',
