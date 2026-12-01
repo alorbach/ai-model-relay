@@ -274,32 +274,49 @@ async function waitFor(check) {
     assert.strictEqual(registry.resolve('transcribe', { model: mediumRelay }).capabilities.sandbox, undefined);
     assert.strictEqual(registry.resolve('transcribe', { model: qwenModel }).capabilities.sandbox, undefined);
 
-    for (const [id, flag] of [
-      ['qwen3-asr-0.6b', 'AI_MODEL_RELAY_ASR_QWEN_06B_SANDBOX'],
-      ['qwen3-forced-aligner-0.6b', 'AI_MODEL_RELAY_ASR_QWEN_ALIGNER_06B_SANDBOX'],
-    ]) {
-      env[flag] = process.env[flag] = '1';
-      const model = `local-asr:${id}`;
-      const payload = { model, audio_base64: 'Zml4dHVyZQ==', language: 'en', reference_text: 'Fixture' };
-      assert.strictEqual(registry.resolve('transcribe', payload).error.code, 'backend_unavailable');
-      assert.strictEqual((await asr.transcribe(payload)).code, 'asr_sandbox_model_not_validated');
-      assert.strictEqual(codex.asrStatus().model_details[model].verification_source, 'inference_cancellation_pending');
-      env[flag] = process.env[flag] = '0';
-    }
+    const alignerFlag = 'AI_MODEL_RELAY_ASR_QWEN_ALIGNER_06B_SANDBOX';
+    const alignerModel = 'local-asr:qwen3-forced-aligner-0.6b';
+    env[alignerFlag] = process.env[alignerFlag] = '1';
+    const alignerPayload = audioPayload(alignerModel, 'fixture', { reference_text: 'Fixture' });
+    assert.strictEqual(registry.resolve('transcribe', alignerPayload).error.code, 'backend_unavailable');
+    assert.strictEqual((await asr.transcribe(alignerPayload)).code, 'asr_sandbox_model_not_validated');
+    assert.strictEqual(codex.asrStatus().model_details[alignerModel].verification_source, 'inference_cancellation_pending');
+    env[alignerFlag] = process.env[alignerFlag] = '0';
     assert.strictEqual(registry.models().find(entry => entry.id === MODEL).configured, true);
     assert.strictEqual(registry.models().find(entry => entry.id === mediumRelay).sandbox, undefined);
     hostReady = false;
     assert.strictEqual(registry.resolve('transcribe', { model: qwenModel }).error.code, 'backend_unavailable');
+    const qwenFlag = 'AI_MODEL_RELAY_ASR_QWEN_06B_SANDBOX';
+    const qwenId = 'local-asr:qwen3-asr-0.6b';
+    env[qwenFlag] = process.env[qwenFlag] = '1';
+    assert.strictEqual(registry.resolve('transcribe', { model: qwenModel }).capabilities.sandbox, true);
+    const qwenProfile = codex.asrStatus().model_details[qwenId];
+    assert.strictEqual(qwenProfile.configured, true);
+    assert.strictEqual(qwenProfile.verification_source, 'shared_gpu_queue');
+    const relayQwen = await request(port, qwenModel, 'scoped-qwen');
+    const legacyQwen = await post(port, '/v1/transcribe', {
+      ...envelope('scoped-legacy-qwen'), payload: audioPayload(qwenId, 'fixture', { duration_seconds: 2 }),
+    });
+    for (const response of [relayQwen, legacyQwen]) {
+      assert.strictEqual(response.status, 200);
+      assert.strictEqual(response.body.response.model, qwenId);
+      assert.deepStrictEqual(response.body.response.provider_details, {
+        asr_provider: 'qwen-asr', language: 'de', device: 'cuda', compute_type: 'bfloat16', sandbox: true,
+        image_id: 'sha256:8354f11a90e197a88864ae3b099d9cdbb0fadae00fd7749a464c74dc22e9163e',
+      });
+    }
+    assert.strictEqual(legacyQwen.body.response.duration_seconds, 2);
     assert.strictEqual((await request(port, MODEL, 'scoped-small')).body.response.provider_details.sandbox, true);
     env.AI_MODEL_RELAY_ASR_DOCKER = process.env.AI_MODEL_RELAY_ASR_DOCKER = '';
     assert.strictEqual((await request(port, MODEL, 'scoped-unconfigured')).status, 503);
     // The real ASR entry point rejects both explicit and saved-default routing
     // with an unconfigured sandbox, before calling any host runtime.
-    for (const model of ['codex-local:audio:whisper-small', 'local-asr']) {
+    for (const model of ['codex-local:audio:whisper-small', 'local-asr', qwenId]) {
       const direct = await asr.transcribe(audioPayload(model, 'fixture'));
       assert.strictEqual(direct.code, 'asr_operator_configuration_required');
     }
     env.AI_MODEL_RELAY_ASR_DOCKER = process.env.AI_MODEL_RELAY_ASR_DOCKER = process.execPath;
+    env[qwenFlag] = process.env[qwenFlag] = '0';
     env.AI_MODEL_RELAY_ASR_WHISPER_MEDIUM_SANDBOX = process.env.AI_MODEL_RELAY_ASR_WHISPER_MEDIUM_SANDBOX = '1';
     const legacyScoped = await post(port, '/v1/transcribe', { ...envelope('scoped-medium'), payload: audioPayload(medium, 'fixture') });
     assert.strictEqual(legacyScoped.body.response.model, medium);

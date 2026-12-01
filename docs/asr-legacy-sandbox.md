@@ -410,6 +410,14 @@ must produce Docker exit 137, empty result output and confirmed container
 removal. The marker establishes completed CUDA decoder work before the abort.
 It records no kernel sampling at the instant of cancellation.
 
+On 1 December 2026 at 10:54:14 UTC, Build53 verified CUDA word timings and
+inference cancellation for the pinned Qwen ASR 0.6B evidence image. The queue
+confirmed termination and container cleanup. That receipt qualifies the exact
+image for opt-in serving. At 10:55:21 UTC the ForcedAligner probe stopped at
+the GPU preflight with `operator_gpu_device_active`, before inference. Its
+inference-cancellation evidence is still pending. Build53 returned to normal
+service after both probe attempts.
+
 The per-model flags are `AI_MODEL_RELAY_ASR_QWEN_06B_SANDBOX` and
 `AI_MODEL_RELAY_ASR_QWEN_ALIGNER_06B_SANDBOX`. The explicit model path requires
 reviewed CUDA word timing and inference cancellation evidence for its exact
