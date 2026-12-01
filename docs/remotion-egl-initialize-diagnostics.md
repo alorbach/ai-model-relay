@@ -3,8 +3,8 @@
 This change extends only the existing, explicitly enabled D3D12 operator
 fixture. Default Relay startup still launches no probe. It does not expose a
 client-selected command, path, graphics setting or job, and does not change any
-public rendering or serving gate. The source change has not itself been built,
-staged, deployed or tested on a GPU.
+public rendering or serving gate. Build48 included this diagnostic and ran it
+once through the shared Relay GPU queue on 2026-12-01.
 
 Build45's queue-bound diagnostic reported a failed EGL initialization, not an
 identified cause. Its worker did not retain `eglGetError`, and matching file
@@ -12,6 +12,16 @@ hashes or a visible character device did not prove that native libraries could
 be loaded or that `/dev/dxg` could be opened. Capacity measured by NVIDIA-SMI
 was a point-in-time admission observation, not graphics acceptance or GPU
 memory isolation.
+
+## Build48 result
+
+The probe returned `hardware_unavailable` with confirmed termination. Mesa's
+`eglInitialize` returned false and `eglGetError` returned `not_initialized`.
+The device check opened `/dev/dxg`; all eight direct EGL, Gallium and WSL
+library checks returned `loaded`. Chromium reported CDP unavailable, both
+WebGL contexts unavailable, and WebGL disabled. Relay returned to normal mode
+with the one-shot probe disabled. These categories narrow the observed failure
+but do not establish its cause or approve hardware rendering.
 
 ## Fixed observations
 
@@ -76,9 +86,9 @@ cleanup. The local same-user log is trusted for this diagnostic and is not a
 cryptographic PID- or NVIDIA-hardware attestation. A separate independent
 review and evidence are required before any hardware or public-serving claim.
 
-Both worker files are independently source-pinned. A future package must
-include `probe.cjs` and `egl-diagnostic-primitives.cjs`, verify both packed
-source pins, and receive fresh package/manifest hashes. Restart-receipt
+Both worker files are independently source-pinned. Packages must include
+`probe.cjs` and `egl-diagnostic-primitives.cjs`, verify both packed source pins,
+and receive fresh package/manifest hashes. Restart-receipt
 consumers must be updated and independently reviewed to preserve the new
 allowlisted `egl.initialize` and `egl.checks` fields; the earlier Build45
 restart parser deliberately rejects unknown fields. No old receipt should be
