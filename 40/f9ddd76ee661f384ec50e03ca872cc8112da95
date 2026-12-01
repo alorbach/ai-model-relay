@@ -1,0 +1,27 @@
+src/asr-legacy-operator-probe.js
+  s_a693de8e77e04c::t_d2f1b97ea7a9c8 58,100,104-110,138,140-141,182-186
+test/asr-legacy-operator-probe.test.js
+  s_a693de8e77e04c::t_2ebfcdd2d8ebdd 262,264
+  s_a693de8e77e04c::t_66dc063b14ba6b 249,257-261,263,265-274
+  s_a693de8e77e04c::t_09fe26a5295ce9 275-277
+docs/asr-legacy-sandbox.md
+  s_a693de8e77e04c::t_2ebfcdd2d8ebdd 269-283
+  s_a693de8e77e04c::t_978871de7e8f57 188-189,258-268,284-288
+  s_a693de8e77e04c::t_1c59fe2a24fbaa 289
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "40f9ddd76ee661f384ec50e03ca872cc8112da95",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
