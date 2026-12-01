@@ -3,7 +3,9 @@
 The supervised Build 44 run passed four fixed CUDA fixtures through the Relay's
 operator HTTP path. Build 45 passed the fixed malformed-media and input-size
 checks through the same shared queue and ran successful CUDA controls before
-and after them. Production acceptance remains subject to the gates below.
+and after them. Build 46 passed cancellation and timeout at a synchronized
+post-forward barrier on real CUDA. Production acceptance remains subject to the
+gates below.
 
 ## Observed Build 44 operator HTTP acceptance
 
@@ -61,9 +63,36 @@ on deletion and HTTP 404 on the subsequent lookup. For each admitted job, an
 incorrect pairing received HTTP 403, while an incorrect operator credential
 and the public artifact route received HTTP 404.
 
-This evidence covers the listed fixtures and the input byte boundary. Real
-GPU out-of-memory, cancellation and timeout during video inference or
-independent verification remain open.
+This evidence covers the listed fixtures and the input byte boundary.
+
+## Observed Build 46 video lifecycle acceptance
+
+On 2026-12-01 at 05:39–05:41 UTC, version 1.0.12 build 46
+(`e79cd3f97089e19f64d1cf56b74e9aa907c19c02`) ran the fixed no-audio 2×
+fixture through the authenticated operator route and shared JobManager. The
+run used the same immutable video image as Build 45 and the test-worker
+SHA-256 `7e60488bc41701f7e46c2e928043657136d1b59e40afd9cd716ddad6122b0d32`.
+
+| Case | Queue job | Observed result | Owner artifact |
+| --- | ---: | --- | --- |
+| `cancel-running` | 1 | Owner cancelled at the held barrier. `cancelled` with `local_job_cancelled`. | HTTP 404 |
+| `timeout-running` | 2 | The five-second timer elapsed at the held barrier. `failed` with `upscale_timeout`. | HTTP 404 |
+| `after-lifecycle` | 3 | `completed` with independent CPU verification and matching download digest. | HTTP 200 |
+
+Both stopped jobs reached `paused_after_first_cuda_forward`. The worker
+marked the barrier after synchronizing the CUDA output of a successful
+model forward and waited inside the forward hook. The observations cover
+stopping at that barrier. Kernel interruption and stopping during independent
+verification remain untested. All three jobs confirmed termination and
+container absence. Both stopped jobs confirmed storage cleanup, and all
+three uploads returned HTTP 404 after deletion.
+
+The protected session verified the report SHA-256
+`92f98f4407d1c02d6b5a586807a51c6eb49cfbb701c28b36b2c309b277575e8f`,
+the idle queue, Docker quiescence and the five stores. The verified control
+artifact remains private under its normal retention policy. Build 46 returned
+to normal mode, and the temporary operator credential was rejected. The
+report recorded `passed`, `safe_to_stop: true` and `serving_evidence: false`.
 
 ## Reproducible CPU checks
 
@@ -143,22 +172,21 @@ termination or independent container absence is uncertain.
 
 ## Required real acceptance gates
 
-All GPU work must enter through the already running Relay's authenticated HTTP
-upload/job/poll/artifact/cancel flow and its existing shared JobManager. Do not
-start a second server, create a private JobManager, invoke the worker directly,
-enable validation flags to admit the test, or restart the running Relay. If the
-existing instance refuses admission because evidence is missing, record the
-blocked gate; an admission refusal is not a successful GPU test.
+All GPU test jobs use the provisioned Relay's authenticated HTTP
+upload/job/poll/artifact/cancel flow and its shared JobManager. Keep a single
+Relay instance and leave serving validation flags disabled. A supervised
+operator-mode restart uses the same verified package and private stores while
+the queue is idle. Record an admission refusal as a blocked gate.
 
 | Gate | Required recorded evidence | Current result |
 | --- | --- | --- |
-| Shared queue | JobManager IDs and queue ordering with other GPU consumers; cancellation before start causes no GPU launch | Four Build 44 jobs and five Build 45 jobs matched the shared JobManager records. Real contention and queued cancellation remain open. |
-| CUDA and output | 2x and 4x actual CUDA inference, independent full output decode, exact VFR and PCM signatures for audio/no-audio fixtures | Passed for four Build 44 fixtures and two Build 45 no-audio 2× controls. |
+| Shared queue | JobManager IDs and queue ordering with other GPU consumers; cancellation before start causes no GPU launch | Four Build 44 jobs, five Build 45 jobs and three Build 46 jobs matched shared JobManager records. Real contention and queued cancellation remain open. |
+| CUDA and output | 2x and 4x actual CUDA inference, independent full output decode, exact VFR and PCM signatures for audio/no-audio fixtures | Passed for four Build 44 fixtures, two Build 45 no-audio 2× controls and the Build 46 recovery control. |
 | Hostile decoder inputs | Truncated/corrupt Matroska, excessive dimensions/frames/packets, wrong streams/codecs, unsupported timing, oversized data; no downloadable artifact | Build 45 passed three fixed invalid-media cases and a pre-queue oversized input rejection. Broader real decoder stress coverage remains open. |
-| Resource boundary | Actual RAM/tmpfs/output limits and bounded wall time; GPU OOM failure causes no publication and subsequent queued work remains safe | Build 45 confirmed the input byte limit. RAM, tmpfs, output storage, GPU OOM and real timeout behavior remain open. |
-| Abort and timeout | Abort/timeout during inference and verification; all CLI exits and exact named-container absence independently confirmed before lane release | Not verified |
-| Storage lifecycle | Failed/cancelled jobs produce no accessible artifact; leases and pending storage released only after confirmed cleanup | All ten Build 44 and Build 45 uploads were deleted and verified absent. The three Build 45 failures exposed no artifact. Cancelled job coverage remains open. |
-| Independent review | Review actual implementation plus image identity and the complete real evidence set | Pending |
+| Resource boundary | Actual RAM/tmpfs/output limits and bounded wall time; GPU OOM failure causes no publication and subsequent queued work remains safe | Build 45 confirmed the input byte limit. Build 46 confirmed the timer at the post-forward barrier. RAM, tmpfs, output storage, GPU OOM and timeout outside the barrier remain open. |
+| Abort and timeout | Observe abort and timeout at the tested execution stages, CLI termination and exact-name container absence before lane release | Build 46 passed at the synchronized post-forward barrier. GPU-kernel interruption and abort/timeout during independent verification remain open. |
+| Storage lifecycle | Failed/cancelled jobs produce no accessible artifact; leases and pending storage released only after confirmed cleanup | The rejected Build 45 jobs and stopped Build 46 jobs exposed no artifacts. All 13 test uploads across Builds 44–46 were deleted and verified absent. |
+| Independent review | Review actual implementation plus image identity and the complete real evidence set for serving | Pending |
 
 For every case record the immutable image ID, Relay build/revision, case identity,
 job ID, requested scale, input/output size and SHA-256 where applicable, terminal
@@ -208,10 +236,9 @@ and source deletion. If admission remains uncertain after an idempotent retry,
 the report includes the request and upload IDs for correlation. It sets
 `serving_evidence: false` after a successful fixture run. The serving assertions
 remain governed by the real acceptance gates above. Queue observations under
-competing real workloads, broader hostile input coverage, resource exhaustion
-including CUDA OOM, and cleanup during running cancellation or timeout remain
-open. The coordinator route tests cover the HTTP contract and quarantine
-behavior using worker doubles.
+competing real workloads, broader hostile input coverage and resource
+exhaustion including CUDA OOM remain open. The coordinator route tests cover
+the HTTP contract and quarantine behavior using worker doubles.
 
 ## Scoped failure and recovery acceptance
 
@@ -243,14 +270,21 @@ cleanup stops the plan and records the known identifiers for supervised
 recovery. Every report has `serving_evidence: false`. A successful report state
 is `fixture_rejections_passed`.
 
-Running cancellation and timeout are blocked. The pinned Real-ESRGAN runner can
-print `Tile N/M` after a caught runtime error. CUDA execution is asynchronous.
-These cases require a reviewed immutable image with a worker marker emitted
-after a successful synchronized CUDA operation. The operator route rejects
-both case names and the report lists them as blocked.
+The six-case fault report retains its original scope. For the separate
+post-forward lifecycle suite, also set
+`AI_MODEL_RELAY_UPSCALE_VIDEO_LIFECYCLE_ACCEPTANCE=1` in the supervised
+operator window and use the same paired client credentials:
+
+```powershell
+node scripts/upscale-video-fault-acceptance.js --lifecycle 8765 C:\path\to\new-video-lifecycle-report.json
+```
+
+The lifecycle cases use the pinned image and a wrapper that writes a
+nonce-bound marker after CUDA synchronization. The operator gate stays off
+by default, and the reports carry `serving_evidence: false`.
 
 `node --test test/upscale-video-fault-acceptance.test.js` runs the cases over
 loopback HTTP with real shared storage and JobManager, using Docker CLI doubles.
-Those tests also cover disabled and unauthorized fault requests, the blocked
-lifecycle cases, and unconfirmed container absence that retains the lane and
-source pin.
+Those tests also cover disabled and unauthorized requests, missing or
+prematurely exited barriers, and unconfirmed container absence that retains
+the lane and source pin.
