@@ -34,7 +34,7 @@ async function runImageCancellationAcceptance(config, { signal, windowMs = WINDO
   const wrongOrigin = { Origin: foreignOrigin };
   const report = { state: 'incomplete', model: CANCELLATION_SETTINGS.model, image_id: CANDIDATE_IMAGE_ID,
     worker_sha256: CANCELLATION_WORKER_SHA256, fixture_sha256: CANCELLATION_FIXTURE_SHA256,
-    serving_evidence: false, termination_confirmed: false };
+    request_id: requestId, admission_attempted: false, serving_evidence: false, termination_confirmed: false };
   let pending, submission, requestFinished = false, stage = 'owner_submission_checks_failed';
   try {
     signal?.throwIfAborted();
@@ -45,6 +45,7 @@ async function runImageCancellationAcceptance(config, { signal, windowMs = WINDO
     signal?.throwIfAborted();
 
     stage = 'inference_progress_unconfirmed';
+    report.admission_attempted = true;
     pending = submit().then(value => submission = value, () => null).finally(() => { requestFinished = true; });
     let active;
     const deadline = performance.now() + windowMs;
@@ -61,6 +62,8 @@ async function runImageCancellationAcceptance(config, { signal, windowMs = WINDO
       await delay(50, undefined, { signal });
     }
     assertCase(active, stage);
+    report.local_job_id = active.local_job_id;
+    report.running_phase = active.inference_phase;
 
     stage = 'owner_running_checks_failed';
     const [tokenStatus, originStatus, tokenCancel, originCancel, ordinaryCancel] = await Promise.all([
@@ -87,9 +90,10 @@ async function runImageCancellationAcceptance(config, { signal, windowMs = WINDO
     assertCase(completion?.status === 409 && completed.success === false && completed.category === 'cancelled' &&
       completed.termination_confirmed === true && completed.cuda_forward_barrier_observed === true && completed.attach_cli_signal_request_accepted === true &&
       completed.worker_sha256 === CANCELLATION_WORKER_SHA256 && completed.request_id === requestId && completed.local_job_id === active.local_job_id &&
-      final.status === 200 && final.body.status === 'cancelled' && final.body.termination_confirmed === true && final.body.request_id === requestId &&
+      final.status === 200 && final.body.success === true && final.body.status === 'cancelled' && final.body.termination_confirmed === true && final.body.request_id === requestId &&
       final.body.local_job_id === active.local_job_id && final.body.worker_sha256 === CANCELLATION_WORKER_SHA256, stage);
     report.termination_confirmed = true;
+    report.terminal_status = final.body.status;
     report.attach_cli_signal_request_accepted = true;
     report.submission_terminal_status = completion.status;
 
@@ -107,15 +111,28 @@ async function runImageCancellationAcceptance(config, { signal, windowMs = WINDO
   } finally {
     if (pending && !report.termination_confirmed) {
       try {
-        if (!requestFinished) report.cleanup_cancel_status = (await cancel(false)).status;
+        // A transport failure can settle the client promise while the Relay
+        // still owns work under this authenticated request ID.
+        if (!requestFinished || !submission) report.cleanup_cancel_status = (await cancel(false)).status;
       } catch { /* No cancellation acknowledgement proves terminal cleanup. */ }
       await pending;
       try {
         const final = await status();
         report.termination_confirmed = submission?.body?.termination_confirmed === true && final.status === 200 &&
-          final.body.request_id === requestId && final.body.worker_sha256 === CANCELLATION_WORKER_SHA256 &&
+          final.body.success === true && final.body.request_id === requestId && final.body.worker_sha256 === CANCELLATION_WORKER_SHA256 &&
+          Number.isSafeInteger(final.body.local_job_id) && final.body.local_job_id > 0 &&
+          (report.local_job_id === undefined || final.body.local_job_id === report.local_job_id) &&
           final.body.termination_confirmed === true && terminal.has(final.body.status);
+        if (report.termination_confirmed) {
+          report.local_job_id = final.body.local_job_id;
+          report.terminal_status = final.body.status;
+          report.submission_terminal_status = submission.status;
+        }
       } catch { /* Keep termination unconfirmed. */ }
+    }
+    if (pending && report.termination_confirmed && report.owner_artifact_status === undefined) {
+      try { report.owner_artifact_status = (await call('GET', artifactPath, undefined, undefined, { ...artifact, timeoutMs: 5000 })).status; }
+      catch { /* A missing download response is no proof of artifact absence. */ }
     }
   }
   return report;

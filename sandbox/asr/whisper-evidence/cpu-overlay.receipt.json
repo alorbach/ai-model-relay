@@ -1,0 +1,96 @@
+{
+  "verified_at_utc": "2026-12-01",
+  "source_commit": "417e483a9fa34f2cb5b3fdf56df1b8ec8f382e2c",
+  "source_sha256": {
+    "Dockerfile": "cbea721839be8b90769364d4a5a014e250969b0adf4c5fd57601e22a8fc0b34e",
+    ".dockerignore": "c414a494c53d43985cf80eaefcccd30d2e90eb6efbf791e143743404b7ddbf58",
+    "instrument-workers.py": "efce34d90708b8a3a9a886f67a36bf5c525125a930066f1eff47f0f6e85ad47a"
+  },
+  "parent_worker_sha256": {
+    "asr.py": "ed65be860b241c864c1792a38af1db086cb2f4e49dc8e7bcf6520eca6f8cdf81",
+    "legacy_asr.py": "67e85052081b995e3f225651a9972e54e91c4c72956908978bfaeeb2c2a8ffe7"
+  },
+  "overlay_worker_sha256": {
+    "asr.py": "3d3e4bf06247e8bf19b11dd654d4cf8c258353dbbccbacc71b93f5ee7776a2b8",
+    "legacy_asr.py": "e9574ed3f5be69d019d3216572047ce8129eb99302c7b45c10db866f49c55879"
+  },
+  "build": {
+    "platform": "linux/amd64",
+    "builder": "docker_legacy",
+    "runtime": "runc",
+    "network": "none",
+    "pull": false,
+    "host_mounts": false,
+    "parent_tag_rechecked": true,
+    "inherited_entrypoint_user_env_verified": true,
+    "layer_inspect_path": "sandbox/asr/whisper-evidence/cpu-overlay-layer-inspect.json"
+  },
+  "cpu_verification": {
+    "base_script_path": "sandbox/asr/provision-whisper-small/verify-cpu.py",
+    "base_script_sha256": "5fe309a65a4a7a1f1ed3db4e414492ee82d30691e687c2da6bdb7046a3f7d0ad",
+    "overlay_prelude_path": "sandbox/asr/whisper-evidence/cpu-overlay-checks.py",
+    "overlay_prelude_sha256": "1138e7bd4d8d99c1e671dae87da65224dfc6a344a2ba7b8cabdc925342e53803",
+    "script_assembly": "concatenate overlay_prelude then base_script as raw LF bytes",
+    "script_with_overlay_checks_sha256": "9837697c40d6aa4ad14d5aab4bd2a1dedd0dd5bee45a6c3fab31ad68b4885137",
+    "harness_sha256": "a73937f3a467be50cdd69b68f3b6d1586fd7161ac0a4b34b9a87b9ad0934cfcb",
+    "runtime": "runc",
+    "network": "none",
+    "host_mounts": false,
+    "read_only_root": true,
+    "uid": 10001,
+    "device": "cpu",
+    "compute_type": "int8_float32",
+    "gpu_devices_present": false,
+    "model_sha256_verified": true,
+    "overlay_worker_sha256_verified": true,
+    "legacy_framing_verified": true,
+    "decoder_seconds": { "wav": 1, "mp3": 1 },
+    "independent_exact_name_absence_rechecked": true,
+    "all_cli_closures_confirmed": true
+  },
+  "images": [
+    {
+      "model_id": "whisper-small",
+      "image_id": "sha256:5ca28a1d4cb04ce14406cd048d35d97e9ae97d465f2915a431be640bc8dc23c9",
+      "parent_image_id": "sha256:22e67454071d06a2e8b6002a66065f281fbc74157b05d875e4e9d2d30271d58c",
+      "local_tag": "relay-asr-whisper-evidence:small-417e483",
+      "inherited_layers": 14,
+      "overlay_layers": [
+        "sha256:128a25fc37f5b2149a1f1b059c32f3254b5fda28c2b559358e28c7951882749a",
+        "sha256:2f522ed0271f9eec4938201c5b7f509394fccf5295769edb62a82186ba83298f"
+      ],
+      "added_bytes": 12441,
+      "repository": "Systran/faster-whisper-small",
+      "revision": "536b0662742c02347bc0e980a01041f333bce120",
+      "model_lock_sha256": "4e5f8f8a7bbd5f04cc9c41cff67a2c6aa4a6f81eb49f77fd5276fcf53d678f64",
+      "cpu_memory_limit_gib": 3,
+      "cpu_model_load_seconds": 1.102,
+      "cpu_verification_passed": true,
+      "container_removed": true
+    },
+    {
+      "model_id": "whisper-medium",
+      "image_id": "sha256:9cbc910284974671c13fd9d736ddbac8091bcec287ca37178d56a118f6fafb1e",
+      "parent_image_id": "sha256:bfe4e90a5c97495bc86bb639c38e64e89addf57ee53efda6d72f67d97f43e6f5",
+      "local_tag": "relay-asr-whisper-evidence:medium-417e483",
+      "inherited_layers": 14,
+      "overlay_layers": [
+        "sha256:c7820d5d7ec7224ccbe8f2db41b39e499987ac711782b588379ddfe7e8113144",
+        "sha256:73a0722694d8592a970bd360501b339ac854645bb8bbcf7f3e63c14203b82c9e"
+      ],
+      "added_bytes": 12441,
+      "repository": "Systran/faster-whisper-medium",
+      "revision": "08e178d48790749d25932bbc082711ddcfdfbc4f",
+      "model_lock_sha256": "bc9dfc6b168f6f3682928675ff79c0ee9cd3193d6599651ce89d1913503a416e",
+      "cpu_memory_limit_gib": 5,
+      "cpu_model_load_seconds": 3.188,
+      "cpu_verification_passed": true,
+      "container_removed": true
+    }
+  ],
+  "gpu_tested": false,
+  "legacy_worker_inference_tested": false,
+  "inference_cancellation_verified": false,
+  "runtime_evidence_granted": false,
+  "activation_approved": false
+}

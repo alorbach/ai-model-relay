@@ -16,6 +16,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Test protected runner startup and session fencing
+        shell: pwsh
+        run: ./test/build45-runner-source.test.ps1
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:

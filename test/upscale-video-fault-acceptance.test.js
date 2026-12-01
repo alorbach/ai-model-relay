@@ -8,6 +8,7 @@ const path = require('node:path');
 const { EventEmitter, once } = require('node:events');
 const { PassThrough } = require('node:stream');
 const { createHash, randomBytes, randomUUID } = require('node:crypto');
+const { spawn: spawnClient } = require('node:child_process');
 const { test } = require('node:test');
 const { createUpscaleRoutes, UPSCALE_PREFIX: PUBLIC } = require('../src/upscale-coordinator-routes');
 const { EXPERIMENT_IMAGE, MAX_INPUT_BYTES } = require('../src/upscale-video-sandbox');
@@ -17,14 +18,70 @@ const { RenderStorageBudget } = require('../src/render-storage-budget');
 const { JobManager } = require('../src/job-manager');
 const { client } = require('../scripts/upscale-video-http-acceptance');
 const { runFaultAcceptance } = require('../scripts/upscale-video-fault-acceptance');
+const { runFailureSession } = require('../scripts/build45-upscale-failure-acceptance');
+const { OPERATOR_IMAGE_UPSCALE_PATH: IMAGE } = require('../src/upscale-image-e2e');
+const { CANCELLATION_MODEL, CANCELLATION_PAUSED_PHASE, CANCELLATION_WORKER_SHA256, CANCELLATION_FIXTURE_SHA256 } = require('../src/upscale-image-cancellation');
 
 const origin = 'https://paired.test';
 const bridgeToken = 'paired-test-bridge-token';
 const acceptanceToken = randomBytes(32).toString('hex');
 const digest = value => createHash('sha256').update(value).digest('hex');
 const output = Buffer.from('1a45dfa3' + '99'.repeat(150), 'hex');
+const privateQueueDetail = 'PRIVATE-QUEUE-DIAGNOSTIC-NOT-FOR-EVIDENCE';
 
-async function harness(t, { enabled = true, inventoryFailure = false } = {}) {
+function mockImageCancellation(jobManager, mode, onAdmission) {
+  let active;
+  return async (req, res, url) => {
+    const route = url.pathname;
+    if (route !== IMAGE && !route.startsWith(IMAGE + '/')) return false;
+    const send = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (req.headers.origin !== origin || req.headers['x-alorbach-bridge-token'] !== bridgeToken) {
+      send(403, { success: false });
+      return true;
+    }
+    if (req.method === 'POST' && route === IMAGE) {
+      const requestId = req.headers['x-alorbach-request-id'];
+      const parts = [];
+      for await (const part of req) parts.push(part);
+      assert.equal(digest(Buffer.concat(parts)), CANCELLATION_FIXTURE_SHA256);
+      const job = jobManager.enqueue({ requestId, type: 'upscale', provider: 'local-upscale', resource: 'gpu', model: CANCELLATION_MODEL,
+        origin, ownerHash: digest(bridgeToken) }, ({ signal }) => new Promise(resolve => {
+        signal.addEventListener('abort', () => resolve({ success: false, category: 'cancelled', termination_confirmed: true }), { once: true });
+      }));
+      const identity = { request_id: requestId, local_job_id: job.id, worker_sha256: CANCELLATION_WORKER_SHA256 };
+      active = { identity, terminal: false };
+      onAdmission();
+      if (mode === 'lose-admission') res.destroy();
+      await job.promise;
+      active.terminal = true;
+      if (mode === 'lose-admission' || mode === 'lose-completion') res.destroy();
+      else send(409, { ...identity, success: false, category: 'cancelled', termination_confirmed: true,
+        ...(active.cancelledWithBarrier ? { cuda_forward_barrier_observed: true, attach_cli_signal_request_accepted: mode !== 'no-attach-ack' } : {}) });
+    } else if (active && req.method === 'GET' && route === `${IMAGE}/${active.identity.request_id}/status`) {
+      send(200, { ...active.identity, success: true, status: active.terminal ? 'cancelled' : 'running',
+        inference_phase: ['wait-for-parent-abort', 'lose-admission'].includes(mode) ? 'waiting' : CANCELLATION_PAUSED_PHASE,
+        termination_confirmed: active.terminal });
+    } else if (active && req.method === 'POST' && route === IMAGE + '/cancel') {
+      const parts = [];
+      for await (const part of req) parts.push(part);
+      const body = JSON.parse(Buffer.concat(parts).toString('utf8'));
+      assert.equal(body.request_id, active.identity.request_id);
+      if (jobManager.cancelOwned(active.identity.local_job_id, { origin, ownerHash: digest(bridgeToken) })) {
+        active.cancelledWithBarrier = body.require_cuda_forward_barrier === true;
+        send(200, { ...active.identity, success: true, status: 'cancelling', cuda_forward_barrier_observed: active.cancelledWithBarrier });
+      } else {
+        send(404, { success: false });
+      }
+    } else if (active && mode === 'unexpected-artifact' && route === `${IMAGE}/${active.identity.request_id}/artifact`) {
+      send(200, {});
+    } else {
+      send(404, { success: false });
+    }
+    return true;
+  };
+}
+
+async function harness(t, { enabled = true, inventoryFailure = false, faultSession = '', loseVideoReceipt = false } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'upscale-fault-'));
   const jobManager = new JobManager();
   const containers = new Map(), producerFixtures = [], inventories = [];
@@ -101,9 +158,28 @@ async function harness(t, { enabled = true, inventoryFailure = false } = {}) {
     jobManager, security, requirePairing, storageBudget, uploads: uploads.blenderUploads,
   });
   storageBudget.initializeWith(() => Promise.all([uploads.initializeStorage(), routes.initializeStorage()]));
+  let markImageStarted;
+  const imageStarted = new Promise(resolve => { markImageStarted = resolve; });
+  const image = faultSession && mockImageCancellation(jobManager, faultSession, markImageStarted);
+  let loseAdmission = loseVideoReceipt;
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
+      if (image && url.pathname === '/v1/status') {
+        const jobs = jobManager.snapshot();
+        for (const job of jobs.recent) job.session_input = privateQueueDetail;
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ success: true, jobs }));
+        return;
+      }
+      if (image && await image(req, res, url)) return;
+      if (loseAdmission && req.method === 'POST' && url.pathname === OPERATOR) {
+        const end = res.end;
+        res.end = function (...args) {
+          if (this.statusCode !== 202) return end.apply(this, args);
+          loseAdmission = false;
+          return this.destroy();
+        };
+      }
       if (await uploads.handle(req, res, url) || await routes.handle(req, res, url)) return;
       res.writeHead(404).end('{}');
     } catch (error) { res.destroy(error); }
@@ -119,8 +195,124 @@ async function harness(t, { enabled = true, inventoryFailure = false } = {}) {
     await fs.rm(root, { recursive: true, force: true });
   });
   const config = { port: server.address().port, origin, bridgeToken, acceptanceToken };
-  return { config, jobManager, routes, containers, producerFixtures, inventories };
+  return { config, jobManager, routes, containers, producerFixtures, inventories, imageStarted };
 }
+
+test('protected fault session correlates cancellation and every video case with the actual shared queue', async t => {
+  const h = await harness(t, { faultSession: 'complete' });
+  const { session, image, video } = await runFailureSession({ ...h.config, sessionId: '0123456789abcdef'.repeat(2), trayPid: 21, serverPid: 22 });
+  assert.equal(session.state, 'passed', JSON.stringify({ session, image, video }));
+  assert.equal(session.safe_to_stop, true);
+  assert.equal(session.serving_evidence, false);
+  assert.equal(image.running_phase, CANCELLATION_PAUSED_PHASE);
+  assert.equal(image.attach_cli_signal_request_accepted, true);
+  assert.equal(image.terminal_status, 'cancelled');
+  assert.equal(image.owner_artifact_status, 404);
+  assert.deepEqual(session.image_queue, { request_id: image.request_id, queue_request_id: image.request_id,
+    queue_job_id: image.local_job_id, terminal_status: 'cancelled' });
+  assert.equal(video.cases.length, 6);
+  assert.deepEqual(video.cases.map(item => item.upload_absence_status), [404, 404, 404, 404, 404, 404]);
+  assert.deepEqual(video.cases.map(item => item.server_content_verified), [true, false, false, false, undefined, true]);
+  assert.deepEqual(video.cases.map(item => item.artifact_count), [1, 0, 0, 0, undefined, 1]);
+  for (const [index, item] of video.cases.entries()) {
+    const check = session.video_checks[index];
+    if (item.admission_status === 413) assert.equal(check.no_queue_admission_observed, true);
+    else {
+      assert.equal(check.job_id, item.job_id);
+      assert.equal(check.queue_request_id, item.job_id);
+      assert.equal(item.wrong_pairing_artifact_status, 403);
+      assert.equal(item.wrong_operator_artifact_status, 404);
+      assert.equal(item.public_artifact_status, 404);
+    }
+  }
+  const evidence = JSON.stringify({ session, image, video });
+  for (const privateValue of [bridgeToken, acceptanceToken, origin, privateQueueDetail]) assert.equal(evidence.includes(privateValue), false);
+  assert.equal(h.containers.size, 0);
+});
+
+for (const options of [{ faultSession: 'lose-completion' }, { faultSession: 'complete', loseVideoReceipt: true }]) {
+  test(`protected fault session remains unsafe on missing ${options.loseVideoReceipt ? 'video admission' : 'image completion'}`, async t => {
+    const h = await harness(t, options);
+    const { session, image, video } = await runFailureSession({ ...h.config, sessionId: '0123456789abcdef'.repeat(2), trayPid: 21, serverPid: 22 });
+    assert.equal(session.state, 'incomplete');
+    assert.equal(session.safe_to_stop, false);
+    if (options.loseVideoReceipt) {
+      assert.equal(image.termination_confirmed, true);
+      assert.equal(video.cases.length, 1);
+      assert.equal(video.cases[0].admission_uncertain, true);
+      assert.equal(video.cases[0].upload_delete_status, undefined);
+    } else {
+      assert.equal(image.termination_confirmed, false);
+      assert.equal(video.cases.length, 0);
+    }
+  });
+}
+
+test('a proved cancelled image can be safe to stop without claiming a passing CUDA abort', async t => {
+  const h = await harness(t, { faultSession: 'no-attach-ack' });
+  const { session, image, video } = await runFailureSession({ ...h.config, sessionId: '0123456789abcdef'.repeat(2), trayPid: 21, serverPid: 22 });
+  assert.equal(session.state, 'incomplete');
+  assert.equal(session.safe_to_stop, true);
+  assert.equal(image.termination_confirmed, true);
+  assert.equal(image.owner_artifact_status, 404);
+  assert.equal(image.attach_cli_signal_request_accepted, undefined);
+  assert.equal(video.cases.length, 0);
+});
+
+test('a lost initial image reply triggers owner-scoped cancellation and retains the uncertain fence', async t => {
+  const h = await harness(t, { faultSession: 'lose-admission' });
+  const { session, image, video } = await runFailureSession({ ...h.config, sessionId: '0123456789abcdef'.repeat(2), trayPid: 21, serverPid: 22 });
+  assert.equal(image.admission_attempted, true);
+  assert.equal(image.cleanup_cancel_status, 200);
+  assert.equal(image.termination_confirmed, false);
+  const [job] = h.jobManager.snapshot().recent;
+  assert.equal(job.request_id, image.request_id);
+  assert.equal(job.status, 'cancelled');
+  assert.equal(h.jobManager.running.size, 0);
+  assert.equal(session.safe_to_stop, false);
+  assert.equal(session.state, 'incomplete');
+  assert.equal(video.cases.length, 0);
+});
+
+test('a cancelled image with an unexpected artifact cannot authorize a stop', async t => {
+  const h = await harness(t, { faultSession: 'unexpected-artifact' });
+  const { session, image, video } = await runFailureSession({ ...h.config, sessionId: '0123456789abcdef'.repeat(2), trayPid: 21, serverPid: 22 });
+  assert.equal(session.state, 'incomplete');
+  assert.equal(session.safe_to_stop, false);
+  assert.equal(image.termination_confirmed, true);
+  assert.equal(image.owner_artifact_status, 200);
+  assert.equal(video.cases.length, 0);
+});
+
+test('a disconnected Build45 parent leaves only non-authorizing, hash-bound evidence and admits no video', { timeout: 10000 }, async t => {
+  const h = await harness(t, { faultSession: 'wait-for-parent-abort' });
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'build45-fault-session-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const child = spawnClient(process.execPath, [require.resolve('../scripts/build45-upscale-failure-acceptance'), directory],
+    { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const output = [];
+  child.stdout.on('data', chunk => output.push(chunk));
+  child.stderr.on('data', chunk => output.push(chunk));
+  const closed = once(child, 'close');
+  child.stdin.write(JSON.stringify({ ...h.config, sessionId: '0123456789abcdef'.repeat(2), trayPid: 21, serverPid: 22 }) + '\n');
+  await Promise.race([h.imageStarted, closed.then(() => { throw new Error('Child exited before admission mock.'); })]);
+  child.stdin.end();
+  assert.deepEqual(await closed, [0, null]);
+  assert.equal(output.length, 0);
+  const files = await fs.readdir(directory);
+  assert.deepEqual(files.sort(), ['image-cancellation-report.json', 'session-result.pending.json', 'video-fault-report.json']);
+  const raw = await Promise.all(files.map(file => fs.readFile(path.join(directory, file), 'utf8')));
+  const session = JSON.parse(raw[1]);
+  assert.equal(session.safe_to_stop, false);
+  assert.equal(session.state, 'incomplete');
+  assert.equal(session.image_report_sha256, digest(raw[0]));
+  assert.equal(session.video_report_sha256, digest(raw[2]));
+  const image = JSON.parse(raw[0]);
+  assert.equal(image.terminal_status, 'cancelled');
+  assert.equal(image.state, 'incomplete');
+  assert.deepEqual(JSON.parse(raw[2]).cases, []);
+  for (const privateValue of [bridgeToken, acceptanceToken, origin, privateQueueDetail]) assert.equal(raw.join('').includes(privateValue), false);
+});
 
 test('operator fault plan exercises the shared route, fixed cases and exact-name cleanup', async t => {
   const h = await harness(t);

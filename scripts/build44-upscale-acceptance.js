@@ -262,5 +262,5 @@ async function main() {
   }
 }
 
-module.exports = { runSession, IMAGE_MODELS, IMAGE_FIXTURE_SHA256, privateControl };
+module.exports = { runSession, IMAGE_MODELS, IMAGE_FIXTURE_SHA256, privateControl, queue, findTerminalJob, writeNew };
 if (require.main === module) main().catch(() => { process.exitCode = 1; });

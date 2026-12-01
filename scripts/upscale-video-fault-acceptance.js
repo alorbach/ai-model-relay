@@ -6,13 +6,19 @@ const { createHash, randomUUID } = require('crypto');
 const { setTimeout: delay } = require('timers/promises');
 const { client, boundedCleanup } = require('./upscale-video-http-acceptance');
 const { EXPERIMENT_IMAGE, MAX_INPUT_BYTES } = require('../src/upscale-video-sandbox');
-const { OPERATOR_VIDEO_PREFIX, VIDEO_ACCEPTANCE_FIXTURES, VIDEO_FAULT_CASES } = require('../src/upscale-video-operator-acceptance');
+const { OPERATOR_VIDEO_PREFIX, OPERATOR_VIDEO_HEADER, VIDEO_ACCEPTANCE_FIXTURES, VIDEO_FAULT_CASES } = require('../src/upscale-video-operator-acceptance');
 
 const UPLOADS = '/v1/relay/render/uploads';
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'quarantined']);
 const CASE_DEADLINE_MS = 120000;
 const CHUNK_BYTES = 1024 ** 2;
+const TERMINAL_CODES = new Set(['upscale_artifact_invalid', 'upscale_artifact_quota', 'upscale_cancelled',
+  'upscale_termination_unconfirmed', 'upscale_storage_cleanup_unconfirmed', 'local_job_cancelled', 'local_gpu_termination_unconfirmed']);
+const FAILURE_CODES = new Set(['job_identity_unverified', 'observation_deadline', 'upload_admission_unverified', 'upload_chunk_rejected',
+  'upload_finalization_unverified', 'unexpected_size_rejection', 'job_admission_unverified', 'oversized_job_admitted',
+  'termination_unconfirmed', 'control_download_unverified', 'fault_cleanup_or_artifact_unverified', 'media_rejection_unverified',
+  'artifact_owner_scope_unverified']);
 const digest = value => createHash('sha256').update(value).digest('hex');
 const healthyControl = label => ({ label, fixture: VIDEO_ACCEPTANCE_FIXTURES[0], scale: 2, expected: 'completed' });
 const testedFault = label => ({ label, caseName: label, ...VIDEO_FAULT_CASES[label] });
@@ -56,7 +62,7 @@ async function waitForTerminal(call, route, matchJob, signal, deadlineMs) {
   throw new Error('observation_deadline');
 }
 
-async function runCase(call, spec, bytes, signal) {
+async function runCase(call, spec, bytes, signal, wrongAcceptanceToken) {
   const result = { case: spec.label, expected: spec.expected, input_size_bytes: bytes.length,
     input_sha256: digest(bytes), requested_scale: spec.scale, state: 'failed' };
   let uploadRoute, jobRoute, jobId, terminal, admissionUncertain = false, uploadUncertain = false;
@@ -66,8 +72,10 @@ async function runCase(call, spec, bytes, signal) {
   const recordTerminal = value => {
     terminal = value;
     result.terminal_status = value.status;
-    result.terminal_code = typeof value.code === 'string' && /^(?:upscale|local)_[a-z_]+$/.test(value.code) ? value.code : null;
+    result.terminal_code = TERMINAL_CODES.has(value.code) ? value.code : null;
     result.termination_confirmed = value.termination_confirmed === true && value.status !== 'quarantined';
+    if (typeof value.content_verified === 'boolean') result.server_content_verified = value.content_verified;
+    if (Array.isArray(value.artifacts)) result.artifact_count = value.artifacts.length;
     const observations = value.acceptance_observations;
     if (spec.caseName) {
       result.producer_cleanup_confirmed = observations?.producer_cleanup_confirmed === true;
@@ -142,9 +150,22 @@ async function runCase(call, spec, bytes, signal) {
         result.producer_cleanup_confirmed && result.verifier_cleanup_confirmed !== false, 'fault_cleanup_or_artifact_unverified');
       requireObservation(terminal.status === 'failed' && result.terminal_code === 'upscale_artifact_invalid', 'media_rejection_unverified');
     }
+    if (wrongAcceptanceToken) {
+      signal?.throwIfAborted();
+      const options = { artifact: true };
+      const [wrongPairing, wrongOperator, publicArtifact] = await Promise.all([
+        call('GET', artifactRoute, undefined, { 'X-Alorbach-Bridge-Token': randomUUID() }, options),
+        call('GET', artifactRoute, undefined, { [OPERATOR_VIDEO_HEADER]: wrongAcceptanceToken }, options),
+        call('GET', `/v1/relay/jobs/render/upscale/${jobId}/artifacts/result`, undefined, undefined, options),
+      ]);
+      result.wrong_pairing_artifact_status = wrongPairing.status;
+      result.wrong_operator_artifact_status = wrongOperator.status;
+      result.public_artifact_status = publicArtifact.status;
+      requireObservation(wrongPairing.status === 403 && wrongOperator.status === 404 && publicArtifact.status === 404, 'artifact_owner_scope_unverified');
+    }
     result.state = 'passed';
   } catch (error) {
-    result.failure = signal?.aborted ? 'interrupted' : /^[a-z_]+$/.test(error?.message || '') ? error.message : 'acceptance_request_failed';
+    result.failure = signal?.aborted ? 'interrupted' : FAILURE_CODES.has(error?.message) ? error.message : 'acceptance_request_failed';
   } finally {
     const cleanup = boundedCleanup(call);
     if (jobRoute && !terminal) {
@@ -152,6 +173,10 @@ async function runCase(call, spec, bytes, signal) {
         result.cleanup_cancel_status = (await cleanup('DELETE', jobRoute)).status;
         recordTerminal(await waitForTerminal(cleanup, jobRoute, matchesJob, undefined, 60000));
       } catch { result.termination_confirmed = false; }
+    }
+    if (wrongAcceptanceToken && terminal && result.termination_confirmed && terminal.status !== 'completed' && result.artifact_status === undefined) {
+      try { result.artifact_status = (await cleanup('GET', `${jobRoute}/artifacts/result`)).status; }
+      catch { /* Absence remains unconfirmed. */ }
     }
     if (uploadRoute && !admissionUncertain && (!jobRoute || result.termination_confirmed === true)) {
       try {
@@ -167,15 +192,19 @@ async function runCase(call, spec, bytes, signal) {
         }
       } catch { result.upload_delete_status = null; }
     }
+    const artifactAccountedFor = !jobRoute || !wrongAcceptanceToken || (terminal?.status === 'completed'
+      ? result.artifact_count === 1 && result.server_content_verified === true && result.artifact_status === 200 &&
+        Number.isSafeInteger(result.output_size_bytes) && result.output_size_bytes > 0 && /^[a-f0-9]{64}$/.test(result.output_sha256)
+      : result.artifact_count === 0 && result.server_content_verified === false && result.artifact_status === 404);
     result.safe_to_stop = !admissionUncertain && !uploadUncertain && (!uploadRoute || result.upload_absence_status === 404) &&
-      (!jobRoute || result.termination_confirmed === true);
+      (!jobRoute || result.termination_confirmed === true) && artifactAccountedFor;
     if (admissionUncertain) result.admission_uncertain = true;
     if (uploadUncertain) result.upload_admission_uncertain = true;
   }
   return result;
 }
 
-async function runFaultAcceptance(config, signal) {
+async function runFaultAcceptance(config, signal, { protectedSession = false, observe = () => true } = {}) {
   const call = client(config);
   const report = { state: 'incomplete', scope: 'fixed video rejection and recovery HTTP acceptance', serving_evidence: false, cases: [],
     blocked_cases: { 'cancel-running': 'cuda_synchronized_marker_unavailable', 'timeout-running': 'cuda_synchronized_marker_unavailable' } };
@@ -188,11 +217,13 @@ async function runFaultAcceptance(config, signal) {
     return report;
   }
   report.image_id = EXPERIMENT_IMAGE;
+  const wrongAcceptanceToken = protectedSession && (config.acceptanceToken === '0'.repeat(64) ? '1'.repeat(64) : '0'.repeat(64));
   for (const spec of PLAN) {
     const bytes = spec.fixture ? fixtures.get(spec.fixture.name) : Buffer.alloc(MAX_INPUT_BYTES + 1);
-    const result = await runCase(call, spec, bytes, signal);
+    const result = await runCase(call, spec, bytes, signal, wrongAcceptanceToken);
     report.cases.push(result);
-    if (result.state !== 'passed' || !result.safe_to_stop) return report;
+    const observed = await observe(result);
+    if (result.state !== 'passed' || !result.safe_to_stop || !observed) return report;
   }
   report.state = 'fixture_rejections_passed';
   return report;
