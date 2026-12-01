@@ -1,0 +1,35 @@
+sandbox/asr/qwen-alignment-retry/qwen_alignment_retry.py
+  s_a693de8e77e04c::t_bb544008082c2f 12,40-42,48
+  s_a693de8e77e04c::t_566fcbe057ccbf 79-84,90
+  s_a693de8e77e04c::t_8416da3595a213 1-11,13-39,43-47,49-78,85-89,91-122
+docs/asr-legacy-sandbox.md
+  s_a693de8e77e04c::t_d6a167e6bb1fbd 355
+  s_a693de8e77e04c::t_0d29498e8246f8 335,337-354
+  s_a693de8e77e04c::t_bb544008082c2f 356-368
+  s_a693de8e77e04c::t_928a9bcc05c852 369-378
+  s_a693de8e77e04c::t_086222472f8b6c 333-334,336
+sandbox/asr/qwen-alignment-retry/Dockerfile
+  s_a693de8e77e04c::t_8416da3595a213 1-8
+sandbox/asr/qwen-diagnostics/test_instrument_workers.py
+  s_a693de8e77e04c::t_bb544008082c2f 270-277
+  s_a693de8e77e04c::t_029d859cc1a3d3 269,278
+  s_a693de8e77e04c::t_892c233de3d353 20-23,63-71,232-260,262-268
+  s_a693de8e77e04c::t_9add603e2542d4 261
+  s_a693de8e77e04c::t_5599c6742076a1 72-122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "487127e5c6fdb20ef6d9dc110f7f82ce7de3e6d6",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
