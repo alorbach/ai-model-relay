@@ -1,0 +1,32 @@
+sandbox/asr/qwen-alignment-retry/worker.overlay.lock.json
+  s_a693de8e77e04c::t_bb4d7e170df534 1-5
+docs/asr-legacy-sandbox.md
+  s_a693de8e77e04c::t_b60313a983e7be 366
+  s_a693de8e77e04c::t_a5da70f00ccd6c 373-386
+sandbox/asr/qwen-alignment-retry/cpu-overlay.receipt.json
+  s_a693de8e77e04c::t_9b642d60017e7f 1-181
+test/asr-legacy-operator-probe.test.js
+  s_a693de8e77e04c::t_a5da70f00ccd6c 17,302-303,306-307,319,337-349
+  s_a693de8e77e04c::t_abfc990d53d7c5 350-352
+sandbox/asr/qwen-diagnostics/build-and-verify-cpu.js
+  s_a693de8e77e04c::t_bb4d7e170df534 17-19,53-78,80,82-83,85,91-92,98-99,109-113,124,127-128
+src/asr-legacy-operator-probe.js
+  s_a693de8e77e04c::t_77263c950f25bc 51,122-129,136,138-139,144-149,153,155
+  s_a693de8e77e04c::t_a5da70f00ccd6c 39-49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c32f99d1a1ac308970c1bf6c57f704a0cb549fa0",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
