@@ -189,6 +189,14 @@ public serving. Without either acknowledgement, APISR is rejected before the
 Docker or GPU preflight. The already reviewed shared GPU queue and model/image
 pins remain unchanged.
 
+On 2026-12-01, a paired Build50 operator test ran these three profiles in
+sequence through the shared GPU queue using a synthetic tile-boundary fixture.
+APISR x2 passed with verified output integrity; SwinIR x2 and HAT-S x2 failed.
+The recorded responses did not include a failure class or recognized code, so
+their cause remains unknown. All three worker terminations were confirmed. The
+test-only APISR acceptance did not enable public serving or save consent. The
+Relay returned to normal operation with video and both Whisper gates enabled.
+
 ### Build44 supervised run on 2026-12-01
 
 All four profiles completed CUDA jobs through the installed Relay's loopback
