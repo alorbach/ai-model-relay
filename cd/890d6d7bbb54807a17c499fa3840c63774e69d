@@ -1,0 +1,20 @@
+docs/asr-legacy-sandbox.md
+  s_a693de8e77e04c::t_ba9940a471ccba 300-304
+  s_a693de8e77e04c::t_d332825db0b6a6 290-299,305
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cd890d6d7bbb54807a17c499fa3840c63774e69d",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
