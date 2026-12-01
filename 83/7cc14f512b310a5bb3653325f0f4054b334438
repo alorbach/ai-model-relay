@@ -1,0 +1,23 @@
+docs/upscale-video-acceptance.md
+  s_a693de8e77e04c::t_73b332edf8ebea 140-141
+  s_a693de8e77e04c::t_8b1130b5b7fd3a 136-139
+  s_a693de8e77e04c::t_2f5e947f45cd14 9-10,126-135,142-143,220,223-225,229,234,241-242
+docs/upscale-jobs.md
+  s_a693de8e77e04c::t_2f5e947f45cd14 126-130
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "837cc14f512b310a5bb3653325f0f4054b334438",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
