@@ -1,0 +1,33 @@
+docs/asr-legacy-sandbox.md
+  s_a693de8e77e04c::t_996227efd1e33a 169-177
+src/upscale-image-operator-probe.js
+  s_a693de8e77e04c::t_5630395e4e05c2 13-18,52-53,56-62,111-113,116,121-122
+src/asr-legacy-operator-probe.js
+  s_a693de8e77e04c::t_5630395e4e05c2 38-41,64-70,74,77-78,92-94,122-127,151-152
+src/asr-sandbox.js
+  s_a693de8e77e04c::t_5630395e4e05c2 167-169,171-173
+  s_a693de8e77e04c::t_996227efd1e33a 170
+test/asr-legacy-operator-probe.test.js
+  s_a693de8e77e04c::t_996227efd1e33a 172,179-215,217
+  s_a693de8e77e04c::t_55a19f89abde0c 216,218
+docs/upscale-image-sandbox.md
+  s_a693de8e77e04c::t_996227efd1e33a 129-132
+test/upscale-image-sandbox.test.js
+  s_a693de8e77e04c::t_996227efd1e33a 17,20-21,29,32,69-75,121-138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7a0e273f1b2526ae92ae6147be7a610b794b7c1f",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
