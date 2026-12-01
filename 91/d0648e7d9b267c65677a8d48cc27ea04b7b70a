@@ -1,0 +1,81 @@
+scripts/run-build44-upscale-acceptance.ps1
+  s_8f5d0edab2b19f::t_222aadd6c1f40f 40,86,140,204
+  s_a693de8e77e04c::t_08af42c78c7f4b 23
+  s_a693de8e77e04c::t_b861401dca68aa 143
+sandbox/asr/whisper-evidence/cpu-overlay-checks.py
+  s_a693de8e77e04c::t_68df3f6baac3f3 1-10
+test/upscale-video-fault-acceptance.test.js
+  s_a693de8e77e04c::t_f3fd533b66ccd2 21-23,30,33-52,55-56,58,60-61,64-68,77-84,164,168-182,199-215,217-248
+  s_a693de8e77e04c::t_0f81e21249369d 54,57,259-273
+  s_a693de8e77e04c::t_99ab935e755a92 69-74
+  s_a693de8e77e04c::t_852f3c0bc32d53 75-76,216,251-258,274-284,315
+  s_a693de8e77e04c::t_1c9afe97191243 288
+  s_a693de8e77e04c::t_fe47ae2e3c8b29 316
+  s_a693de8e77e04c::t_d1f927e13d8b19 62-63
+  s_a693de8e77e04c::t_5946239d7a3955 11,32,53,59,161-163,198,285-287,289-314
+scripts/run-build45-upscale-failure-acceptance.ps1
+  s_a693de8e77e04c::t_894ed52104b8a1 3,74-81,109-110,112-114,117-124,128-134,136-137,139-146,160-164,171,175-179,181,186
+  s_a693de8e77e04c::t_33039e7bbdb3ed 25-73,82-101,104-108,111,125-127,135,156-159,165-170,172-174,180,182-185
+  s_a693de8e77e04c::t_caecb722b9baf9 138
+  s_a693de8e77e04c::t_1ed36ba84c5cfa 204
+  s_a693de8e77e04c::t_988b697ba3909d 102-103,115-116,187,238,298,367
+  s_a693de8e77e04c::t_57431ee4102ad4 1-2,4-12,15-24,147-155,188-189,191-203,205-215,217-224,229,233-237,239-247,253-255,259-292,294-297,299-300,302-303,305-307,309-314,316-318,322-324,326-366,368-379
+  s_a693de8e77e04c::t_31502836183ce2 13-14,190,216,225-228,230-232,248-252,256-258,293,301,304,308,315,319-321,325
+scripts/build45-upscale-failure-acceptance.js
+  s_a693de8e77e04c::t_bfe3082295434d 1-83,85-131
+  s_a693de8e77e04c::t_27812a14acbe79 84
+docs/asr-legacy-sandbox.md
+  s_a693de8e77e04c::t_deed2362664021 219
+  s_a693de8e77e04c::t_946d98006cc01a 220-226
+  s_a693de8e77e04c::t_438ce126fcf9d8 214-218
+scripts/upscale-video-fault-acceptance.js
+  s_a693de8e77e04c::t_27812a14acbe79 78,177-180,195-198,200
+  s_a693de8e77e04c::t_bbe41bf6a4f5a2 16-21,75,168
+  s_a693de8e77e04c::t_02002be621a315 9,65,77,153-165,207,220,223,225-226
+test/build45-runner-source.test.ps1
+  s_a693de8e77e04c::t_33a4913f4b50fe 76
+  s_a693de8e77e04c::t_374c29e807e71c 1-13,44-47,65-75,77,80-142
+  s_a693de8e77e04c::t_8533925c716616 14-43,48-64
+  s_a693de8e77e04c::t_7ea6a42a0948c4 78-79
+scripts/build44-upscale-acceptance.js
+  s_a693de8e77e04c::t_02002be621a315 265
+sandbox/asr/whisper-evidence/cpu-overlay-layer-inspect.json
+  s_a693de8e77e04c::t_ea6ec58782c019 1-86
+scripts/upscale-operator-runner-common.ps1
+  s_a693de8e77e04c::t_08af42c78c7f4b 1-129,131-154,156-183,185-194
+  s_a693de8e77e04c::t_b861401dca68aa 130,155,184
+scripts/upscale-image-cancellation-acceptance.js
+  s_a693de8e77e04c::t_27812a14acbe79 133-136
+  s_a693de8e77e04c::t_0f81e21249369d 114-116
+  s_a693de8e77e04c::t_bbe41bf6a4f5a2 93
+  s_a693de8e77e04c::t_02002be621a315 37,48,65-66,96,122-124,126-130
+sandbox/asr/whisper-evidence/cpu-overlay.receipt.json
+  s_a693de8e77e04c::t_438ce126fcf9d8 1-24,27-28,30,34-96
+  s_a693de8e77e04c::t_946d98006cc01a 25-26,29,31-33
+.github/workflows/ci.yml
+  s_a693de8e77e04c::t_a553519d92beda 19-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "91d0648e7d9b267c65677a8d48cc27ea04b7b70a",
+  "prompts": {},
+  "sessions": {
+    "s_8f5d0edab2b19f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22dfa-b39a-7781-aa7a-4627affb81ab",
+        "model": "unknown"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    },
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": null
+    }
+  }
+}
