@@ -107,10 +107,16 @@ Each slug is pinned to one immutable image from the existing CPU provisioning
 receipts. If the Relay GPU lane already has pending work or the scheduler is
 full at startup, the probe skips the attempt. Before each worker run, it
 checks the fixed local Docker endpoint for any existing Relay containers. It
-then requires a single NVIDIA GPU with at most 25% reported utilization, no
-listed compute processes and free VRAM at or above the fixed model floor. The
+then requires a single NVIDIA GPU with at most 25% reported utilization and
+free VRAM at or above the fixed model floor. The
 floor is 3, 5 or 9 GiB for Whisper Small, Medium or Large v3. It is 7024 MiB
 for Qwen 0.6B and the forced aligner, and 11024 MiB for Qwen 1.7B.
+
+On Linux and on Windows outside WDDM, a listed compute process blocks the
+probe. On Windows, the same device snapshot must identify the active driver
+model. WDDM can report desktop and system graphics contexts in its compute
+list, so a valid process list alone does not block a probe in that mode.
+Unavailable or malformed telemetry blocks the probe on every platform.
 
 The receipt records `gpu_scope: relay_queue_shared_gpu`,
 `host_exclusivity: unverified` and `gpu_priority: unverified`. The queue

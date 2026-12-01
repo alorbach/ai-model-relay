@@ -6,6 +6,7 @@ const GPU_SCOPE = Object.freeze({
 	gpu_scope: 'relay_queue_shared_gpu', host_exclusivity: 'unverified', gpu_priority: 'unverified',
 });
 const MAX_UTILIZATION_PERCENT = 25;
+const MAX_PROCESS_ID = 0xffffffff;
 const GPU_PROVIDERS = new Set(['local-upscale', 'local-image', 'local-asr', 'local-encode']);
 
 function relayGpuSlotBusy(jobManager) {
@@ -48,20 +49,30 @@ async function checkMediaOperatorGpu({ dockerExecutable, minimumFreeMiB, signal 
 	const compute = await checked(nvidiaSmi, ['--query-compute-apps=pid', '--format=csv,noheader,nounits'],
 		'operator_gpu_compute_snapshot_unavailable', nvidiaOptions);
 	if (compute.failure) return compute.failure;
-	if (compute.output) {
-		return preflightFailure(/^\d+(?:\r?\n\d+)*$/.test(compute.output)
-			? 'operator_gpu_compute_active' : 'operator_gpu_compute_snapshot_unavailable');
+	const processIds = compute.output ? compute.output.split(/\r?\n/) : [];
+	if (processIds.some(pid => !/^[1-9]\d{0,9}$/.test(pid) || Number(pid) > MAX_PROCESS_ID)) {
+		return preflightFailure('operator_gpu_compute_snapshot_unavailable');
 	}
+	if (processIds.length && !windows) return preflightFailure('operator_gpu_compute_active');
 
 	// With a single visible GPU, host ordinal zero and the fixed Docker GPU
 	// ordinal are unambiguous. Multi-GPU systems need an explicit UUID binding.
-	const gpu = await checked(nvidiaSmi, ['--query-gpu=index,memory.free,memory.total,utilization.gpu', '--format=csv,noheader,nounits'],
+	const fields = '--query-gpu=index,memory.free,memory.total,utilization.gpu' + (windows ? ',driver_model.current' : '');
+	const gpu = await checked(nvidiaSmi, [fields, '--format=csv,noheader,nounits'],
 		'operator_gpu_device_snapshot_unavailable', nvidiaOptions);
 	if (gpu.failure) return gpu.failure;
-	const match = /^0, *(\d{1,7}), *(\d{1,7}), *(\d{1,3})$/.exec(gpu.output);
-	if (!match) return preflightFailure('operator_gpu_device_snapshot_unavailable');
-	const [, free, total, utilization] = match.map(Number);
+	const columns = gpu.output.split(',').map(value => value.trim());
+	const [index, rawFree, rawTotal, rawUtilization, driverModel] = columns;
+	if (columns.length !== (windows ? 5 : 4) || index !== '0' || !/^\d{1,7}$/.test(rawFree) ||
+		!/^\d{1,7}$/.test(rawTotal) || !/^\d{1,3}$/.test(rawUtilization) ||
+		(windows && !['WDDM', 'TCC', 'MCDM'].includes(driverModel))) {
+		return preflightFailure('operator_gpu_device_snapshot_unavailable');
+	}
+	const [free, total, utilization] = [rawFree, rawTotal, rawUtilization].map(Number);
 	if (total <= 0 || free > total || utilization > 100) return preflightFailure('operator_gpu_device_snapshot_unavailable');
+	// WDDM can list desktop and system graphics contexts as compute entries.
+	// Their presence alone does not establish active CUDA work.
+	if (processIds.length && driverModel !== 'WDDM') return preflightFailure('operator_gpu_compute_active');
 	if (utilization > MAX_UTILIZATION_PERCENT) return preflightFailure('operator_gpu_device_active');
 	if (free < minimumFreeMiB) return preflightFailure('operator_gpu_vram_insufficient');
 	return null;

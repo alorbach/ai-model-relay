@@ -108,7 +108,10 @@ The probe reserves the shared Relay GPU lane to test each provisioned model
 with a fixed synthetic fixture. It checks the exact candidate image on the
 fixed local Docker endpoint. Before each worker run it checks for existing
 Relay containers and requires a single NVIDIA GPU with at most 25% reported
-utilization, no listed compute processes and at least 6144 MiB free VRAM.
+utilization and at least 6144 MiB free VRAM. A listed compute process blocks
+admission on Linux and on Windows outside a verified WDDM driver model.
+WDDM can report desktop and system graphics contexts in that list.
+Unavailable or malformed telemetry still blocks admission.
 The receipt records `gpu_scope: relay_queue_shared_gpu`,
 `host_exclusivity: unverified` and `gpu_priority: unverified`. The queue
 serializes Relay GPU jobs in the same process. Other applications or
