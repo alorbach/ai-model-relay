@@ -1,0 +1,49 @@
+sandbox/asr/qwen-diagnostics/build-and-verify-cpu.js
+  s_a693de8e77e04c::t_92bc658726c6d4 19-21,59,62,72-84,96-97,100,114-115,125-126
+test/asr-sandbox-relay-route.test.js
+  s_a693de8e77e04c::t_4d030175a5901e 276-288
+  s_a693de8e77e04c::t_95cfe562a581fc 65
+src/asr-whisper-evidence.js
+  s_a693de8e77e04c::t_4aaf0c570505dc 20,32,39,47
+  s_a693de8e77e04c::t_4f71dc40a94c11 17-19,53
+src/asr-qwen-evidence.js
+  s_a693de8e77e04c::t_a5f29954637cc5 1-7
+sandbox/asr/qwen-inference-evidence/worker.overlay.lock.json
+  s_a693de8e77e04c::t_92bc658726c6d4 1-6
+src/asr-sandbox.js
+  s_a693de8e77e04c::t_4f71dc40a94c11 11,76-79,180,185,214,239,248,252-254
+docs/asr-legacy-sandbox.md
+  s_a693de8e77e04c::t_4aaf0c570505dc 392-416
+sandbox/asr/qwen-inference-evidence/Dockerfile
+  s_a693de8e77e04c::t_ec60ce872c8db3 1-7
+sandbox/asr/qwen-inference-evidence/qwen_inference_evidence.py
+  s_a693de8e77e04c::t_ec60ce872c8db3 1-72
+src/asr-legacy-sandbox.js
+  s_a693de8e77e04c::t_a5f29954637cc5 7,9-13,16-19,22-25,32,45-46,48-49,69,71,80-81,84,129
+  s_a693de8e77e04c::t_92bc658726c6d4 20-21,47
+src/asr-legacy-operator-probe.js
+  s_a693de8e77e04c::t_7aae1e3ba536d1 9,54,135-136,138,140-142,144-146,149,151,154-157,161,164,189,193-194,217,228-229,234,237-238
+test/asr-legacy-operator-probe.test.js
+  s_a693de8e77e04c::t_4aaf0c570505dc 381-382
+  s_a693de8e77e04c::t_4d030175a5901e 67-69,82,86,355-380
+  s_a693de8e77e04c::t_de15f8a746d7a3 383-385
+sandbox/asr/qwen-diagnostics/test_instrument_workers.py
+  s_a693de8e77e04c::t_95cfe562a581fc 24-27,76-87,295-317
+  s_a693de8e77e04c::t_ff854eb0f86451 318-319
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "daec7685333c12724e1c848af105f6040d82ed6c",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
