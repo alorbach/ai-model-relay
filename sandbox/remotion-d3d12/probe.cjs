@@ -5,6 +5,12 @@ const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const { createRequire } = require('node:module');
 const { spawnSync } = require('node:child_process');
+// The pinned source is injected by the trusted host runner in the container;
+// the local import supports isolated tests and never starts a subprocess.
+const eglDetails = typeof __relayEglDetails === 'undefined'
+  ? require('./egl-diagnostic-primitives.cjs') : __relayEglDetails;
+const { EGL_INITIALIZE_HELPER, FIXED_PROGRAMS, FIXED_LIMITS, projectInitializeDetail,
+  projectFixedCheck, projectDiagnosticChecks } = eglDetails;
 
 const IMAGE = 'sha256:90103e6dcd76f1540bc29df037e66cf28bdff97e2bd6556446a405b5dcbd60c3';
 const ADAPTER = 'NVIDIA GeForce RTX 3060';
@@ -20,7 +26,7 @@ const COMPOSITOR = '/opt/relay/node_modules/@remotion/compositor-linux-x64-gnu';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 // Run outside Chromium in the same container and driver environment. Only
 // categorical evidence crosses the helper's stdio boundary.
-const EGL_PROBE = String.raw`
+const EGL_PROBE = EGL_INITIALIZE_HELPER + String.raw`
 import ctypes as c
 import json
 import re
@@ -58,6 +64,7 @@ def measure(report):
     get_proc = bind(egl, "eglGetProcAddress", ptr, c.c_char_p)
     get_display = bind(egl, "eglGetPlatformDisplay", ptr, uint, ptr, ptr)
     initialize = bind(egl, "eglInitialize", uint, ptr, int_ptr, int_ptr)
+    get_error = bind(egl, "eglGetError", c.c_int)
     bind_api = bind(egl, "eglBindAPI", uint, uint)
     choose_config = bind(egl, "eglChooseConfig", uint, ptr, int_ptr, c.POINTER(ptr), c.c_int, int_ptr)
     create_surface = bind(egl, "eglCreatePbufferSurface", ptr, ptr, ptr, int_ptr)
@@ -78,7 +85,8 @@ def measure(report):
     if not display:
         return
     report["stage"] = "initialize"
-    if not initialize(display, None, None):
+    report["initialize"] = initialize_with_diagnostic(initialize, get_error, display)
+    if report["initialize"]["result"] != "ok":
         return
 
     surface = context = None
@@ -151,15 +159,45 @@ function probeMesaEgl(spawnProcess = spawnSync) {
     });
     if (result.error?.code === 'ETIMEDOUT') return { ...failure, outcome: 'timeout' };
     if (result.error || result.status !== 0 || typeof result.stdout !== 'string') return failure;
-    const { stage, outcome, renderer, readback } = JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1));
+    const { stage, outcome, renderer, readback, initialize } = JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1));
     if (!['libraries', 'display', 'initialize', 'bind_api', 'choose_config', 'surface', 'context', 'make_current',
       'renderer', 'readback', 'cleanup', 'complete'].includes(stage) || !['passed', 'rejected', 'error'].includes(outcome)) return failure;
-    return { stage, outcome,
+    const safeInitialize = projectInitializeDetail(initialize);
+    return { stage, outcome, ...(safeInitialize ? { initialize: safeInitialize } : {}),
       ...(['nvidia_d3d12', 'other_d3d12', 'software', 'other', 'unavailable'].includes(renderer) ? { renderer } : {}),
       ...(['passed', 'mismatch', 'unavailable'].includes(readback) ? { readback } : {}) };
   } catch {
     return failure;
   }
+}
+
+// Run only after an EGL initialize failure in this already-reserved GPU
+// worker. Programs and executables are fixed; stderr never leaves the child.
+function probeEglDependencyChecks(spawnProcess = spawnSync) {
+  const checks = {};
+  for (const { id, program } of FIXED_PROGRAMS) {
+    let outcome = 'process_error';
+    try {
+      const result = spawnProcess(FIXED_LIMITS.executable, ['-I', '-c', program], {
+        encoding: 'utf8', timeout: FIXED_LIMITS.timeout_ms, killSignal: FIXED_LIMITS.kill_signal,
+        maxBuffer: FIXED_LIMITS.max_output_bytes, stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      if (result.error?.code === 'ETIMEDOUT') outcome = 'timeout';
+      else if (!result.error && result.status === 0) outcome = projectFixedCheck(id, result.stdout)?.outcome || 'invalid';
+    } catch { /* No raw error or stderr crosses the diagnostic boundary. */ }
+    checks[id] = outcome;
+  }
+  return projectDiagnosticChecks(checks);
+}
+
+function probeEglWithDetails(mesaProbe = probeMesaEgl, dependencyProbe = probeEglDependencyChecks) {
+  const egl = mesaProbe();
+  if (egl.stage === 'initialize' && egl.outcome === 'error' &&
+      ['egl_false', 'call_exception'].includes(egl.initialize?.result)) {
+    const checks = dependencyProbe();
+    if (checks) return { ...egl, checks };
+  }
+  return egl;
 }
 
 function hardwareRenderer(value) {
@@ -301,7 +339,7 @@ async function probe() {
     const libraries = workerBoundary(true);
     report.libraries = libraries;
     diagnostics.stage = 'mesa_egl';
-    diagnostics.egl = probeMesaEgl();
+    diagnostics.egl = probeEglWithDetails();
     diagnostics.stage = 'load_browser';
     const load = createRequire('/opt/relay/package.json');
     const { openBrowser, selectComposition, renderMedia } = load('@remotion/renderer');
@@ -405,4 +443,4 @@ function verifyPixels(rgb) {
 }
 
 module.exports = { IMAGE, ADAPTER, DRIVER_FILES, DRIVER_PINS, MAX_VIDEO, accepted, hardwareRenderer, workerBoundary, probe,
-  probeMesaEgl, verifyBrowser, verifyVideo, verifyPixels };
+  probeMesaEgl, probeEglDependencyChecks, probeEglWithDetails, verifyBrowser, verifyVideo, verifyPixels };

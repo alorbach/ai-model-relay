@@ -7,16 +7,19 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const { createHash } = require('node:crypto');
+const vm = require('node:vm');
 const { setTimeout: delay } = require('node:timers/promises');
 const test = require('node:test');
-const { containerArgs, inspectBoundary, pinnedSource, maintenanceSnapshot, safeDockerMounts, relaySnapshotScript,
+const { containerArgs, inspectBoundary, pinnedSource, pinnedDetailSource, maintenanceSnapshot, safeDockerMounts, relaySnapshotScript,
   runExperiment, runQueuedD3D12Probe, DRIVER_IMAGE } = require('../src/remotion-d3d12-experiment');
 const { createStartupRemotionProbe } = require('../src/operator-gpu-coordinator');
 const { JobManager } = require('../src/job-manager');
 const { createServer } = require('../src/server');
 const { runBounded, cleanupNamed } = require('../src/remotion-d3d12-runtime');
 const { acquireMaintenanceLock } = require('../src/remotion-d3d12-lock');
-const { accepted, probeMesaEgl, verifyBrowser, verifyPixels, IMAGE, DRIVER_PINS } = require('../sandbox/remotion-d3d12/probe.cjs');
+const { accepted, probeMesaEgl, probeEglDependencyChecks, probeEglWithDetails, verifyBrowser, verifyPixels, IMAGE, DRIVER_PINS } = require('../sandbox/remotion-d3d12/probe.cjs');
+const { FIXED_PROGRAMS } = require('../sandbox/remotion-d3d12/egl-diagnostic-primitives.cjs');
+const { projectD3D12RendererCheck } = require('../src/remotion-probe-config');
 
 test('hardware acceptance requires NVIDIA D3D12 in both WebGL contexts and browser CDP', () => {
   const hardware = 'ANGLE (Microsoft Corporation, D3D12 (NVIDIA GeForce RTX 3060), OpenGL 4.5)';
@@ -98,6 +101,58 @@ test('Mesa EGL helper is fixed, bounded and returns only categorized observation
   }) })), { stage: 'renderer', outcome: 'rejected' });
   assert.deepEqual(probeMesaEgl(() => ({ error: { code: 'ETIMEDOUT' } })), { stage: 'process', outcome: 'timeout' });
   assert.deepEqual(probeMesaEgl(() => ({ status: 1, stdout: JSON.stringify(expected) })), { stage: 'process', outcome: 'error' });
+  assert.deepEqual(probeMesaEgl(() => ({ status: 0, stdout: JSON.stringify({ stage: 'initialize', outcome: 'error',
+    initialize: { result: 'egl_false', egl_error: 'not_initialized' } }) })),
+  { stage: 'initialize', outcome: 'error', initialize: { result: 'egl_false', egl_error: 'not_initialized' } });
+});
+
+test('EGL initialize failure runs only the fixed bounded dependency checks inside the existing worker', () => {
+  const calls = [];
+  const checks = probeEglDependencyChecks((executable, args, options) => {
+    const expected = FIXED_PROGRAMS[calls.length];
+    calls.push(expected.id);
+    assert.equal(executable, '/usr/bin/python3');
+    assert.deepEqual(args, ['-I', '-c', expected.program]);
+    assert.deepEqual({ timeout: options.timeout, killSignal: options.killSignal, maxBuffer: options.maxBuffer, stdio: options.stdio },
+      { timeout: 3000, killSignal: 'SIGKILL', maxBuffer: 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (expected.id === 'egl_mesa') return { error: { code: 'ETIMEDOUT' }, stderr: 'secret path' };
+    if (expected.id === 'gallium_d3d12') return { status: 0, stdout: '{"outcome":"loaded","raw":"secret"}' };
+    if (expected.id === 'nvidia_umd') return { status: 1, stderr: 'secret' };
+    return { status: 0, stdout: JSON.stringify({ outcome: expected.id === 'dxg' ? 'opened' : 'loaded' }) };
+  });
+  assert.deepEqual(calls, FIXED_PROGRAMS.map(item => item.id));
+  assert.equal(checks.dxg, 'opened');
+  assert.equal(checks.egl_mesa, 'timeout');
+  assert.equal(checks.gallium_d3d12, 'invalid');
+  assert.equal(checks.nvidia_umd, 'process_error');
+  assert.ok(!JSON.stringify(checks).includes('secret'));
+  const failure = { stage: 'initialize', outcome: 'error', initialize: { result: 'egl_false', egl_error: 'not_initialized' } };
+  let count = 0;
+  const value = probeEglWithDetails(() => failure, () => { count++; return checks; });
+  assert.equal(count, 1);
+  assert.deepEqual(value.checks, checks);
+  assert.equal(failure.checks, undefined);
+  for (const other of [{ stage: 'complete', outcome: 'passed' }, { stage: 'process', outcome: 'timeout' },
+    { stage: 'initialize', outcome: 'error' }, { stage: 'initialize', outcome: 'error', initialize: { result: 'ok' } }]) {
+    assert.deepEqual(probeEglWithDetails(() => other, () => assert.fail('unexpected extra checks')), other);
+  }
+});
+
+test('queued EGL evidence preserves allowlisted detail and refuses unrelated or malformed diagnostics', () => {
+  const checks = Object.fromEntries(FIXED_PROGRAMS.map(({ id }) => [id, id === 'dxg' ? 'opened' : 'loaded']));
+  const source = { stage: 'pre_render', outcome: 'rejected', egl: { stage: 'initialize', outcome: 'error',
+    initialize: { result: 'egl_false', egl_error: 'not_initialized' }, checks },
+  before: { step: 'complete', cdp: 'unavailable', webgl: 'context_unavailable' } };
+  const projected = projectD3D12RendererCheck(source);
+  assert.deepEqual(projected.egl.initialize, source.egl.initialize);
+  assert.deepEqual(projected.egl.checks, checks);
+  const malformed = structuredClone(source);
+  malformed.egl.checks.dxcore = '/private/path';
+  assert.equal(projectD3D12RendererCheck(malformed).egl.checks, undefined);
+  const unrelated = structuredClone(source);
+  unrelated.egl.stage = 'complete'; unrelated.egl.outcome = 'passed';
+  assert.equal(projectD3D12RendererCheck(unrelated).egl.checks, undefined);
+  assert.equal(projectD3D12RendererCheck(unrelated).egl.initialize, undefined);
 });
 
 test('GPU command adds only the fixed read-write device and no host mounts', () => {
@@ -138,6 +193,9 @@ test('a changed worker fails its SHA pin', () => {
   const source = fs.readFileSync(path.join(__dirname, '../sandbox/remotion-d3d12/probe.cjs'), 'utf8');
   assert.ok(pinnedSource(source).includes('async function probe()'));
   assert.throws(() => pinnedSource(source + '\nprocess.exit(0)'), /does not match reviewed digest/);
+  const details = fs.readFileSync(path.join(__dirname, '../sandbox/remotion-d3d12/egl-diagnostic-primitives.cjs'), 'utf8');
+  assert.ok(pinnedDetailSource(details).includes('initialize_with_diagnostic'));
+  assert.throws(() => pinnedDetailSource(details + '\nprocess.exit(0)'), /does not match reviewed digest/);
 });
 
 test('decoded pixels must match multiple fixture frames', () => {
@@ -296,6 +354,18 @@ function fakeEngine({ foreignMount = false, foreignCollision = false, unverified
       if (operation === 'create') {
         const name = params[params.indexOf('--name') + 1];
         const image = params.at(-3), worker = params.at(-1);
+        assert.doesNotThrow(() => new vm.Script(worker));
+        assert.match(worker, /const __relayEglDetails=/);
+        // Node/libuv quote rules for a Windows CreateProcess command line.
+        const quote = value => `"${String(value).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
+        assert.ok([executable, ...args].map(quote).join(' ').length < 32767, 'Windows command line exceeds its system limit');
+        if (name.endsWith('-gpu')) {
+          const suffix = worker.lastIndexOf('\nPromise.resolve().then(() =>');
+          assert.ok(suffix > 0);
+          const context = { require, module: { exports: {} }, Buffer, process };
+          vm.runInNewContext(worker.slice(0, suffix), context, { timeout: 1000 });
+          assert.equal(typeof context.module.exports.probeEglDependencyChecks, 'function');
+        }
         const gpu = params.includes('--device');
         const id = String(containers.size + 1).repeat(64);
         const collision = foreignCollision && gpu;
@@ -347,7 +417,7 @@ function fakeEngine({ foreignMount = false, foreignCollision = false, unverified
   };
 }
 
-async function queuedFixture(engine, onCapacity) {
+async function queuedFixture(engine, onCapacity, { keepOpen = false } = {}) {
   const server = createServer({
     operatorRemotionGpuProbe: 'd3d12', backgroundRefresh: false, backends: {}, statusCache: {},
     remotionD3D12ProbeDependencies: {
@@ -374,7 +444,7 @@ async function queuedFixture(engine, onCapacity) {
     while (performance.now() < deadline) {
       const status = server.operatorRemotionProbeStatus();
       if (status.termination_confirmed !== null) {
-        if (status.termination_confirmed) await server.prepareShutdown();
+        if (status.termination_confirmed && !keepOpen) await server.prepareShutdown();
         return { status, server };
       }
       await delay(5);
@@ -407,6 +477,46 @@ test('a separate JobManager cannot mint a server D3D12 session', async () => {
   assert.equal(jobManager.running.size, 0);
   await probe.close();
 });
+
+test('pinned worker or detail source refusal releases the real queue before any external start',
+  { skip: process.platform !== 'win32' }, async () => {
+    for (const [fileName, failure] of [
+      ['probe.cjs', 'missing'], ['probe.cjs', 'mismatch'],
+      ['egl-diagnostic-primitives.cjs', 'missing'], ['egl-diagnostic-primitives.cjs', 'mismatch'],
+    ]) {
+      const sourcePath = path.resolve(__dirname, '../sandbox/remotion-d3d12', fileName);
+      const originalRead = fs.readFileSync;
+      const engine = fakeEngine();
+      const originalExecute = engine.executeCommand;
+      let commands = 0, server;
+      engine.executeCommand = (...args) => { commands++; return originalExecute(...args); };
+      fs.readFileSync = function (file, ...args) {
+        if (typeof file === 'string' && path.resolve(file) === sourcePath) {
+          if (failure === 'missing') throw Object.assign(new Error('private pathname'), { code: 'ENOENT' });
+          return `${originalRead.call(this, file, ...args)}\n// changed`;
+        }
+        return originalRead.call(this, file, ...args);
+      };
+      try {
+        const result = await queuedFixture(engine, undefined, { keepOpen: true });
+        server = result.server;
+        assert.equal(result.status.outcome, 'configuration_required');
+        assert.equal(result.status.termination_confirmed, true);
+        assert.equal(result.status.execution_scope, 'relay_queue_shared_gpu');
+        assert.equal(commands, 0);
+        assert.deepEqual(engine.started, []);
+        assert.deepEqual(engine.released, []);
+        assert.equal(engine.containers.size, 0);
+        assert.ok(!JSON.stringify(result.status).includes('private pathname'));
+        const next = server.jobManager.enqueue({ resource: 'gpu', provider: 'local-upscale' },
+          () => ({ success: true, termination_confirmed: true }));
+        assert.equal((await next.promise).success, true, 'A verified no-start must not quarantine the GPU lane.');
+      } finally {
+        fs.readFileSync = originalRead;
+        if (server) await server.prepareShutdown();
+      }
+    }
+  });
 
 test('queued fixture uses fresh NVIDIA capacity without enumerating foreign workloads', { skip: process.platform !== 'win32' }, async () => {
   const engine = fakeEngine({ foreignMount: true });

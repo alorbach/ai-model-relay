@@ -1,5 +1,7 @@
 'use strict';
 
+const { projectInitializeDetail, projectDiagnosticChecks } = require('../sandbox/remotion-d3d12/egl-diagnostic-primitives.cjs');
+
 const OPERATOR_REMOTION_GPU_PROBE_ENV = 'AI_MODEL_RELAY_OPERATOR_REMOTION_GPU_PROBE_ONCE';
 const D3D12_QUEUE_EVIDENCE = Object.freeze({ execution_scope: 'relay_queue_shared_gpu', host_exclusivity: 'unverified' });
 const D3D12_CAPACITY_TIMING = Object.freeze({
@@ -43,8 +45,15 @@ function projectD3D12RendererCheck(value) {
 function projectMesaEglCheck(value) {
   if (!EGL_STAGES.includes(value?.stage) || !['passed', 'rejected', 'error', 'timeout'].includes(value.outcome)) return null;
   const { stage, outcome, renderer, readback } = value;
+  let initialize = projectInitializeDetail(value.initialize);
+  if (initialize && (initialize.result === 'ok'
+    ? !['bind_api', 'choose_config', 'surface', 'context', 'make_current', 'renderer', 'readback', 'cleanup', 'complete'].includes(stage)
+    : stage !== 'initialize' || outcome !== 'error')) initialize = null;
+  const checks = stage === 'initialize' && outcome === 'error' && initialize && initialize.result !== 'ok'
+    ? projectDiagnosticChecks(value.checks) : null;
   return Object.freeze({ stage, outcome, ...(EGL_RENDERERS.includes(renderer) ? { renderer } : {}),
-    ...(RENDERER_CHECK_FIELDS.readback.includes(readback) ? { readback } : {}) });
+    ...(RENDERER_CHECK_FIELDS.readback.includes(readback) ? { readback } : {}),
+    ...(initialize ? { initialize } : {}), ...(checks ? { checks } : {}) });
 }
 
 function operatorRemotionProbeMode(value) {

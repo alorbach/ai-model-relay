@@ -26,7 +26,9 @@ const DOCKER = path.win32.join(PROGRAM_FILES, 'Docker', 'Docker', 'resources', '
 const HOST = 'npipe:////./pipe/dockerDesktopLinuxEngine';
 const DXG = '/dev/dxg';
 const SOURCE = path.resolve(__dirname, '../sandbox/remotion-d3d12/probe.cjs');
-const WORKER_SHA = 'f874d6f2cd601f822d82e9cb5535f1af75ac301621c105e848d80f978e7317cd';
+const DETAIL_SOURCE = path.resolve(__dirname, '../sandbox/remotion-d3d12/egl-diagnostic-primitives.cjs');
+const WORKER_SHA = '939d93639a91e89704c0ef813c01b250ba1c3103f298716ab66513f657c8ec94';
+const DETAIL_SHA = 'd6f58a8dfc622a2df64a93e9265c6a494da8c1134025e284d156e45da77c7f3a';
 const DRIVER_IMAGE = 'sha256:a466b32897ab54bdd3af50b0d962fdbbdfe5f0728ab8da096ed7dcf9b5ecfeb4';
 const SYSTEM = 'C:\\Windows\\System32';
 const WSL = path.join(SYSTEM, 'wsl.exe');
@@ -112,6 +114,27 @@ function pinnedSource(source) {
   const normalized = source.replace(/\r\n/g, '\n');
   assert.equal(hash(normalized), WORKER_SHA, 'experiment worker does not match reviewed digest');
   return normalized;
+}
+
+function pinnedDetailSource(source) {
+  const normalized = source.replace(/\r\n/g, '\n');
+  assert.equal(hash(normalized), DETAIL_SHA, 'experiment diagnostic source does not match reviewed digest');
+  return normalized;
+}
+
+// Created only while reading and verifying the two immutable source files,
+// before any temporary directory, maintenance lock, CLI or container exists.
+class PinnedSourcePreflightError extends Error {
+  constructor() { super('D3D12 probe source is unavailable or unverified'); }
+}
+
+function readPinnedWorkerSources() {
+  try {
+    return { source: pinnedSource(fs.readFileSync(SOURCE, 'utf8')),
+      detailSource: pinnedDetailSource(fs.readFileSync(DETAIL_SOURCE, 'utf8')) };
+  } catch {
+    throw new PinnedSourcePreflightError();
+  }
 }
 
 async function stageDriverImage(create, docker, execute, inspect, staging, tag, boundary, createTar, owner) {
@@ -276,7 +299,7 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
   const queued = scope === QUEUE_SCOPE;
   const verifyDriver = gpu || mode === '--driver-cpu-only';
   const prepare = mode === '--prepare-driver-image';
-  const source = pinnedSource(fs.readFileSync(SOURCE, 'utf8'));
+  const { source, detailSource } = readPinnedWorkerSources();
   const prefix = `relay-remotion-d3d12-${randomUUID()}`;
   const config = fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}-`));
   let maintenanceLock, tag;
@@ -333,7 +356,7 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
   async function runWorker(role, expression, withDevice, input, timeout = 20000, image = IMAGE) {
     const name = `${prefix}-${role}`;
     await claimContainer(name);
-    const worker = `${source}\nPromise.resolve().then(() => ${expression}).then(report => process.stdout.write(JSON.stringify(report) + '\\n')).catch(error => {process.stderr.write(String(error.message).slice(0, 1500) + '\\n'); process.exitCode = 1;});`;
+    const worker = `const __relayEglDetails=(()=>{const module={exports:{}};${detailSource}\nreturn module.exports;})();\n${source}\nPromise.resolve().then(() => ${expression}).then(report => process.stdout.write(JSON.stringify(report) + '\\n')).catch(error => {process.stderr.write(String(error.message).slice(0, 1500) + '\\n'); process.exitCode = 1;});`;
     const interactive = Buffer.isBuffer(input);
     const id = await createContainer(name, containerArgs(name, worker, withDevice, interactive, image, { owner: prefix, queued }));
     const before = await inspect(id);
@@ -466,7 +489,16 @@ async function runQueuedD3D12Probe(image, session, { executeCommand, takeLock } 
   if (image !== DRIVER_IMAGE) {
     return { success: false, code: 'remotion_operator_image_unverified', termination_confirmed: true };
   }
-  const report = await runExperiment('--hardware', { signal: session.signal, executeCommand, takeLock }, QUEUE_SCOPE);
+  let report;
+  try {
+    report = await runExperiment('--hardware', { signal: session.signal, executeCommand, takeLock }, QUEUE_SCOPE);
+  } catch (error) {
+    if (error instanceof PinnedSourcePreflightError) {
+      return { ...D3D12_QUEUE_EVIDENCE, success: false,
+        code: 'remotion_operator_configuration_required', termination_confirmed: true };
+    }
+    throw error;
+  }
   return {
     ...D3D12_QUEUE_EVIDENCE,
     capacity_check: report.capacity_check,
@@ -477,5 +509,5 @@ async function runQueuedD3D12Probe(image, session, { executeCommand, takeLock } 
   };
 }
 
-module.exports = { containerArgs, inspectBoundary, pinnedSource, maintenanceSnapshot, safeDockerMounts, relaySnapshotScript,
+module.exports = { containerArgs, inspectBoundary, pinnedSource, pinnedDetailSource, maintenanceSnapshot, safeDockerMounts, relaySnapshotScript,
   runExperiment, runQueuedD3D12Probe, DRIVER_IMAGE, MAINTENANCE };
