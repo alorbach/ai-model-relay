@@ -1,0 +1,23 @@
+docs/asr-legacy-sandbox.md
+  s_a693de8e77e04c::t_f4710909e28a29 314-315,322-327
+test/asr-legacy-operator-probe.test.js
+  s_a693de8e77e04c::t_d6605021ca4723 17,427,430-449,509-510,512
+src/asr-legacy-operator-probe.js
+  s_a693de8e77e04c::t_e8fb83e9acc224 22-33,51,127-129,131,135,139-140,144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5a1a05143fb6fdd1080850c6dc9008a1e5c417e9",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
