@@ -20,4 +20,11 @@ const PROFILES = Object.freeze(Object.fromEntries(definitions.map(([name, engine
     blocked_reason: !checksum ? 'operator_weight_required' : engine !== 'realesrgan' ? 'sandbox_image_unprovisioned' : '',
     academic_only: engine === 'apisr' })];
 })));
-module.exports = { PROFILES };
+// Only these profiles have been exercised with the candidate CUDA image.
+const MIGRATABLE_MODELS = Object.freeze({
+  REALESRGAN_X2PLUS: 'model-relay:local-upscale:realesrgan-x2plus',
+  REALESRGAN_X4PLUS: 'model-relay:local-upscale:realesrgan-x4plus',
+  DRCT_CLASSICAL_X4: 'model-relay:local-upscale:drct-classical-x4',
+  HAT_S_CLASSICAL_X4: 'model-relay:local-upscale:hat-s-classical-x4',
+});
+module.exports = { PROFILES, MIGRATABLE_MODELS };

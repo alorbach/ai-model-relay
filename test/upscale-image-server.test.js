@@ -4,8 +4,9 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const Module = require('module');
-const { createUpscaleImageRoutes } = require('../src/upscale-image-routes');
-const { IMAGE_ID, WORKER_SHA256, MODELS } = require('../src/upscale-image-sandbox');
+const { createUpscaleImageRoutes, imageUpscaleConfigFromEnv } = require('../src/upscale-image-routes');
+const { IMAGE_ID, WORKER_SHA256, CANDIDATE_IMAGE_ID, CANDIDATE_WORKER_SHA256, MODELS } = require('../src/upscale-image-sandbox');
+const { MIGRATABLE_MODELS } = require('../src/upscale-image-models');
 const { png, payload } = require('../scripts/upscale-image-acceptance');
 
 // Load the real server with only the Docker execution dependency replaced.
@@ -86,6 +87,10 @@ async function harness(imageUpscaleSandbox, useStartup = false) {
   return { server, call, signed, close: () => server.prepareShutdown() };
 }
 (async () => {
+  const parsed = imageUpscaleConfigFromEnv({ AI_MODEL_RELAY_IMAGE_UPSCALE_DRCT_CLASSICAL_X4_SANDBOX: '1',
+    AI_MODEL_RELAY_IMAGE_UPSCALE_DRCT_CLASSICAL_X4_CUDA_VERIFIED: '1', AI_MODEL_RELAY_IMAGE_UPSCALE_DRCT_CLASSICAL_X4_INTEGRITY_VERIFIED: '1' });
+  assert.deepEqual(parsed.migrations[MIGRATABLE_MODELS.DRCT_CLASSICAL_X4], { enabled: true, cuda_verified: true, integrity_verified: true });
+  assert.equal(parsed.migrations[MIGRATABLE_MODELS.HAT_S_CLASSICAL_X4].enabled, false);
   const disabled = await harness();
   try {
     const capability = await disabled.call('/v1/relay/render/capabilities', undefined, 'GET');
@@ -123,8 +128,70 @@ async function harness(imageUpscaleSandbox, useStartup = false) {
     assert.equal(hostCalls, 1);
   } finally { await gated.close(); }
 
+  // The candidate image is admitted per model, with the original synchronous
+  // response contract and no host fallback for an opted-in model.
+  const migrations = Object.fromEntries(Object.values(MIGRATABLE_MODELS).map(model =>
+    [model, { enabled: true, cuda_verified: true, integrity_verified: true }]));
+  const candidateConfig = { ...config, enforceSandbox: false, candidateImageId: CANDIDATE_IMAGE_ID, migrations,
+    candidateEvidence: { image_id: CANDIDATE_IMAGE_ID, worker_sha256: CANDIDATE_WORKER_SHA256 } };
+  const migrated = await harness(candidateConfig);
+  const beforeMigrationHost = hostCalls, beforeMigrationSandbox = starts;
+  try {
+    for (const [index, model] of Object.values(MIGRATABLE_MODELS).entries()) {
+      const scale = model.endsWith('x2plus') ? 2 : 4;
+      const response = await migrated.signed(`migrated-${index}`, { ...payload(scale), model });
+      assert.equal(response.status, 200);
+      assert.equal(response.body.response.model, model);
+      assert.equal(response.body.gateway_completion.job_token, 'signed');
+      assert.equal((await migrated.call(response.body.artifact_url, undefined, 'GET')).status, 200);
+    }
+    assert.equal(starts, beforeMigrationSandbox + 4);
+    assert.equal(hostCalls, beforeMigrationHost);
+    const unmigrated = { ...payload(2), model: 'model-relay:local-upscale:swinir-classical-x2' };
+    assert.equal((await migrated.signed('still-legacy', unmigrated)).status, 200);
+    assert.equal(hostCalls, beforeMigrationHost + 1);
+  } finally { await migrated.close(); }
+
+  execution = async () => ({ success: false, code: 'local_upscale_sandbox_failed', termination_confirmed: true });
+  const failedCandidate = await harness(candidateConfig), failedCandidateHost = hostCalls;
+  try {
+    assert.equal((await failedCandidate.signed('candidate-failed')).status, 503);
+    assert.equal(hostCalls, failedCandidateHost, 'Sandbox failure must not invoke the host backend.');
+  } finally { execution = null; await failedCandidate.close(); }
+
+  for (const model of Object.values(MIGRATABLE_MODELS)) {
+    const scale = model.endsWith('x2plus') ? 2 : 4;
+    for (const missing of ['cuda_verified', 'integrity_verified']) {
+      const before = hostCalls;
+      const denied = await harness({ ...candidateConfig, migrations: { [model]: { ...migrations[model], [missing]: false } } });
+      try {
+        assert.equal((await denied.signed(`missing-${missing}`, { ...payload(scale), model })).status, 503);
+        assert.equal(hostCalls, before, 'A selected model cannot fall back to host execution.');
+      } finally { await denied.close(); }
+    }
+  }
+  for (const badConfig of [
+    { ...candidateConfig, candidateImageId: IMAGE_ID },
+    { ...candidateConfig, candidateEvidence: { ...candidateConfig.candidateEvidence, worker_sha256: WORKER_SHA256 } },
+    { ...candidateConfig, validationEvidence: { ...candidateConfig.validationEvidence, owner_binding_verified: false } },
+    { ...candidateConfig, validationEvidence: { ...candidateConfig.validationEvidence, cancellation_verified: false } },
+  ]) {
+    const before = hostCalls, denied = await harness(badConfig);
+    try { assert.equal((await denied.signed('bad-candidate-pin')).status, 503); assert.equal(hostCalls, before); }
+    finally { await denied.close(); }
+  }
+  const partial = await harness({ ...candidateConfig, enforceSandbox: true,
+    migrations: { [MIGRATABLE_MODELS.DRCT_CLASSICAL_X4]: migrations[MIGRATABLE_MODELS.DRCT_CLASSICAL_X4] } });
+  const partialHost = hostCalls;
+  try {
+    assert.equal((await partial.signed('candidate-drct', { ...payload(4), model: MIGRATABLE_MODELS.DRCT_CLASSICAL_X4 })).status, 200);
+    assert.equal((await partial.signed('existing-realesrgan', { ...payload(2), model: MODELS[2] })).status, 200);
+    assert.equal(hostCalls, partialHost, 'An unselected, previously sandboxed model remains sandboxed.');
+  } finally { await partial.close(); }
+
   const isImageUpscaleVariable = name => name.startsWith('AI_MODEL_RELAY_IMAGE_UPSCALE_');
   const previous = Object.fromEntries(Object.entries(process.env).filter(([name]) => isImageUpscaleVariable(name)));
+  const beforeStartupHost = hostCalls;
   try {
     for (const name of Object.keys(process.env).filter(isImageUpscaleVariable)) delete process.env[name];
     process.env.AI_MODEL_RELAY_IMAGE_UPSCALE_ENFORCE_SANDBOX = '1';
@@ -136,7 +203,7 @@ async function harness(imageUpscaleSandbox, useStartup = false) {
       assert.equal(capability.body.image_upscale_sandbox.enforce_sandbox, true);
       assert.equal(capability.body.image_upscale_sandbox.operational, false);
       assert.equal((await startup.signed('env-gated')).status, 503);
-      assert.equal(hostCalls, 1);
+      assert.equal(hostCalls, beforeStartupHost);
     } finally { await startup.close(); }
   } finally {
     for (const name of Object.keys(process.env).filter(isImageUpscaleVariable)) delete process.env[name];

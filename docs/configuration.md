@@ -101,7 +101,16 @@ These settings are separate from the host-based models in [Local CUDA Upscale](#
 | `AI_MODEL_RELAY_IMAGE_UPSCALE_ENABLED` | Enables image sandbox execution. | disabled; exact `1` |
 | `AI_MODEL_RELAY_IMAGE_UPSCALE_DOCKER`, `AI_MODEL_RELAY_IMAGE_UPSCALE_IMAGE` | Absolute Docker CLI path and exact local immutable image-sandbox ID. | not set; image must match the compiled pin |
 | `AI_MODEL_RELAY_IMAGE_UPSCALE_VALIDATED_IMAGE`, `AI_MODEL_RELAY_IMAGE_UPSCALE_VALIDATED_WORKER` | Image and fixed worker covered by image acceptance evidence. | both must match compiled pins |
+| `AI_MODEL_RELAY_IMAGE_UPSCALE_CANDIDATE_IMAGE`, `AI_MODEL_RELAY_IMAGE_UPSCALE_CANDIDATE_VALIDATED_IMAGE`, `AI_MODEL_RELAY_IMAGE_UPSCALE_CANDIDATE_VALIDATED_WORKER` | Candidate image and its independently attested image/worker pins for individually selected models. | all must match compiled candidate pins |
 | `AI_MODEL_RELAY_IMAGE_UPSCALE_CUDA_VERIFIED`, `AI_MODEL_RELAY_IMAGE_UPSCALE_INTEGRITY_VERIFIED`, `AI_MODEL_RELAY_IMAGE_UPSCALE_OWNER_VERIFIED`, `AI_MODEL_RELAY_IMAGE_UPSCALE_CANCELLATION_VERIFIED` | Operator assertions for CUDA, output/input integrity, owner binding and cancellation evidence. | each disabled unless exactly `1` |
+| `AI_MODEL_RELAY_IMAGE_UPSCALE_<MODEL>_SANDBOX`, `_CUDA_VERIFIED`, `_INTEGRITY_VERIFIED` | Explicitly select a candidate-image model and attest its own CUDA and integrity evidence. `<MODEL>` is one of `REALESRGAN_X2PLUS`, `REALESRGAN_X4PLUS`, `DRCT_CLASSICAL_X4`, `HAT_S_CLASSICAL_X4`. | all disabled unless exactly `1`; the shared image/worker and owner/cancellation gates still apply |
+
+A selected model is routed to the candidate sandbox even if the general enforce
+flag is unset. Missing evidence, disabled execution or mismatched candidate pins
+rejects that model rather than falling back to host execution. Unselected models
+retain the previous route and its separate legacy image pins. The operator must bind each assertion to actual
+evidence for the compiled candidate image and worker; these flags do not perform
+or imply a CUDA test or deployment.
 
 `AI_MODEL_RELAY_UPSCALE_TIMEOUT_MS` is shared by the video sandbox and host-based
 image upscaler: when unset, their code defaults differ (`240000` ms for video,

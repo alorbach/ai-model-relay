@@ -11,6 +11,7 @@ const { png } = require('../scripts/upscale-image-acceptance');
 const { validateImagePng, crc32 } = require('../src/upscale-image-integrity');
 const zlib = require('zlib');
 const { APISR_MODEL, createRestrictedUseAcknowledgement, hasRestrictedUseAcknowledgement, imageModelAdmission } = require('../src/upscale-image-consent');
+const { MIGRATABLE_MODELS } = require('../src/upscale-image-models');
 const payload = { source_bytes: Buffer.from('source'), source_mime_type: 'image/png', model: 'model-relay:local-upscale:realesrgan-x2plus', scale: 2,
   output_policy: 'retain_native_x2', crop_pixels: { left: 2, top: 1, right: 5, bottom: 6, width: 3, height: 5 },
   target_print: { width: 5, height: 8 }, output_print: { width: 6, height: 10 } };
@@ -219,6 +220,13 @@ async function testOperatorProbe() {
   assert.strictEqual((await disabled.run(payload)).code, 'local_upscale_sandbox_disabled'); assert.strictEqual(calls, 0);
   assert.strictEqual(createUpscaleImageSandbox({ enabled: true, dockerExecutable: process.execPath, imageId: 'mutable:tag' }).availability().execution_configured, false);
   assert.strictEqual(createUpscaleImageSandbox({ enabled: true, dockerExecutable: process.execPath, imageId: CANDIDATE_IMAGE_ID }).availability().execution_configured, false);
+  const migration = Object.fromEntries(Object.values(MIGRATABLE_MODELS).map(model => [model, { enabled: true }]));
+  const candidate = createUpscaleImageSandbox({ enabled: true, dockerExecutable: process.execPath, imageId: CANDIDATE_IMAGE_ID,
+    migrations: migration, spawn: () => { throw new Error('must not start an unselected model'); } });
+  assert.strictEqual(candidate.availability().execution_configured, true);
+  const other = { ...payload, model: 'model-relay:local-upscale:swinir-classical-x2' };
+  assert.strictEqual((await candidate.run(other)).code, 'local_upscale_sandbox_model_unavailable');
+  assert.strictEqual(crypto.createHash('sha256').update(require('../src/upscale-image-worker')).digest('hex'), CANDIDATE_WORKER_SHA256);
   for (const receipt of [require('../docs/upscale-image-acceptance.json'), require('../docs/upscale-image-http-acceptance.json')]) {
     assert.strictEqual(receipt.state, 'passed');
     assert.strictEqual(receipt.image_id, IMAGE_ID);

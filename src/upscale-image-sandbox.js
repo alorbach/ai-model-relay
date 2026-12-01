@@ -9,7 +9,7 @@ const WORKER = require('./upscale-image-legacy-worker');
 const CANDIDATE_WORKER = require('./upscale-image-worker');
 const { CANCELLATION_WORKER, CANCELLATION_WORKER_SHA256, matchesCancellationFixture, observeCancellationInference } = require('./upscale-image-cancellation');
 const { validateImagePng } = require('./upscale-image-integrity');
-const { PROFILES } = require('./upscale-image-models');
+const { PROFILES, MIGRATABLE_MODELS } = require('./upscale-image-models');
 const { hasRestrictedUseAcknowledgement, savedRestrictedUseAcknowledgement } = require('./upscale-image-consent');
 const { OPERATOR_MEDIA_CPU_ARGS } = require('./media-operator-probe-config');
 const IMAGE_ID = 'sha256:a38632ca301d717677eecff746d5b07a026a50857e580831b91552d95d37456d';
@@ -64,7 +64,7 @@ async function parseImageResult(bytes, settings, signal) {
   return { output: { width: output.width, height: output.height, mime_type: 'image/png', byte_size: data.length, checksum: output.checksum }, provenance, data };
 }
 
-function createSandbox(options, runtime) {
+function createSandbox(options, runtime, allowedModels = null) {
   const executable = options.dockerExecutable || '', image = options.imageId || '';
   const platform = options.platform || process.platform, spawnProcess = options.spawn || spawn;
   const arch = options.arch || process.arch;
@@ -147,6 +147,7 @@ function createSandbox(options, runtime) {
     async run(payload, session = {}, { onInferencePhase } = {}) {
       const settings = validateImageUpscalePayload(payload);
       if (!settings) return failure('local_upscale_contract_invalid');
+      if (allowedModels && !allowedModels.has(settings.model)) return failure('local_upscale_sandbox_model_unavailable');
       if (isCancellationProbe && !matchesCancellationFixture(settings, payload.source_bytes)) return failure('local_upscale_cancellation_fixture_invalid');
       if (!isCandidate && !PROFILES[settings.model].image_verified) return failure('local_upscale_sandbox_model_unavailable');
       if (PROFILES[settings.model].academic_only && !hasRestrictedUseAcknowledgement(settings.model, savedRestrictedUseAcknowledgement(settings.model))) return failure('local_upscale_restriction_acknowledgement_required');
@@ -206,6 +207,8 @@ function createSandbox(options, runtime) {
 }
 
 function createUpscaleImageSandbox(options = {}) {
+  const allowed = Object.values(MIGRATABLE_MODELS).filter(model => options.migrations?.[model]?.enabled === true);
+  if (allowed.length) return createSandbox(options, CANDIDATE_RUNTIME, new Set(allowed));
   return createSandbox(options, LEGACY_RUNTIME);
 }
 

@@ -237,6 +237,12 @@ all four CUDA, integrity, owner-binding, and cancellation evidence flags describ
 [configuration.md](configuration.md). Environment flags do not themselves
 prove that a deployment is safe to activate.
 
+For gradual migration, the four individually selected candidate-image models
+listed in [configuration.md](configuration.md) also require their own CUDA and
+integrity evidence flags, in addition to the shared gates. Each selected model
+fails closed if its sandbox cannot be used; unselected models retain their
+existing route. Selecting a model does not itself run a probe or enable serving.
+
 Recorded evidence is limited to the pinned image and synthetic fixtures. The
 image sandbox acceptance passed x2/x4, crops, RGBA conversion, corrupt input,
 MIME mismatch, crop and dimension failures, missing CUDA, and cancellation, with
