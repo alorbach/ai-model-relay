@@ -330,11 +330,52 @@ discrepancy persists after removing word boundaries. Termination and
 container cleanup were confirmed, and Build48 returned to normal operation.
 The model's activation remains unapproved.
 
-The receipt cannot establish where coverage was lost. Counts before and after
-the runner's filter, including how many spans had nonpositive duration, would
-show whether the filter accounts for the missing entry. Keeping a zero-duration
-entry would still fail the positive-duration check. A missing interval needs
-fresh alignment evidence before it can count toward acceptance.
+The Build48 receipt lacks the raw alignment counts. A separate offline CPU
+run reproduced its 12-to-11 signature with the same speech fixture, locked
+0.6B weights and `qwen-asr` 0.0.6. Both ASR and direct forced alignment returned
+all 12 words before filtering, including one entry with identical start and
+end times. In the standalone ForcedAligner, all 12 model endpoint pairs were
+positive before Qwen's `fix_timestamp` enforced chronological order. That
+step collapsed token index 6, counting from zero. The ASR runner drops such
+entries and reports 11 timings.
+
+Re-aligning with 40, 120 and 200 ms of leading silence left 11, 10 and 9
+positive intervals in the original audio. Re-aligning the original waveform
+around the gap with three or five words of context recovered positive ordered
+intervals within the untouched neighbors, with an endpoint shift of up to
+200 ms for previously timed words in the window. Slowing the full waveform
+by factors of 1.25 or 1.5 and mapping the resulting model predictions back to
+the original time axis recovered all 12 positive, non-overlapping intervals
+with shifts up to 160 ms. A factor of 2 left only eight valid intervals.
+
+Both CPU-only runs used the pinned images and confirmed container removal.
+The recovery results cover one fixture. Confirming the same failure and
+validating a recovery on CUDA require queued inference with pre-filter
+counts and additional audio. Build48's activation remains unapproved.
+
+The [alignment retry image recipe](../sandbox/asr/qwen-alignment-retry/Dockerfile)
+builds offline from a verified local Qwen diagnostics child. It checks the
+diagnostic runner's hash and keeps the legacy request and response shape.
+ASR and standalone alignment can each attempt one new ForcedAligner inference
+per request for a single interior zero-length span. The retry uses the affected
+word and its two neighbors, up to 256 characters and three seconds of original
+audio. The returned intervals must match the original words, remain positive,
+ordered and within the source and untouched neighbors, and move nearby existing
+endpoints by at most 200 ms. The retry translates measured intervals by the
+audio slice offset. If these conditions fail, the worker reports a result
+failure. The existing diagnostic image pins stay in use until a new image
+passes separate acceptance.
+
+An offline CPU integration check passed genuine first-pass Qwen results to
+both patched worker paths. Each path ran its own ForcedAligner retry on 23,040
+original samples (1.44 seconds) and returned all 12 words with positive,
+non-overlapping source intervals. The verifier confirmed container removal.
+
+To build a candidate image, check the parent tag against its immutable ID in
+the [diagnostics CPU receipt](../sandbox/asr/qwen-diagnostics/cpu-overlay.receipt.json)
+before and after the offline build. Use `docker build --network none --pull=false
+--platform linux/amd64 --build-arg ASR_QWEN_PARENT_TAG=<verified-diagnostics-tag>
+--tag <candidate-tag> sandbox/asr/qwen-alignment-retry`.
 
 ### Cancellation during Whisper inference
 

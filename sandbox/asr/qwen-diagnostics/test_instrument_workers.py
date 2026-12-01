@@ -17,6 +17,10 @@ HERE = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("instrument_workers", HERE / "instrument-workers.py")
 overlay = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(overlay)
+retry_spec = importlib.util.spec_from_file_location("qwen_alignment_retry",
+    HERE.parent / "qwen-alignment-retry" / "qwen_alignment_retry.py")
+retry = importlib.util.module_from_spec(retry_spec)
+retry_spec.loader.exec_module(retry)
 
 
 class CudaOutOfMemoryError(RuntimeError):
@@ -55,6 +59,66 @@ class DiagnosticsTests(unittest.TestCase):
         lock = json.loads((HERE / "worker.overlay.lock.json").read_bytes())
         for name, digest in lock.items():
             self.assertEqual(hashlib.sha256((self.directory / name).read_bytes()).hexdigest(), digest)
+
+    def test_alignment_retry_only_patches_the_diagnostic_runner(self):
+        with self.assertRaisesRegex(ValueError, "unapproved Qwen diagnostic runner"):
+            retry.patch_runner(self.runner.read_bytes())
+        overlay.instrument(self.directory)
+        patched = retry.patch_runner(self.runner.read_bytes())
+        self.assertIn(b"words = AlignmentRetry(", patched)
+        self.assertIn(b"chunk_words = retry.recover(", patched)
+        self.assertIn(b"if retry.used and not ordered_within(", patched)
+
+    def test_patched_runner_retries_bounded_audio_and_returns_source_intervals(self):
+        overlay.instrument(self.directory)
+        program = retry.patch_runner(self.runner.read_bytes())
+        original = [timing("a", 0, .2), timing("b", .5, .7), timing("c", .7, .7), timing("d", .8, 1.1)]
+        measured = [timing("b", .12, .25), timing("c", .25, .35), timing("d", .42, .72)]
+
+        def qwen_items(words):
+            return SimpleNamespace(items=tuple(SimpleNamespace(text=word["word"], start_time=word["start"],
+                                                               end_time=word["end"]) for word in words))
+
+        def transcription(words):
+            return SimpleNamespace(text=" ".join(word["word"] for word in words), language="English",
+                                   time_stamps=qwen_items(words))
+
+        source = list(range(3000))
+        chunks = [(source[:1000], 0), (source[1000:2150] + [-1] * 200, 1), (source[2150:], 2.15)]
+        results = [transcription([timing("before", .1, .2)]), transcription(original),
+                   transcription([timing("after", 0, .15)])]
+        for mode, wav, expected_slice, expected_words in (
+            ("align", source[:1150], source[380:1150],
+             [original[0], timing("b", .5, .63), timing("c", .63, .73), original[3]]),
+            ("transcribe", source, source[1380:2150],
+             [timing("before", .1, .2), timing("a", 1, 1.2), timing("b", 1.5, 1.63),
+              timing("c", 1.63, 1.73), timing("d", 1.8, 2.1), timing("after", 2.15, 2.3)]),
+        ):
+            with self.subTest(mode=mode):
+                first_pass = [[qwen_items(original)]] if mode == "align" else []
+                aligner = SimpleNamespace(align=MagicMock(side_effect=[*first_pass, [qwen_items(measured)]]))
+                model = SimpleNamespace(forced_aligner=aligner, transcribe=lambda **kwargs: results)
+                modules = {
+                    "torch": SimpleNamespace(bfloat16=object()),
+                    "qwen_asr": SimpleNamespace(Qwen3ASRModel=SimpleNamespace(from_pretrained=lambda *a, **k: model),
+                                               Qwen3ForcedAligner=SimpleNamespace(from_pretrained=lambda *a, **k: aligner)),
+                    "qwen_asr.inference.utils": SimpleNamespace(SAMPLE_RATE=1000,
+                        normalize_audios=lambda path: [wav], split_audio_into_chunks=lambda *a, **k: chunks),
+                    "qwen_alignment_retry": retry,
+                }
+                request = {"mode": mode, "audio_path": "fixture.wav", "model": "model", "aligner_model": "aligner",
+                           "language": "en", "reference_text": "a b c d", "compute_type": "bfloat16"}
+                stdout = io.StringIO()
+                with patch.dict(sys.modules, modules), patch.dict(os.environ), \
+                        patch.object(sys, "stdin", io.StringIO(json.dumps(request))), patch.object(sys, "stdout", stdout):
+                    exec(program, {"__name__": "__main__"})
+                self.assertEqual(aligner.align.call_count, 2 if mode == "align" else 1)
+                if mode == "align":
+                    self.assertEqual(aligner.align.call_args_list[0].kwargs,
+                                     {"audio": "fixture.wav", "text": "a b c d", "language": "English"})
+                self.assertEqual(aligner.align.call_args.kwargs,
+                                 {"audio": (expected_slice, 1000), "text": "b c d", "language": "English"})
+                self.assertEqual(json.loads(stdout.getvalue())["words"], expected_words)
 
     def test_only_exact_qwen_input_sources_are_written(self):
         original = self.legacy.read_bytes()
@@ -163,6 +227,53 @@ class DiagnosticsTests(unittest.TestCase):
                         "segments": [{"text": "fixture", "start": 0, "end": 1}]})
                 else:
                     self.assertEqual(stdout.getvalue(), b"")
+
+
+def timing(text, start, end):
+    return {"word": text, "start": start, "end": end}
+
+
+class AlignmentRetryTests(unittest.TestCase):
+    def setUp(self):
+        self.original = [timing("a", 0, .2), timing("b", .5, .7), timing("c", .7, .7),
+                         timing("d", .8, 1.1), timing("e", 1.3, 1.4)]
+        self.measured = [timing("b", .12, .25), timing("c", .25, .35), timing("d", .42, .72)]
+
+    def test_one_context_retry_maps_observed_intervals_and_preserves_outer_words(self):
+        align = MagicMock(return_value=self.measured)
+        attempt = retry.AlignmentRetry(1000, list)
+        repaired = attempt.recover(self.original, lambda: [0] * 2000, SimpleNamespace(align=align), "English")
+        self.assertEqual(repaired, [self.original[0], timing("b", .5, .63), timing("c", .63, .73),
+                                    self.original[3], self.original[4]])
+        self.assertEqual(align.call_args.kwargs["text"], "b c d")
+        self.assertEqual(len(align.call_args.kwargs["audio"][0]), 840)
+        self.assertIs(attempt.recover(repaired, None, None, None), repaired)
+        with self.assertRaisesRegex(ValueError, "retry unavailable"):
+            attempt.recover(self.original, None, None, None)
+        align.assert_called_once()
+
+    def test_invalid_predictions_and_source_boundaries_fail_closed(self):
+        for candidate, words, reason in (
+            ([timing("x", .12, .25), *self.measured[1:]], self.original, "valid intervals"),
+            ([*self.measured[:2], timing("d", .42, .86)], self.original, "valid intervals"),
+            ([*self.measured[:2], timing("d", .42, .93)], [*self.original[:3], timing("d", .8, 1.2),
+             timing("e", 1.25, 1.4)], "untouched interval"),
+            ([timing("b", .12, .56), timing("c", .56, .57), timing("d", .57, .72)], self.original,
+             "moved an anchor"),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                attempt = retry.AlignmentRetry(1000, list)
+                attempt.recover(words, lambda: [0] * 2000, SimpleNamespace(align=lambda **_: candidate), "English")
+        self.assertEqual(retry.chunk_sample_count([(None, 0), (None, 1.25)], 0, 1530, 1000), 1250)
+        self.assertEqual(retry.chunk_sample_count([(None, 0), (None, 1.25)], 1, 1530, 1000), 280)
+
+    def test_context_limit_stops_before_model_call(self):
+        align = MagicMock()
+        words = [*self.original[:2], timing("x" * 257, .7, .7), *self.original[3:]]
+        with self.assertRaisesRegex(ValueError, "context exceeds"):
+            retry.AlignmentRetry(1000, list).recover(words, lambda: [0] * 2000,
+                SimpleNamespace(align=align), "English")
+        align.assert_not_called()
 
 
 if __name__ == "__main__":
