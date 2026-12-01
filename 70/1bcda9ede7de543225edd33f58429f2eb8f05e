@@ -1,0 +1,60 @@
+.github/workflows/ci.yml
+  s_a693de8e77e04c::t_453bfe83733760 32-37,39-41
+sandbox/remotion-d3d12/probe.cjs
+  s_a693de8e77e04c::t_abc58fac9eaa7f 8-13,29,67,88-89,162,165-166,174-192,199,201
+  s_a693de8e77e04c::t_eda97c29d74dda 198
+  s_a693de8e77e04c::t_e8164d6a44d0a6 193-197,200,202,342,446
+test/remotion-egl-diagnostic-primitives.test.js
+  s_a693de8e77e04c::t_615564cbdc584f 65
+  s_a693de8e77e04c::t_6a9707262e6308 14,17
+  s_a693de8e77e04c::t_1fc8d9a378014e 1-5,9,11-13,15-16,18,20-41,52-54,89,91-97,99-113,125-127,129,133,150-151,153-172
+  s_a693de8e77e04c::t_47869d011ce7cc 114-124,128,130-132
+  s_a693de8e77e04c::t_e76c909d7c4086 8,19,134-135,138-149
+  s_a693de8e77e04c::t_7726c971b541de 6-7,55-64,66-88,90,98,136-137,152
+  s_a693de8e77e04c::t_0a388afbd5e7e5 10,42-51
+.github/workflows/release.yml
+  s_a693de8e77e04c::t_453bfe83733760 77-82,99-101
+src/remotion-probe-config.js
+  s_a693de8e77e04c::t_fa0b8d91627c1d 3-4,55-56
+  s_a693de8e77e04c::t_8cf4d4da15017d 48-53
+docs/remotion-egl-initialize-diagnostics.md
+  s_a693de8e77e04c::t_2383f534c53969 1-87
+test/remotion-d3d12-experiment.test.js
+  s_a693de8e77e04c::t_0a388afbd5e7e5 104-106
+  s_a693de8e77e04c::t_745f4f2ce58630 13,20-22,107,109-155,196-198
+  s_a693de8e77e04c::t_2c3aba0a0fb7b3 420,447,481-519
+  s_a693de8e77e04c::t_93e96121c44845 10,357-361
+  s_a693de8e77e04c::t_dabb329d5d2b5b 362-368
+  s_a693de8e77e04c::t_6244b997ff3efa 108
+  s_a693de8e77e04c::t_e2623edc51e65d 520
+sandbox/remotion-d3d12/egl-diagnostic-primitives.cjs
+  s_a693de8e77e04c::t_1b5414a5cbc530 100,127-139
+  s_a693de8e77e04c::t_15b0004fcdf45d 103
+  s_a693de8e77e04c::t_6a9707262e6308 54-57
+  s_a693de8e77e04c::t_460a2d9da526d5 1-39,47-53,58-89,91-99,101-102,104-126
+  s_a693de8e77e04c::t_45ae9598c985e1 40-46,90
+src/remotion-d3d12-experiment.js
+  s_a693de8e77e04c::t_77ab67a855c942 31
+  s_a693de8e77e04c::t_c5cf98e12cf880 125-139,302,492-501
+  s_a693de8e77e04c::t_9feb4eabbbc5be 30
+  s_a693de8e77e04c::t_4ee195b2dd1ab8 29,119-124,359,512
+package.json
+  s_a693de8e77e04c::t_0cf9a2de09574f 38
+  s_a693de8e77e04c::t_238d5eac91d3bc 13-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "701bcda9ede7de543225edd33f58429f2eb8f05e",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
