@@ -1,0 +1,39 @@
+src/remotion-probe-config.js
+  s_a693de8e77e04c::t_6f2d3500e03a81 60
+src/operator-gpu-coordinator.js
+  s_a693de8e77e04c::t_ca6288ce2ede9c 126,130-131,159
+src/remotion-d3d12-experiment.js
+  s_a693de8e77e04c::t_48a7eb3631b789 50,59,64,99,105,298-299,312,365,369
+  s_a693de8e77e04c::t_6f2d3500e03a81 300,486,498
+  s_a693de8e77e04c::t_ca6288ce2ede9c 508
+src/server.js
+  s_a693de8e77e04c::t_6f2d3500e03a81 1885,1896-1897
+test/remotion-d3d12-experiment.test.js
+  s_a693de8e77e04c::t_6ea40ac77fd57f 434,436,473-482,484-487
+  s_a693de8e77e04c::t_ca6288ce2ede9c 483
+  s_a693de8e77e04c::t_a37df962e0b633 22-34,36
+  s_a693de8e77e04c::t_e889048eef2ba2 560
+  s_a693de8e77e04c::t_b2c73a23837b9a 35
+  s_a693de8e77e04c::t_a67f886ed46695 488
+docs/remotion-d3d12-experiment.md
+  s_a693de8e77e04c::t_e889048eef2ba2 46-48
+  s_a693de8e77e04c::t_b2c73a23837b9a 36-45,49
+test/main-operator-probe-once.test.js
+  s_a693de8e77e04c::t_54c8918a8fd934 71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e9b4cc7da07bae9d542eceb7efdaa9874d3eee0a",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
