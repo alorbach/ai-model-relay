@@ -1,0 +1,41 @@
+src/asr.js
+  s_a693de8e77e04c::t_2c9c369835f323 700,703,709,720,728-732,745-746,1202-1207,1225,1229,1246,1250,1662,1665-1670,1713-1716,1720,1722,1725-1728
+test/asr-legacy-sandbox.test.js
+  s_a693de8e77e04c::t_e8f6b7f08352fa 69-81,86-100
+  s_a693de8e77e04c::t_2d2220babb492c 25,82-85
+  s_a693de8e77e04c::t_7c8bef5105c824 22,101
+src/asr-legacy-operator-probe.js
+  s_a693de8e77e04c::t_0d266fdebbfa26 8
+src/asr-sandbox.js
+  s_a693de8e77e04c::t_2d2220babb492c 16,79,274
+test/asr-sandbox-relay-route.test.js
+  s_a693de8e77e04c::t_bc6c0763706a00 78,99-102,105-108,266-313
+  s_a693de8e77e04c::t_42e1f297b64f71 314
+src/asr-whisper-evidence.js
+  s_a693de8e77e04c::t_0d266fdebbfa26 5-15,52
+docs/asr-legacy-sandbox.md
+  s_a693de8e77e04c::t_4e5f7dee8ec06e 3-29,352,358-361,384-388
+src/backend-registry.js
+  s_a693de8e77e04c::t_2f5bf4a130a83b 1377-1380
+  s_a693de8e77e04c::t_bd356d3b32f063 1327,1336,1339-1341,1360,1366-1368,1374-1376,1381-1383,2182,2185-2192,2213-2216
+src/asr-legacy-sandbox.js
+  s_a693de8e77e04c::t_e4a2afce2e4a9f 6-11,19-23,25-31,33-34,41,53-58,64,67-69,71,89-90,92,94-98,113,116
+  s_a693de8e77e04c::t_2d2220babb492c 5,15,24,93
+  s_a693de8e77e04c::t_2f5bf4a130a83b 32,79-86,109-110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "24e04d74074da1e4b2f953647f61cd6c18f7f2dc",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
