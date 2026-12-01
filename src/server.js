@@ -21,7 +21,7 @@ const { createStartupRemotionProbe, APPROVED_REMOTION_PROBE_IMAGE_ID } = require
 const { OPERATOR_REMOTION_GPU_PROBE_ENV, operatorRemotionProbeMode } = require('./remotion-probe-config');
 const { OPERATOR_ASR_GPU_PROBE_ENV, OPERATOR_IMAGE_UPSCALE_GPU_PROBE_ENV, OPERATOR_MEDIA_GPU_PROBES_ENV } = require('./media-operator-probe-config');
 const { createStartupMediaProbeBatch } = require('./media-operator-probe-batch');
-const { runQueuedD3D12Probe, DRIVER_IMAGE } = require('./remotion-d3d12-experiment');
+const { runQueuedD3D12Probe, DRIVER_IMAGE, MESA25_DRIVER_IMAGE } = require('./remotion-d3d12-experiment');
 const { createEncodeRoutes, encodeConfigFromEnv } = require('./encode-coordinator-routes');
 const { createAsrRoutes, asrConfigFromEnv } = require('./asr-coordinator-routes');
 const { createStartupAsrProbe } = require('./asr-legacy-operator-probe');
@@ -1882,7 +1882,9 @@ function createServer(options = {}) {
 	context.renderUrlImports = createRenderUrlImportRoutes({ config: options.renderUploads, security: context.security, requirePairing, uploads: context.renderUploads.fileImports, download: options.renderUrlDownload });
 	context.blenderRoutes = createBlenderRoutes({ config: options.blenderSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getBlenderSettings: () => context.relaySettings.settings().blender });
 	const remotionConfig = options.remotionSandbox || {};
-	const operatorRemotionD3D12 = options.operatorRemotionGpuProbe === 'd3d12' || options.operatorRemotionGpuProbe === 'd3d12-surfaceless';
+	const operatorRemotionMesa25 = options.operatorRemotionGpuProbe === 'd3d12-mesa25';
+	const operatorRemotionD3D12 = options.operatorRemotionGpuProbe === 'd3d12' || options.operatorRemotionGpuProbe === 'd3d12-surfaceless' || operatorRemotionMesa25;
+	const operatorRemotionD3D12Image = operatorRemotionMesa25 ? MESA25_DRIVER_IMAGE : DRIVER_IMAGE;
 	const operatorRemotionNvidia = options.operatorRemotionGpuProbe === true;
 	const nvidiaImageApproved = remotionConfig.imageId === APPROVED_REMOTION_PROBE_IMAGE_ID;
 	const remotionRenderer = createRemotionSandbox({ ...remotionConfig, enabled: remotionConfig.developmentEnabled === true || (operatorRemotionNvidia && nvidiaImageApproved) });
@@ -1894,7 +1896,7 @@ function createServer(options = {}) {
 		serverD3D12Sessions.add(session);
 		try {
 			return await runQueuedD3D12Probe(imageId, session, { ...options.remotionD3D12ProbeDependencies,
-				mesaSurfaceless: options.operatorRemotionGpuProbe === 'd3d12-surfaceless' });
+				mesaSurfaceless: options.operatorRemotionGpuProbe === 'd3d12-surfaceless', mesa25: operatorRemotionMesa25 });
 		} finally {
 			serverD3D12Sessions.delete(session);
 		}
@@ -1903,8 +1905,8 @@ function createServer(options = {}) {
 		jobManager: context.jobManager,
 		enabled: operatorRemotionNvidia || operatorRemotionD3D12,
 		d3d12: operatorRemotionD3D12,
-		imageId: operatorRemotionD3D12 ? DRIVER_IMAGE : remotionConfig.imageId,
-		approvedImageId: operatorRemotionD3D12 ? DRIVER_IMAGE : APPROVED_REMOTION_PROBE_IMAGE_ID,
+		imageId: operatorRemotionD3D12 ? operatorRemotionD3D12Image : remotionConfig.imageId,
+		approvedImageId: operatorRemotionD3D12 ? operatorRemotionD3D12Image : APPROVED_REMOTION_PROBE_IMAGE_ID,
 		runProbe: operatorRemotionD3D12 ? runD3D12InServerQueue : (imageId, session) => remotionRenderer.probeGpuForOperator(imageId, session),
 		deadlineMs: operatorRemotionD3D12 ? 360000 : undefined,
 		report: evidence => appendLog('server', 'Operator Remotion hardware probe.', evidence),

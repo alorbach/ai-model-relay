@@ -11,7 +11,7 @@ const vm = require('node:vm');
 const { setTimeout: delay } = require('node:timers/promises');
 const test = require('node:test');
 const { containerArgs, inspectBoundary, pinnedSource, pinnedDetailSource, maintenanceSnapshot, safeDockerMounts, relaySnapshotScript,
-  runExperiment, runQueuedD3D12Probe, DRIVER_IMAGE } = require('../src/remotion-d3d12-experiment');
+  runExperiment, runQueuedD3D12Probe, DRIVER_IMAGE, MESA25_DRIVER_IMAGE } = require('../src/remotion-d3d12-experiment');
 const { createStartupRemotionProbe } = require('../src/operator-gpu-coordinator');
 const { JobManager } = require('../src/job-manager');
 const { createServer } = require('../src/server');
@@ -484,6 +484,24 @@ test('surfaceless variant reaches the GPU worker through the shared queue', asyn
   assert.equal(gpuEnvs.length, 1);
   assert.ok(gpuEnvs[0].includes('LIBGL_ALWAYS_SOFTWARE=1'));
   assert.ok(gpuEnvs[0].includes('GALLIUM_DRIVER=d3d12'));
+});
+
+test('Mesa 25 variant uses the fixed candidate in the shared queue', async () => {
+  assert.equal(operatorRemotionProbeMode('d3d12-mesa25'), 'd3d12-mesa25');
+  await assert.rejects(runExperiment('--hardware', { mesa25: true }), { code: 'ERR_ASSERTION' });
+  const engine = fakeEngine();
+  const execute = engine.executeCommand;
+  const gpuWorkers = [];
+  engine.executeCommand = async (executable, args, options) => {
+    if (args.includes('create') && args.includes('--device')) gpuWorkers.push(args);
+    return execute(executable, args, options);
+  };
+  const { status } = await queuedFixture(engine, undefined, { mode: 'd3d12-mesa25' });
+  assert.equal(status.termination_confirmed, true);
+  assert.equal(status.mesa25, true);
+  assert.equal(gpuWorkers.length, 1);
+  assert.ok(gpuWorkers[0].includes(MESA25_DRIVER_IMAGE));
+  assert.ok(!gpuWorkers[0].includes('LIBGL_ALWAYS_SOFTWARE=1'));
 });
 
 test('queued fixture refuses execution outside the shared JobManager reservation', async () => {

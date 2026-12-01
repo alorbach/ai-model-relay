@@ -30,6 +30,7 @@ const DETAIL_SOURCE = path.resolve(__dirname, '../sandbox/remotion-d3d12/egl-dia
 const WORKER_SHA = '939d93639a91e89704c0ef813c01b250ba1c3103f298716ab66513f657c8ec94';
 const DETAIL_SHA = 'd6f58a8dfc622a2df64a93e9265c6a494da8c1134025e284d156e45da77c7f3a';
 const DRIVER_IMAGE = 'sha256:a466b32897ab54bdd3af50b0d962fdbbdfe5f0728ab8da096ed7dcf9b5ecfeb4';
+const MESA25_DRIVER_IMAGE = 'sha256:f59aa065fbf60a931aa23d902c4270171cd34bd9a3436eb62173b12fef042465';
 const SYSTEM = 'C:\\Windows\\System32';
 const WSL = path.join(SYSTEM, 'wsl.exe');
 const NVIDIA = path.join(SYSTEM, 'nvidia-smi.exe');
@@ -295,9 +296,11 @@ async function waitForQueuedGpuCapacity(execute, signal, diagnostics) {
   }
 }
 
-async function runExperiment(mode, { signal, createTar, executeCommand = runBounded, takeLock = acquireMaintenanceLock, mesaSurfaceless = false } = {}, scope) {
+async function runExperiment(mode, { signal, createTar, executeCommand = runBounded, takeLock = acquireMaintenanceLock, mesaSurfaceless = false, mesa25 = false } = {}, scope) {
   assert.equal(typeof mesaSurfaceless, 'boolean');
-  assert.ok(!mesaSurfaceless || (mode === '--hardware' && scope === QUEUE_SCOPE));
+  assert.equal(typeof mesa25, 'boolean');
+  assert.ok(!(mesaSurfaceless || mesa25) || (mode === '--hardware' && scope === QUEUE_SCOPE));
+  const driverImage = mesa25 ? MESA25_DRIVER_IMAGE : DRIVER_IMAGE;
   assert.ok(['--cpu-only', '--driver-cpu-only', '--prepare-driver-image', '--hardware'].includes(mode));
   const gpu = mode === '--hardware';
   const queued = scope === QUEUE_SCOPE;
@@ -309,7 +312,7 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
   let maintenanceLock, tag;
   let nvidiaCliClosed = true;
   const owned = new Map();
-  const report = { started_at: new Date().toISOString(), mode, ...(mesaSurfaceless ? { mesa_surfaceless: true } : {}), ...(queued ? D3D12_QUEUE_EVIDENCE : {}), image_id: IMAGE, deployment_gate: 'closed',
+  const report = { started_at: new Date().toISOString(), mode, ...(mesaSurfaceless ? { mesa_surfaceless: true } : {}), ...(mesa25 ? { mesa25: true } : {}), ...(queued ? D3D12_QUEUE_EVIDENCE : {}), image_id: IMAGE, deployment_gate: 'closed',
     probe_source_sha256: hash(source), commands: [], boundaries: {}, hardware_acceptance: false };
 
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: os.tmpdir(), TMP: os.tmpdir() };
@@ -397,7 +400,7 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
   try {
     signal?.throwIfAborted();
     if (gpu || prepare) maintenanceLock = await takeLock(prefix);
-    for (const image of verifyDriver ? [IMAGE, DRIVER_IMAGE] : [IMAGE]) {
+    for (const image of verifyDriver ? [IMAGE, driverImage] : [IMAGE]) {
       const { ok, stdout } = await docker(['image', 'inspect', '--format', '{{.Id}}', image], { required: false, stdoutLimit: 256 });
       if (!ok || stdout !== image) {
         report.failure_code = 'remotion_operator_image_unverified';
@@ -428,13 +431,13 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
     }
 
     if (verifyDriver) {
-      report.driver_image_id = DRIVER_IMAGE;
-      report.driver_image_pins = await runWorker('driver-cpu', 'workerBoundary(false, true)', false, undefined, 20000, DRIVER_IMAGE);
+      report.driver_image_id = driverImage;
+      report.driver_image_pins = await runWorker('driver-cpu', 'workerBoundary(false, true)', false, undefined, 20000, driverImage);
       assert.deepEqual(report.driver_image_pins, DRIVER_PINS);
     }
 
     if (gpu) {
-      const { media, ...checks } = await runWorker('gpu', 'probe()', true, undefined, 180000, DRIVER_IMAGE);
+      const { media, ...checks } = await runWorker('gpu', 'probe()', true, undefined, 180000, driverImage);
       report.gpu = checks;
       report.renderer_check = projectD3D12RendererCheck(checks.renderer_check);
       if (checks.accepted !== true) {
@@ -483,19 +486,19 @@ async function runExperiment(mode, { signal, createTar, executeCommand = runBoun
   return report;
 }
 
-async function runQueuedD3D12Probe(image, session, { executeCommand, takeLock, mesaSurfaceless = false } = {}) {
+async function runQueuedD3D12Probe(image, session, { executeCommand, takeLock, mesaSurfaceless = false, mesa25 = false } = {}) {
   // The coordinator can be constructed with any JobManager. Only a listening
   // Bridge issues a claim, through its private callback from the server queue.
   const { claimServerD3D12QueueSession } = require('./server');
   if (!claimServerD3D12QueueSession(session) || process.platform !== 'win32') {
     return { success: false, code: 'remotion_operator_configuration_required', termination_confirmed: true };
   }
-  if (image !== DRIVER_IMAGE) {
+  if (image !== (mesa25 === true ? MESA25_DRIVER_IMAGE : DRIVER_IMAGE)) {
     return { success: false, code: 'remotion_operator_image_unverified', termination_confirmed: true };
   }
   let report;
   try {
-    report = await runExperiment('--hardware', { signal: session.signal, executeCommand, takeLock, mesaSurfaceless }, QUEUE_SCOPE);
+    report = await runExperiment('--hardware', { signal: session.signal, executeCommand, takeLock, mesaSurfaceless, mesa25 }, QUEUE_SCOPE);
   } catch (error) {
     if (error instanceof PinnedSourcePreflightError) {
       return { ...D3D12_QUEUE_EVIDENCE, success: false,
@@ -506,6 +509,7 @@ async function runQueuedD3D12Probe(image, session, { executeCommand, takeLock, m
   return {
     ...D3D12_QUEUE_EVIDENCE,
     ...(report.mesa_surfaceless === true ? { mesa_surfaceless: true } : {}),
+    ...(report.mesa25 === true ? { mesa25: true } : {}),
     capacity_check: report.capacity_check,
     renderer_check: report.renderer_check,
     success: report.hardware_acceptance,
@@ -515,4 +519,4 @@ async function runQueuedD3D12Probe(image, session, { executeCommand, takeLock, m
 }
 
 module.exports = { containerArgs, inspectBoundary, pinnedSource, pinnedDetailSource, maintenanceSnapshot, safeDockerMounts, relaySnapshotScript,
-  runExperiment, runQueuedD3D12Probe, DRIVER_IMAGE, MAINTENANCE };
+  runExperiment, runQueuedD3D12Probe, DRIVER_IMAGE, MESA25_DRIVER_IMAGE, MAINTENANCE };

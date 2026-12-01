@@ -1,0 +1,11 @@
+# Diagnostic candidate only. Before building, verify the local parent tag has
+# image ID sha256:a466b32897ab54bdd3af50b0d962fdbbdfe5f0728ab8da096ed7dcf9b5ecfeb4.
+FROM relay-remotion-d3d12-234f028d-10e2-40ee-a91a-a1349683768c:drivers
+USER root
+RUN echo 'deb http://deb.debian.org/debian bookworm-backports main' > /etc/apt/sources.list.d/relay-backports.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends -t bookworm-backports \
+       libegl-mesa0=25.0.7-2~bpo12+1 libgl1-mesa-dri=25.0.7-2~bpo12+1 \
+       libglx-mesa0=25.0.7-2~bpo12+1 \
+    && rm -rf /var/lib/apt/lists/*
+USER 10001:10001

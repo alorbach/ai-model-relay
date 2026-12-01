@@ -47,6 +47,18 @@ The completed queue result and status/log include `mesa_surfaceless: true` for
 this selected variant; this marker alone does not establish that the GPU worker
 started or that rendering succeeded.
 
+A separate local candidate adds Debian bookworm-backports Mesa 25.0.7 to the
+existing pinned driver image. Its local image ID is
+`sha256:f59aa065fbf60a931aa23d902c4270171cd34bd9a3436eb62173b12fef042465`.
+A device-free, networkless container confirmed the Mesa packages, Chromium 156,
+and the four original WSL driver hashes. The candidate requests no new host
+mounts. Its `d3d12-mesa25` one-shot selector uses the same shared Relay GPU
+queue and the same NVIDIA renderer, readback and output gates; `mesa25: true`
+in a completed status identifies the selected image, not a successful GPU
+run. No GPU test has yet established that the new Mesa works. The local build
+recipe is `sandbox/remotion-d3d12/Dockerfile.mesa25`; rebuilding it can produce
+a different image and requires a new reviewed ID before use.
+
 On 2026-12-01 Build49 ran this variant once through the shared Relay GPU queue.
 It returned `hardware_unavailable`, with termination confirmed. Mesa EGL again
 failed at initialization with `not_initialized`; `/dev/dxg` opened and all
