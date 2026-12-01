@@ -389,8 +389,31 @@ the shared GPU queue. Qwen ASR 0.6B passed at 10:07:19 UTC and ForcedAligner
 and reference coverage checks. The receipts identify the image variant and
 contain no separate count of retry calls within the worker. Container cleanup
 was confirmed for both runs. Build51 returned to normal service with the two
-Whisper, video and four image-model gates verified. Qwen activation and its
-inference cancellation verification remain open.
+Whisper, video and four image-model gates verified.
+
+### Qwen inference cancellation and per-model migration
+
+The operator probe uses the same fixed speech fixture for the word-timing
+check and a second inference that it cancels. Build the evidence children
+from the pinned retry images with
+`node sandbox/asr/qwen-diagnostics/build-and-verify-cpu.js inference-evidence`.
+After pinning the CPU-verified children, the existing one-shot setting accepts
+`qwen-evidence:qwen3-asr-0.6b` and `qwen-evidence:qwen3-forced-aligner-0.6b`.
+
+During the cancellation run only, the worker synchronizes CUDA device 0 after
+the first decoder layer finishes. It emits a token-bound marker, then holds
+the unfinished inference for up to 15 seconds. The owner-scoped queue abort
+must produce Docker exit 137, empty result output and confirmed container
+removal. The marker establishes completed CUDA decoder work before the abort.
+It records no kernel sampling at the instant of cancellation.
+
+The per-model flags are `AI_MODEL_RELAY_ASR_QWEN_06B_SANDBOX` and
+`AI_MODEL_RELAY_ASR_QWEN_ALIGNER_06B_SANDBOX`. The explicit model path requires
+reviewed CUDA word timing and inference cancellation evidence for its exact
+serving image. Both flags default to off. Selecting a model before its
+evidence is pinned fails closed through the existing API. ForcedAligner uses
+the existing configured model entry and still requires reference text and a
+language or locale.
 
 ### Cancellation during Whisper inference
 

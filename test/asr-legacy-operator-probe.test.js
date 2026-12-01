@@ -64,7 +64,9 @@ function mockDocker({ first = transcript, firstExit, firstRemovalFails = false, 
 					});
 				} else if (container.token) {
 					assert.equal(name, id);
-					const prefix = `relay-asr-whisper-v1 ${container.token} `;
+					const protocol = evidence.protocol || 'whisper';
+					const event = protocol === 'qwen' ? 'forward\n' : 'decoded\n';
+					const prefix = `relay-asr-${protocol}-v1 ${container.token} `;
 					container.interrupt = () => {
 						container.running = false;
 						container.status = 'exited';
@@ -77,11 +79,11 @@ function mockDocker({ first = transcript, firstExit, firstRemovalFails = false, 
 							if (evidence.badToken) child.stderr.write('relay-asr-whisper-v1 ' + '0'.repeat(32) + ' decoded\n');
 							finish(JSON.stringify(first));
 						} else if (evidence.completed) {
-							child.stderr.write(prefix + 'decoded\n' + prefix + 'finished\n');
+							child.stderr.write(prefix + event + prefix + 'finished\n');
 							finish(JSON.stringify(first));
 						} else {
 							child.stderr.write('ignored diagnostic\n' + prefix.slice(0, 20));
-							child.stderr.write(prefix.slice(20) + 'decoded\n');
+							child.stderr.write(prefix.slice(20) + event);
 						}
 					});
 				} else if (finishesBeforeCancel) {
@@ -347,6 +349,37 @@ test('Qwen alignment retry refuses unsupported models and a different diagnostic
 		assert.equal(receipt.outcome, 'diagnostic_image_unavailable');
 		assert.equal(receipt.image_id, null);
 		assert.equal(manager.nextId, 1);
+	}
+});
+
+test('Qwen evidence requires pinned retry ancestry and interrupts the owner job after CUDA progress', async () => {
+	const image = `sha256:${'c'.repeat(64)}`;
+	for (const parent of qwenRetryOverlay.images) {
+		const modelId = `qwen-evidence:${parent.model_id}`;
+		const docker = mockDocker({ evidence: { protocol: 'qwen' } });
+		const manager = new JobManager();
+		const setup = { jobManager: manager, modelId, dockerExecutable: process.execPath,
+			createWorker: docker.createWorker, gpuPreflight: async () => null };
+		assert.equal((await createStartupAsrProbe(setup).start()).outcome, 'diagnostic_image_unavailable');
+		assert.equal(manager.nextId, 1);
+		const status = await createStartupAsrProbe({ ...setup, qwenInferenceImages: {
+			[parent.model_id]: { image_id: image, parent_image_id: parent.image_id },
+		} }).start();
+		assert.equal(status.outcome, 'passed');
+		assert.equal(status.probe_mode, 'qwen_inference_cancellation');
+		assert.equal(status.image_id, image);
+		assert.equal(status.parent_image_id, parent.image_id);
+		assert.equal(status.cancellation_fixture_sha256, status.fixture_sha256);
+		assert.equal(status.cuda_word_timestamps, true);
+		assert.equal(status.inference_cancellation_verified, true);
+		assert.equal(status.termination_confirmed, true);
+		assert.equal(status.activation_approved, false);
+		assert.equal(docker.containers.size, 0);
+		assert.deepEqual(docker.calls.map(args => args[3]), [
+			'create', 'start', 'inspect', 'rm', 'ls', 'create', 'inspect', 'start', 'kill', 'inspect', 'rm', 'ls',
+		]);
+		assert.ok(!docker.calls[0].some(arg => arg.startsWith(TOKEN_ENV + '=')));
+		assert.match(docker.calls[5].find(arg => arg.startsWith(TOKEN_ENV + '=')), /^[A-Z_]+=[0-9a-f]{32}$/);
 	}
 });
 

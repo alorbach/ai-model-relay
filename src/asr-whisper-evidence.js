@@ -14,9 +14,10 @@ const WHISPER_EVIDENCE_IMAGES = Object.freeze({
   }),
 });
 
-function createWhisperProgress(token, requestCancellation) {
-  const prefix = `relay-asr-whisper-v1 ${token} `;
-  let line = '', overflow = false, decoded = false, finished = false, invalid = false;
+function createAsrProgress(token, requestCancellation, qwen = false) {
+  const prefix = `relay-asr-${qwen ? 'qwen' : 'whisper'}-v1 ${token} `;
+  const progressEvent = qwen ? 'forward' : 'decoded';
+  let line = '', overflow = false, observed = false, finished = false, invalid = false;
   let ownerCancelled = false, requested = false;
 
   function push(chunk) {
@@ -28,14 +29,14 @@ function createWhisperProgress(token, requestCancellation) {
       }
       if (line.startsWith(prefix)) {
         const event = line.slice(prefix.length);
-        if (!overflow && event === 'decoded' && !decoded && !finished) decoded = true;
+        if (!overflow && event === progressEvent && !observed && !finished) observed = true;
         else if (!overflow && event === 'finished' && !finished) finished = true;
         else invalid = true;
       }
       line = '';
       overflow = false;
     }
-    if (decoded && !finished && !invalid && !requested) {
+    if (observed && !finished && !invalid && !requested) {
       requested = true;
       try { ownerCancelled = requestCancellation() === true; } catch { /* The ordinary timeout owns teardown. */ }
     }
@@ -43,10 +44,10 @@ function createWhisperProgress(token, requestCancellation) {
 
   return {
     push,
-    canCancel: () => requested && decoded && !finished && !invalid,
+    canCancel: () => requested && observed && !finished && !invalid,
     verify: () => ownerCancelled && !finished && !invalid &&
       !(line && (line.startsWith(prefix) || prefix.startsWith(line))),
   };
 }
 
-module.exports = { createWhisperProgress, TOKEN_ENV, WHISPER_EVIDENCE_IMAGES };
+module.exports = { createAsrProgress, TOKEN_ENV, WHISPER_EVIDENCE_IMAGES };

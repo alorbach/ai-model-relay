@@ -21,6 +21,10 @@ retry_spec = importlib.util.spec_from_file_location("qwen_alignment_retry",
     HERE.parent / "qwen-alignment-retry" / "qwen_alignment_retry.py")
 retry = importlib.util.module_from_spec(retry_spec)
 retry_spec.loader.exec_module(retry)
+evidence_spec = importlib.util.spec_from_file_location("qwen_inference_evidence",
+    HERE.parent / "qwen-inference-evidence" / "qwen_inference_evidence.py")
+evidence = importlib.util.module_from_spec(evidence_spec)
+evidence_spec.loader.exec_module(evidence)
 
 
 class CudaOutOfMemoryError(RuntimeError):
@@ -68,6 +72,18 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn(b"words = AlignmentRetry(", patched)
         self.assertIn(b"chunk_words = retry.recover(", patched)
         self.assertIn(b"if retry.used and not ordered_within(", patched)
+
+    def test_inference_evidence_installs_only_on_pinned_retry_workers(self):
+        overlay.instrument(self.directory)
+        with self.assertRaisesRegex(ValueError, "unapproved Qwen alignment retry worker"):
+            evidence.instrument(self.directory)
+        self.runner.write_bytes(retry.patch_runner(self.runner.read_bytes()))
+        evidence.instrument(self.directory)
+        self.assertEqual(self.runner.read_bytes().count(b"arm_qwen_progress(model, torch)"), 2)
+        lock_path = pathlib.Path(evidence.__file__).with_name("worker.overlay.lock.json")
+        lock = json.loads(lock_path.read_bytes())
+        for file in (self.runner, self.legacy, pathlib.Path(evidence.__file__)):
+            self.assertEqual(hashlib.sha256(file.read_bytes().replace(b"\r\n", b"\n")).hexdigest(), lock[file.name])
 
     def test_patched_runner_retries_bounded_audio_and_returns_source_intervals(self):
         overlay.instrument(self.directory)
@@ -274,6 +290,31 @@ class AlignmentRetryTests(unittest.TestCase):
             retry.AlignmentRetry(1000, list).recover(words, lambda: [0] * 2000,
                 SimpleNamespace(align=align), "English")
         align.assert_not_called()
+
+
+class InferenceEvidenceTests(unittest.TestCase):
+    def test_forward_marker_follows_device_synchronization_and_expiry_closes_window(self):
+        events = []
+        register = MagicMock()
+        thinker = SimpleNamespace(model=SimpleNamespace(layers=[SimpleNamespace(register_forward_hook=register)]))
+        worker = SimpleNamespace(model=SimpleNamespace(thinker=thinker))
+        torch = SimpleNamespace(Tensor=SimpleNamespace,
+            cuda=SimpleNamespace(synchronize=lambda device: events.append("synchronized")))
+        with patch.dict(os.environ, {}, clear=True):
+            evidence.arm_qwen_progress(worker, torch)
+            register.assert_not_called()
+        with patch.dict(os.environ, {evidence.TOKEN_ENV: "a" * 32}), \
+                patch.object(evidence.os, "write", side_effect=lambda fd, frame: events.append(frame.split()[-1])), \
+                patch.object(evidence, "Event") as event:
+            evidence.arm_qwen_progress(worker, torch)
+            hook = register.call_args.args[0]
+            with self.assertRaisesRegex(RuntimeError, "CUDA progress unconfirmed"):
+                hook(None, None, SimpleNamespace(is_cuda=False))
+            self.assertEqual(events, [])
+            with self.assertRaises(TimeoutError):
+                hook(None, None, SimpleNamespace(is_cuda=True, device=SimpleNamespace(index=0)))
+        event.return_value.wait.assert_called_once_with(15)
+        self.assertEqual(events, ["synchronized", b"forward", b"finished"])
 
 
 if __name__ == "__main__":

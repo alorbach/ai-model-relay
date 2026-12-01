@@ -6,6 +6,7 @@ const path = require('path');
 const { Readable } = require('stream');
 const { createAsrSandbox, QWEN_DIAGNOSTIC_CODES } = require('./asr-sandbox');
 const { WHISPER_EVIDENCE_IMAGES } = require('./asr-whisper-evidence');
+const { QWEN_INFERENCE_IMAGES } = require('./asr-qwen-evidence');
 const { JobManager } = require('./job-manager');
 const { GPU_SCOPE, relayGpuSlotBusy, checkMediaOperatorGpu } = require('./media-operator-gpu-preflight');
 
@@ -50,6 +51,7 @@ const QWEN_ALIGNMENT_RETRY_IMAGES = Object.freeze({
 const QWEN_DIAGNOSTIC_PREFIX = 'qwen-diagnostics:';
 const QWEN_ALIGNMENT_RETRY_SUFFIX = ':alignment-retry';
 const WHISPER_EVIDENCE_PREFIX = 'whisper-evidence:';
+const QWEN_EVIDENCE_PREFIX = 'qwen-evidence:';
 const OPERATOR_JOB = 'operator-gpu-acceptance';
 
 // Fixed operator admission floors in MiB, using the existing host ASR model
@@ -130,29 +132,36 @@ function verifiedOverlayId(overlays, modelId, parentImageId) {
 /** Local startup capability with a fixed speech fixture and no HTTP dispatch. */
 function createStartupAsrProbe({ jobManager, modelId: selector, dockerExecutable, report,
 	gpuPreflight = checkMediaOperatorGpu, createWorker = createAsrSandbox,
-	whisperEvidenceImages = WHISPER_EVIDENCE_IMAGES, qwenDiagnosticImages = QWEN_DIAGNOSTIC_IMAGES }) {
+	whisperEvidenceImages = WHISPER_EVIDENCE_IMAGES, qwenDiagnosticImages = QWEN_DIAGNOSTIC_IMAGES,
+	qwenInferenceImages = QWEN_INFERENCE_IMAGES }) {
 	if (!(jobManager instanceof JobManager)) throw new TypeError('The shared JobManager is required.');
+	const qwenEvidenceRequested = typeof selector === 'string' && selector.startsWith(QWEN_EVIDENCE_PREFIX);
 	const diagnosticRequested = typeof selector === 'string' && selector.startsWith(QWEN_DIAGNOSTIC_PREFIX);
-	const alignmentRetry = diagnosticRequested && selector.endsWith(QWEN_ALIGNMENT_RETRY_SUFFIX);
+	const qwenRequested = diagnosticRequested || qwenEvidenceRequested;
+	const diagnosticRetry = diagnosticRequested && selector.endsWith(QWEN_ALIGNMENT_RETRY_SUFFIX);
+	const alignmentRetry = diagnosticRetry || qwenEvidenceRequested;
 	const whisperEvidenceRequested = typeof selector === 'string' && selector.startsWith(WHISPER_EVIDENCE_PREFIX);
-	const modelId = diagnosticRequested ? selector.slice(QWEN_DIAGNOSTIC_PREFIX.length,
-		alignmentRetry ? -QWEN_ALIGNMENT_RETRY_SUFFIX.length : undefined) :
+	const modelId = qwenEvidenceRequested ? selector.slice(QWEN_EVIDENCE_PREFIX.length) :
+		diagnosticRequested ? selector.slice(QWEN_DIAGNOSTIC_PREFIX.length,
+			diagnosticRetry ? -QWEN_ALIGNMENT_RETRY_SUFFIX.length : undefined) :
 		whisperEvidenceRequested ? selector.slice(WHISPER_EVIDENCE_PREFIX.length) : selector;
 	const knownModel = typeof modelId === 'string' && Object.hasOwn(PROBE_IMAGES, modelId) &&
-		(!diagnosticRequested || modelId.startsWith('qwen3-')) && (!whisperEvidenceRequested || modelId.startsWith('whisper-'));
+		(!qwenRequested || modelId.startsWith('qwen3-')) && (!whisperEvidenceRequested || modelId.startsWith('whisper-'));
 	const baseImageId = knownModel ? PROBE_IMAGES[modelId] : null;
-	const overlayRequested = diagnosticRequested || whisperEvidenceRequested;
+	const overlayRequested = qwenRequested || whisperEvidenceRequested;
 	const firstOverlay = overlayRequested ? verifiedOverlayId(whisperEvidenceRequested ? whisperEvidenceImages : qwenDiagnosticImages,
 		modelId, baseImageId) : null;
-	const imageId = alignmentRetry ? verifiedOverlayId(QWEN_ALIGNMENT_RETRY_IMAGES, modelId, firstOverlay) :
-		overlayRequested ? firstOverlay : baseImageId;
-	const instrumented = !!imageId && whisperEvidenceRequested;
+	const retryImageId = alignmentRetry ? verifiedOverlayId(QWEN_ALIGNMENT_RETRY_IMAGES, modelId, firstOverlay) : null;
+	const imageId = qwenEvidenceRequested ? verifiedOverlayId(qwenInferenceImages, modelId, retryImageId) :
+		alignmentRetry ? retryImageId : overlayRequested ? firstOverlay : baseImageId;
+	const instrumented = !!imageId && (whisperEvidenceRequested || qwenEvidenceRequested);
 	const base = { test: 'asr-legacy-cuda', model_id: knownModel ? modelId : null, image_id: imageId,
 		fixture_sha256: FIXTURE_SHA256, activation_approved: false, ...GPU_SCOPE };
 	if (diagnosticRequested) base.probe_mode = 'qwen_diagnostics';
+	if (qwenEvidenceRequested) base.probe_mode = 'qwen_inference_cancellation';
 	if (alignmentRetry) base.alignment_retry = true;
 	if (whisperEvidenceRequested) base.probe_mode = 'whisper_inference_cancellation';
-	if (imageId && overlayRequested) base.parent_image_id = alignmentRetry ? firstOverlay : baseImageId;
+	if (imageId && overlayRequested) base.parent_image_id = qwenEvidenceRequested ? retryImageId : alignmentRetry ? firstOverlay : baseImageId;
 	const owner = { origin: 'https://asr-operator.invalid', ownerHash: randomBytes(32).toString('hex') };
 	const checks = { cuda_word_timestamps: false, observed_running_before_cancel: false,
 		container_cancelled_and_removed_after_start: false, inference_cancellation_verified: false };
@@ -177,11 +186,12 @@ function createStartupAsrProbe({ jobManager, modelId: selector, dockerExecutable
 		let bytes;
 		try { bytes = readFixture(); } catch { return (attempt = Promise.resolve(record('fixture_unavailable', true))); }
 		const options = { enabled: true, dockerExecutable, imageId, legacyContract: true, verifyRemoval: true,
-			operatorProbe: true, qwenDiagnostic: diagnosticRequested, timeoutMs: 120000 };
+			operatorProbe: true, qwenDiagnostic: qwenRequested, timeoutMs: 120000 };
 		const settings = { language: 'en', reference_text: modelId === 'qwen3-forced-aligner-0.6b' ? REFERENCE : '' };
 		const minimumFreeMiB = MINIMUM_FREE_MIB[modelId];
 		const requestId = instrumented ? randomBytes(16).toString('hex') : undefined;
-		if (instrumented) {
+		if (qwenEvidenceRequested) base.cancellation_fixture_sha256 = FIXTURE_SHA256;
+		else if (instrumented) {
 			const hash = createHash('sha256');
 			for (const chunk of repeatedFixture(bytes)) hash.update(chunk);
 			base.cancellation_fixture_sha256 = hash.digest('hex');
@@ -204,7 +214,7 @@ function createStartupAsrProbe({ jobManager, modelId: selector, dockerExecutable
 				const reason = fixtureFailure(inference);
 				if (reason) {
 					const evidence = { ...failure('inference_failed'), failure_reason: reason };
-					if (diagnosticRequested && reason === 'word_coverage_mismatch') evidence.word_coverage = wordCoverageEvidence(inference.words);
+					if (qwenRequested && reason === 'word_coverage_mismatch') evidence.word_coverage = wordCoverageEvidence(inference.words);
 					return evidence;
 				}
 				checks.cuda_word_timestamps = true;
@@ -215,16 +225,17 @@ function createStartupAsrProbe({ jobManager, modelId: selector, dockerExecutable
 				if (signal.aborted) return failure('cancelled');
 				if (instrumented) {
 					let requested = false;
-					const worker = createWorker({ ...options, onWhisperDecode() {
+					const callback = qwenEvidenceRequested ? 'onQwenForward' : 'onWhisperDecode';
+					const worker = createWorker({ ...options, [callback]() {
 						if (signal.aborted || closing) return false;
 						requested = jobManager.cancelOwnedByRequestId(requestId, owner, OPERATOR_JOB, OPERATOR_JOB) === 'cancelling';
 						return requested;
 					} });
-					const cancelled = await worker.run(settings, { signal }, Readable.from(repeatedFixture(bytes)));
+					const cancelled = await worker.run(settings, { signal }, Readable.from(qwenEvidenceRequested ? [bytes] : repeatedFixture(bytes)));
 					if (cancelled?.termination_confirmed !== true) return failure('quarantined', false);
 					if (closing || (!requested && signal.aborted)) return failure('cancelled');
-					if (!requested || cancelled.success !== false || cancelled.code !== 'asr_cancelled' ||
-						cancelled.whisper_inference_interrupted !== true) {
+					const verified = qwenEvidenceRequested ? cancelled?.qwen_inference_interrupted : cancelled?.whisper_inference_interrupted;
+					if (!requested || cancelled.success !== false || cancelled.code !== 'asr_cancelled' || verified !== true) {
 						if (requested) evidenceOutcome = 'cancellation_failed';
 						return failure('cancellation_failed');
 					}

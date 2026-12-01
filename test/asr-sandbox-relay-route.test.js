@@ -62,6 +62,7 @@ async function waitFor(check) {
   const config = { default_model: 'whisper-small', models: [
     { id: 'whisper-small', provider: 'faster-whisper' },
     { id: 'qwen3-asr-0.6b', provider: 'qwen-asr' },
+    { id: 'qwen3-forced-aligner-0.6b', provider: 'qwen-aligner' },
   ] };
   const image = `sha256:${'a'.repeat(64)}`;
   const entry = { provider: 'faster-whisper', image_id: image, validated_image: image,
@@ -272,6 +273,19 @@ async function waitFor(check) {
     config.default_model = 'whisper-small';
     assert.strictEqual(registry.resolve('transcribe', { model: mediumRelay }).capabilities.sandbox, undefined);
     assert.strictEqual(registry.resolve('transcribe', { model: qwenModel }).capabilities.sandbox, undefined);
+
+    for (const [id, flag] of [
+      ['qwen3-asr-0.6b', 'AI_MODEL_RELAY_ASR_QWEN_06B_SANDBOX'],
+      ['qwen3-forced-aligner-0.6b', 'AI_MODEL_RELAY_ASR_QWEN_ALIGNER_06B_SANDBOX'],
+    ]) {
+      env[flag] = process.env[flag] = '1';
+      const model = `local-asr:${id}`;
+      const payload = { model, audio_base64: 'Zml4dHVyZQ==', language: 'en', reference_text: 'Fixture' };
+      assert.strictEqual(registry.resolve('transcribe', payload).error.code, 'backend_unavailable');
+      assert.strictEqual((await asr.transcribe(payload)).code, 'asr_sandbox_model_not_validated');
+      assert.strictEqual(codex.asrStatus().model_details[model].verification_source, 'inference_cancellation_pending');
+      env[flag] = process.env[flag] = '0';
+    }
     assert.strictEqual(registry.models().find(entry => entry.id === MODEL).configured, true);
     assert.strictEqual(registry.models().find(entry => entry.id === mediumRelay).sandbox, undefined);
     hostReady = false;

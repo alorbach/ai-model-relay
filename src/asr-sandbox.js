@@ -8,7 +8,7 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const { setTimeout: delay } = require('timers/promises');
 const { OPERATOR_MEDIA_CPU_ARGS } = require('./media-operator-probe-config');
-const { createWhisperProgress, TOKEN_ENV } = require('./asr-whisper-evidence');
+const { createAsrProgress, TOKEN_ENV } = require('./asr-whisper-evidence');
 const MAX_INPUT_BYTES = 20 * 1024 ** 2;
 const MAX_OUTPUT_BYTES = 8 * 1024 ** 2;
 const MAX_DURATION_SECONDS = 600;
@@ -73,8 +73,10 @@ function createAsrSandbox(options = {}) {
   const timeoutMs = options.timeoutMs ?? 900000;
   const stopGraceMs = 1000;
   const operatorDiagnostics = options.legacyContract === true && options.operatorProbe === true && options.verifyRemoval === true;
-  const collectWhisperEvidence = options.legacyContract === true && options.operatorProbe === true &&
-    options.verifyRemoval === true && typeof options.onWhisperDecode === 'function';
+  const qwenEvidence = options.qwenDiagnostic === true && typeof options.onQwenForward === 'function';
+  const requestInferenceCancellation = qwenEvidence ? options.onQwenForward : options.onWhisperDecode;
+  const collectInferenceEvidence = options.legacyContract === true && options.operatorProbe === true &&
+    options.verifyRemoval === true && typeof requestInferenceCancellation === 'function';
   let occupied = false, quarantined = false;
   const configured = () => options.enabled === true && supportsAsrSandboxPlatform(platform) && typeof executable === 'string' && path.isAbsolute(executable) && /^sha256:[a-f0-9]{64}$/.test(image) && Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 1800000;
   function cli(args, { input, prefix, signal, duration = 10000, limit = 65536, onStderr } = {}) {
@@ -175,12 +177,12 @@ function createAsrSandbox(options = {}) {
     return qwenCode || 'asr_worker_exit_failed';
   }
 
-  async function startWhisperEvidence(id, token, io) {
+  async function startInferenceEvidence(id, token, io) {
     const initial = await inspectExactContainer(id, io.signal);
     if (io.signal?.aborted) return { reason: 'cancelled' };
     if (initial?.Running !== false || initial.Status !== 'created') return { reason: 'evidence_image_unconfirmed' };
 
-    const progress = createWhisperProgress(token, options.onWhisperDecode);
+    const progress = createAsrProgress(token, requestInferenceCancellation, qwenEvidence);
     const attach = new AbortController();
     let killing, closeTimer;
     const abort = () => {
@@ -209,7 +211,7 @@ function createAsrSandbox(options = {}) {
     const exited = await inspectExactContainer(id);
     return {
       reason: 'cancelled',
-      whisperEvidence: exited?.Running === false && exited.Status === 'exited' &&
+      inferenceEvidence: exited?.Running === false && exited.Status === 'exited' &&
         exited.ExitCode === 137 && exited.OOMKilled === false && exited.Error === '',
     };
   }
@@ -234,7 +236,7 @@ function createAsrSandbox(options = {}) {
       let attempted = false, result = failed('asr_sandbox_failed');
       try {
         attempted = true;
-        const evidenceToken = collectWhisperEvidence ? crypto.randomBytes(16).toString('hex') : '';
+        const evidenceToken = collectInferenceEvidence ? crypto.randomBytes(16).toString('hex') : '';
         const memory = options.legacyContract === true ? '16g' : '6g';
         const cpuShares = options.operatorProbe === true ? OPERATOR_MEDIA_CPU_ARGS : [];
         const settingsEnv = options.legacyContract === true ? [] : ['--env', `RELAY_ASR_SETTINGS=${JSON.stringify(settings)}`];
@@ -243,11 +245,13 @@ function createAsrSandbox(options = {}) {
         if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString())) throw new Error('create_failed');
         const id = created.stdout.toString().trim();
         const io = { signal: session.signal, input, prefix, duration: timeoutMs, limit: MAX_OUTPUT_BYTES };
-        const execution = evidenceToken ? await startWhisperEvidence(id, evidenceToken, io) : await start(name, io);
+        const execution = evidenceToken ? await startInferenceEvidence(id, evidenceToken, io) : await start(name, io);
         if (!execution.ok) {
           const diagnostic = await classifyOperatorExit(id, execution, session.signal);
           result = failed(diagnostic || `asr_${execution.reason || 'failed'}`);
-          if (execution.whisperEvidence === true) result.whisper_inference_interrupted = true;
+          if (execution.inferenceEvidence === true) {
+            result[qwenEvidence ? 'qwen_inference_interrupted' : 'whisper_inference_interrupted'] = true;
+          }
         }
         else {
           const state = await inspect(name, { signal: session.signal });

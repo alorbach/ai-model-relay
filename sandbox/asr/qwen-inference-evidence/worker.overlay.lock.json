@@ -1,0 +1,6 @@
+{
+  "asr-qwen-runner.py": "3be0f2ac4eeb444e8cc89829e9d46fff7339952c6c11b02db255cb4ba0475571",
+  "legacy_asr.py": "bb47b30b7c3e93820487eb92b2348362bf14a2a2351331d62cf7cfcd0850d115",
+  "qwen_alignment_retry.py": "e124c01c75dba003a17e99fab4f0c743f69e21d7091c3915fbebb6c1e5e60e09",
+  "qwen_inference_evidence.py": "2537dc415230314cb1fd538388b44dd8ef77cf39b2343aba5b00bb8ef761b08a"
+}

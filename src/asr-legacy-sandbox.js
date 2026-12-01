@@ -4,11 +4,24 @@ const { Readable } = require('stream');
 const path = require('path');
 const { createAsrSandbox, supportsAsrSandboxPlatform, MAX_INPUT_BYTES } = require('./asr-sandbox');
 const { WHISPER_EVIDENCE_IMAGES } = require('./asr-whisper-evidence');
+const { QWEN_INFERENCE_IMAGES } = require('./asr-qwen-evidence');
 
-const WHISPER_MIGRATION_FLAGS = Object.freeze({
-  'whisper-small': 'AI_MODEL_RELAY_ASR_WHISPER_SMALL_SANDBOX',
-  'whisper-medium': 'AI_MODEL_RELAY_ASR_WHISPER_MEDIUM_SANDBOX',
+const MIGRATION_PROFILES = Object.freeze({
+  'whisper-small': { flag: 'AI_MODEL_RELAY_ASR_WHISPER_SMALL_SANDBOX', provider: 'faster-whisper' },
+  'whisper-medium': { flag: 'AI_MODEL_RELAY_ASR_WHISPER_MEDIUM_SANDBOX', provider: 'faster-whisper' },
+  'qwen3-asr-0.6b': { flag: 'AI_MODEL_RELAY_ASR_QWEN_06B_SANDBOX', provider: 'qwen-asr' },
+  'qwen3-forced-aligner-0.6b': { flag: 'AI_MODEL_RELAY_ASR_QWEN_ALIGNER_06B_SANDBOX', provider: 'qwen-aligner' },
 });
+
+function verifiedMigrationImage(model) {
+  if (MIGRATION_PROFILES[model.id].provider !== model.provider) return null;
+  if (model.provider === 'faster-whisper') return WHISPER_EVIDENCE_IMAGES[model.id];
+  const image = QWEN_INFERENCE_IMAGES[model.id];
+  return image?.cuda_word_timestamps === true && image.inference_cancellation_verified === true &&
+    /^sha256:[a-f0-9]{64}$/.test(image.image_id) ? image : null;
+}
+
+const computeType = provider => provider === 'faster-whisper' ? 'float16' : 'bfloat16';
 
 // Kept separately from the upload coordinator: enabling that route must never
 // silently replace the established transcription API or its selected models.
@@ -16,7 +29,7 @@ function createLegacyAsrSandbox({ env = process.env, platform = process.platform
   const workers = new Map();
   let quarantined = false;
   function enabled() { return env.AI_MODEL_RELAY_ASR_LEGACY_SANDBOX_ENABLED === '1'; }
-  function migrated(slug) { return Object.hasOwn(WHISPER_MIGRATION_FLAGS, slug) && env[WHISPER_MIGRATION_FLAGS[slug]] === '1'; }
+  function migrated(slug) { return Object.hasOwn(MIGRATION_PROFILES, slug) && env[MIGRATION_PROFILES[slug].flag] === '1'; }
   const dockerExecutable = () => env.AI_MODEL_RELAY_ASR_DOCKER || '';
   const timeoutMs = () => Number(env.AI_MODEL_RELAY_ASR_TIMEOUT_MS || 900000);
   function workerConfigured() {
@@ -29,8 +42,11 @@ function createLegacyAsrSandbox({ env = process.env, platform = process.platform
       verification_source: verificationSource, runtime_checked: false, allow_download: false, cpu_offload: false };
   }
   function describeMigrated(config) {
-    return Object.fromEntries((config.models || []).filter(model => model && model.enabled !== false && migrated(model.id)).map(model =>
-      [`local-asr:${model.id}`, { ...modelDetails(model, model.provider === 'faster-whisper', 'shared_gpu_queue'), compute_type: 'float16' }]));
+    return Object.fromEntries((config.models || []).filter(model => model && model.enabled !== false && migrated(model.id)).map(model => {
+      const asserted = !!verifiedMigrationImage(model);
+      const source = asserted || Object.hasOwn(WHISPER_EVIDENCE_IMAGES, model.id) ? 'shared_gpu_queue' : 'inference_cancellation_pending';
+      return [`local-asr:${model.id}`, { ...modelDetails(model, asserted, source), compute_type: computeType(model.provider) }];
+    }));
   }
   function describe(config) {
     let images;
@@ -50,9 +66,9 @@ function createLegacyAsrSandbox({ env = process.env, platform = process.platform
   async function transcribe(payload, config, session = {}) {
     if (quarantined) return fail('asr_termination_unconfirmed');
     const slug = String(payload.model || '').replace(/^(?:local-asr|codex-local:audio):?/, '');
-    const pinned = !enabled() && migrated(slug) ? WHISPER_EVIDENCE_IMAGES[slug] : null;
+    const scoped = !enabled() && migrated(slug);
     let images;
-    if (!pinned) {
+    if (!scoped) {
       try { images = JSON.parse(env.AI_MODEL_RELAY_ASR_LEGACY_IMAGES || '{}'); } catch { return fail('asr_sandbox_configuration_invalid'); }
       if (!images || typeof images !== 'object' || Array.isArray(images)) return fail('asr_sandbox_configuration_invalid');
     }
@@ -61,10 +77,11 @@ function createLegacyAsrSandbox({ env = process.env, platform = process.platform
       ? models.find(model => model.id === slug)
       : models.find(model => model.id === config.default_model) || models.find(model => model.provider !== 'qwen-aligner');
     if (!selected) return fail('asr_model_unavailable', 'validation');
-    const entry = !pinned && Object.hasOwn(images, selected.id) ? images[selected.id] : null;
+    const pinned = scoped ? verifiedMigrationImage(selected) : null;
+    const entry = !scoped && Object.hasOwn(images, selected.id) ? images[selected.id] : null;
     // Evidence is an operator assertion for this exact image, not a runtime
     // claim. Each model has an independent, explicitly provisioned image.
-    if (pinned && selected.provider !== 'faster-whisper') return fail('asr_sandbox_model_not_validated');
+    if (scoped && !pinned) return fail('asr_sandbox_model_not_validated');
     if (pinned && !workerConfigured()) return fail('asr_operator_configuration_required');
     if (!pinned && (!entry || entry.provider !== selected.provider || !/^sha256:[a-f0-9]{64}$/.test(entry.image_id || '') ||
         entry.validated_image !== entry.image_id || entry.cuda_verified !== true ||
@@ -109,7 +126,7 @@ function createLegacyAsrSandbox({ env = process.env, platform = process.platform
       duration_seconds: pinned ? Number(payload.duration_seconds || result.duration || 0) || undefined : result.duration,
       local_codex: true,
       provider_details: { asr_provider: selected.provider, language: result.language,
-        device: 'cuda', compute_type: selected.provider === 'faster-whisper' ? 'float16' : 'bfloat16',
+        device: 'cuda', compute_type: computeType(selected.provider),
         sandbox: true, image_id: imageId },
     } };
   }
