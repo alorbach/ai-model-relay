@@ -1,0 +1,49 @@
+docs/upscale-jobs.md
+  s_a693de8e77e04c::t_c93d8364cc9a42 240-245
+test/upscale-image-server.test.js
+  s_a693de8e77e04c::t_a11c25386285fc 194,206
+  s_a693de8e77e04c::t_8c942a31898edc 8-9,131-134,137-154,162-172
+  s_a693de8e77e04c::t_1a7c9a4ed1308b 135-136,174-175,183-190
+  s_a693de8e77e04c::t_8531e287258fb5 173,176-182
+  s_a693de8e77e04c::t_a9ab987b8a6127 155-161
+  s_a693de8e77e04c::t_98cebeb61b8d34 7,90-93
+  s_a693de8e77e04c::t_65d7018a255c3b 191
+test/upscale-image-sandbox.test.js
+  s_a693de8e77e04c::t_61c64a7da491c5 14,223-229
+docs/configuration.md
+  s_a693de8e77e04c::t_8e40c61e240f5a 104,111
+  s_a693de8e77e04c::t_c93d8364cc9a42 106-110,112-113
+src/upscale-image-routes.js
+  s_a693de8e77e04c::t_18635d7e764f56 19-26,36-43,50-51,63,67,77-83,85-88,91,95-100,213-214,218,244,252-253
+  s_a693de8e77e04c::t_1a7c9a4ed1308b 73-75
+  s_a693de8e77e04c::t_e40f023c1a6799 70-72,76
+  s_b9a2f7cc0a1032::t_d30584c6523d9a 5-6
+src/upscale-image-models.js
+  s_a693de8e77e04c::t_85343ce59c0a60 23-30
+src/upscale-image-sandbox.js
+  s_a693de8e77e04c::t_53a4ae73a779a7 12,67,150,210-211
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7e245739c2b8eb326b1d380dae94d7c15e7f6373",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    },
+    "s_b9a2f7cc0a1032": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22fc7-7541-7261-b09a-e0ea1253340e",
+        "model": "unknown"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
