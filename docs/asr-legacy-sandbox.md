@@ -349,9 +349,8 @@ the original time axis recovered all 12 positive, non-overlapping intervals
 with shifts up to 160 ms. A factor of 2 left only eight valid intervals.
 
 Both CPU-only runs used the pinned images and confirmed container removal.
-The recovery results cover one fixture. Confirming the same failure and
-validating a recovery on CUDA require queued inference with pre-filter
-counts and additional audio. Build48's activation remains unapproved.
+The recovery results cover one fixture. Confirming the mechanism behind the
+Build48 observation on CUDA would require pre-filter counts from a queued run.
 
 The [alignment retry image recipe](../sandbox/asr/qwen-alignment-retry/Dockerfile)
 builds offline from a verified local Qwen diagnostics child. It checks the
@@ -382,8 +381,16 @@ with `qwen-diagnostics:qwen3-asr-0.6b:alignment-retry` or
 `qwen-diagnostics:qwen3-forced-aligner-0.6b:alignment-retry` for the pinned retry
 images. These selectors use the existing shared GPU queue and capacity floor.
 The recorded `parent_image_id` identifies the immediate diagnostics parent, and
-`alignment_retry: true` identifies the retry image variant. CUDA acceptance and
-activation approval are still open.
+`alignment_retry: true` identifies the retry image variant.
+
+On 1 December 2026, Build51 ran both pinned retry images in sequence through
+the shared GPU queue. Qwen ASR 0.6B passed at 10:07:19 UTC and ForcedAligner
+0.6B passed at 10:09:56 UTC. Both passed the fixed fixture's CUDA word timing
+and reference coverage checks. The receipts identify the image variant and
+contain no separate count of retry calls within the worker. Container cleanup
+was confirmed for both runs. Build51 returned to normal service with the two
+Whisper, video and four image-model gates verified. Qwen activation and its
+inference cancellation verification remain open.
 
 ### Cancellation during Whisper inference
 
