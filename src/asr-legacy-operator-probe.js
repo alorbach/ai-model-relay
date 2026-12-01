@@ -55,6 +55,7 @@ const FIXTURE_HEADER_BYTES = 46;
 const PCM_BYTES_PER_SECOND = 32000;
 const REFERENCE = 'This is a short test. Speech is recognized safely inside a sandbox.';
 const normalize = value => String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const normalizeTimedWords = words => normalize(words.map(word => word.word).join(' '));
 const REFERENCE_NORMALIZED = normalize(REFERENCE);
 const SANDBOX_CODES = new Set([
 	'asr_sandbox_failed', 'asr_exit_unconfirmed', 'asr_output_invalid', 'asr_word_timestamps_missing',
@@ -96,8 +97,15 @@ function fixtureFailure(result) {
 			word.end <= word.start || word.end > result.duration + 0.1) return 'word_timing_invalid';
 		previousStart = word.start;
 	}
-	if (normalize(result.words.map(word => word.word).join(' ')) !== REFERENCE_NORMALIZED) return 'word_coverage_mismatch';
+	if (normalizeTimedWords(result.words) !== REFERENCE_NORMALIZED) return 'word_coverage_mismatch';
 	return null;
+}
+
+function wordCoverageEvidence(words) {
+	const timed = normalizeTimedWords(words);
+	return Object.freeze({ reference_tokens: REFERENCE_NORMALIZED.split(' ').length,
+		timed_tokens: timed ? timed.split(' ').length : 0, timing_entries: words.length,
+		same_alphanumeric_sequence: timed.replaceAll(' ', '') === REFERENCE_NORMALIZED.replaceAll(' ', '') });
 }
 
 /** Local startup capability with a fixed speech fixture and no HTTP dispatch. */
@@ -127,9 +135,10 @@ function createStartupAsrProbe({ jobManager, modelId: selector, dockerExecutable
 		container_cancelled_and_removed_after_start: false, inference_cancellation_verified: false };
 	let status = Object.freeze({ ...base, ...checks, outcome: selector ? 'waiting_for_startup' : 'disabled', termination_confirmed: null });
 	let attempted = false, closing = false, handle, attempt, evidenceOutcome;
-	function record(outcome, confirmed, { code, failure_reason, sandbox_code } = {}) {
+	function record(outcome, confirmed, { code, failure_reason, sandbox_code, word_coverage } = {}) {
 		status = Object.freeze({ ...base, ...checks, outcome, termination_confirmed: confirmed,
-			...(code ? { code } : {}), ...(failure_reason ? { failure_reason } : {}), ...(sandbox_code ? { sandbox_code } : {}) });
+			...(code ? { code } : {}), ...(failure_reason ? { failure_reason } : {}), ...(sandbox_code ? { sandbox_code } : {}),
+			...(word_coverage ? { word_coverage } : {}) });
 		try { Promise.resolve(report?.(status)).catch(() => {}); } catch { /* Reporting cannot affect the GPU reservation. */ }
 		return status;
 	}
@@ -170,7 +179,11 @@ function createStartupAsrProbe({ jobManager, modelId: selector, dockerExecutable
 						sandbox_code: SANDBOX_CODES.has(inference.code) ? inference.code : undefined };
 				}
 				const reason = fixtureFailure(inference);
-				if (reason) return { ...failure('inference_failed'), failure_reason: reason };
+				if (reason) {
+					const evidence = { ...failure('inference_failed'), failure_reason: reason };
+					if (diagnosticRequested && reason === 'word_coverage_mismatch') evidence.word_coverage = wordCoverageEvidence(inference.words);
+					return evidence;
+				}
 				checks.cuda_word_timestamps = true;
 				if (diagnosticRequested) return { success: true, outcome: 'passed', termination_confirmed: true };
 

@@ -185,9 +185,8 @@ the existing generic category. The worker must still confirm removal before
 the queue releases its GPU reservation.
 
 The legacy API gate still requires separate acceptance. German speech accuracy
-and sustained long-audio inference also require separate tests. This change
-contains no real CUDA probe result or legacy HTTP acceptance evidence. The
-prior Tiny upload coordinator experiment is documented in
+and sustained long-audio inference also require separate tests. The prior Tiny
+upload coordinator experiment is documented in
 [`asr-coordinator-e2e.md`](asr-coordinator-e2e.md).
 
 ### Qwen ASR and ForcedAligner failure stages
@@ -255,6 +254,38 @@ admission still require their corresponding real evidence.
 
 Run the overlay unit tests with
 `python -B sandbox/asr/qwen-diagnostics/test_instrument_workers.py`.
+
+#### Build46 Qwen ASR 0.6B hardware result
+
+On 2026-12-01 at 05:34 UTC, the protected Build46 launch ran
+`qwen-diagnostics:qwen3-asr-0.6b` once through the shared Relay GPU queue on
+the CPU-verified child image from the overlay receipt. The worker completed
+and returned the expected normalized English transcript and word timings
+within the fixture's bounds. The normalized timing words failed to match
+the full reference, so the receipt recorded `outcome: inference_failed` and
+`failure_reason: word_coverage_mismatch`. The receipt contains only the
+category, so it cannot identify the differing words.
+
+Offline checks of the pinned processor and fixture found that ordinary English
+tokenization produces the expected 12 tokens. The model's timestamp grid is
+80 ms. The processor allows equal start and end values, and the Qwen runner
+drops spans with no positive duration. With the fixture's reference, a synthetic
+collapsed span at each tested token caused the same coverage failure. A separator
+that the processor strips can also merge tokens that the fixture comparison
+separates. The Build46 receipt cannot distinguish these causes.
+
+Qwen diagnostic receipts in builds with the updated probe attach a
+`word_coverage` object to coverage failures. It records counts for reference
+tokens, timed tokens and timing entries, plus whether the normalized
+alphanumeric sequence is identical after removing spaces. A matching sequence
+indicates a token boundary difference. The exact acceptance comparison still
+applies because a combined timing interval cannot establish each word's timing.
+
+Termination was confirmed, and a separate Docker inventory found no container
+referencing the diagnostic image. The operator then restored Build46 normal
+startup with the same five stores, storage budget, settings and saved pairings.
+The diagnostic result leaves `cuda_word_timestamps`,
+`inference_cancellation_verified` and `activation_approved` false.
 
 ### Cancellation during Whisper inference
 

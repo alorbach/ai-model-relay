@@ -246,10 +246,32 @@ test('operator receipts classify failures without copying worker output', async 
 		assert.equal(status.outcome, 'inference_failed');
 		assert.equal(status.failure_reason, reason);
 		assert.equal(status.sandbox_code, sandboxCode);
+		assert.equal(status.word_coverage, undefined);
 		assert.equal(status.termination_confirmed, true);
 		assert.equal(runs, 1);
 		assert.ok(!JSON.stringify(status).includes(privateValue));
 		assert.ok(!JSON.stringify(status).includes(REFERENCE));
+	}
+});
+
+test('Qwen diagnostic coverage reports only counts and boundary equivalence while still rejecting mismatches', async () => {
+	const words = transcript.words;
+	const timings = (prefix, changed, suffix) => [...words.slice(0, prefix), ...changed, ...words.slice(suffix)];
+	const omitted = timings(2, [], 3);
+	const combined = timings(0, [{ ...words[0], word: `${words[0].word}${words[1].word}`, end: words[1].end }], 2);
+	const unexpected = 'fixtureonlyunknowntoken';
+	const substituted = timings(2, [{ ...words[2], word: unexpected }], 3);
+	for (const [actual, tokenCount, sameSequence] of [[omitted, 11, false], [combined, 11, true], [substituted, 12, false]]) {
+		const docker = mockDocker({ first: { ...transcript, words: actual } });
+		const receipt = await testProbe(new JobManager(), docker.createWorker, 'qwen-diagnostics:qwen3-asr-0.6b').start();
+		assert.equal(receipt.outcome, 'inference_failed');
+		assert.equal(receipt.failure_reason, 'word_coverage_mismatch');
+		assert.deepEqual(receipt.word_coverage, { reference_tokens: 12, timed_tokens: tokenCount,
+			timing_entries: actual.length, same_alphanumeric_sequence: sameSequence });
+		assert.equal(receipt.cuda_word_timestamps, false);
+		assert.equal(receipt.activation_approved, false);
+		assert.ok(!JSON.stringify(receipt).includes(unexpected));
+		assert.ok(!JSON.stringify(receipt).includes(REFERENCE));
 	}
 });
 
