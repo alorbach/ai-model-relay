@@ -1,0 +1,34 @@
+sandbox/remotion-d3d12/Dockerfile.mesa25
+  s_a693de8e77e04c::t_f11c6c6f769686 1-11
+src/remotion-probe-config.js
+  s_a693de8e77e04c::t_589c5e65f2db19 60
+src/operator-gpu-coordinator.js
+  s_a693de8e77e04c::t_589c5e65f2db19 127,132,161
+test/main-operator-probe-once.test.js
+  s_a693de8e77e04c::t_2f9f1301570e6a 71
+docs/remotion-d3d12-experiment.md
+  s_a693de8e77e04c::t_e956c158776941 50-61
+test/remotion-d3d12-experiment.test.js
+  s_a693de8e77e04c::t_2f9f1301570e6a 14,489-504
+  s_a693de8e77e04c::t_67d8ec7448c950 505-506
+src/remotion-d3d12-experiment.js
+  s_a693de8e77e04c::t_589c5e65f2db19 33,299,301-303,315,403,434-435,440,489,496,501,512,522
+src/server.js
+  s_a693de8e77e04c::t_589c5e65f2db19 24,1885-1887,1899,1908-1909
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f7e03b21a56ab8f2f616905e4606dabd789b9179",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
