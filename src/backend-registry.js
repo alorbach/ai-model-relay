@@ -1324,9 +1324,8 @@ function createLocalAsrDriver(codex) {
 		kind: 'local-runtime',
 		job_types: ['transcribe'],
 		checkStatus: () => ({ success: true, message: 'Local ASR driver is available.', details: codex.asrStatus ? codex.asrStatus() : {} }),
-		canRunConfiguredSandbox: (payload = {}) => {
+		selectForRequest: (payload = {}) => {
 			const caps = codex.asrStatus ? codex.asrStatus() : {};
-			if (caps.sandbox !== true || caps.enabled === false || caps.quarantined === true) return false;
 			const normalized = asrModelFromRelay(payload.model);
 			// Explicit local-asr provider selection also accepts the plain model
 			// slugs understood by the legacy adapter.
@@ -1334,9 +1333,12 @@ function createLocalAsrDriver(codex) {
 				? normalized : `local-asr:${normalized}`;
 			const selected = requested === 'local-asr' || requested === 'local-asr:auto' ? caps.auto_model : requested;
 			const detail = selected && Object.hasOwn(caps.model_details || {}, selected) ? caps.model_details[selected] : null;
+			const sandbox = caps.sandbox === true || detail?.sandbox === true;
 			// Admission uses reviewed operator configuration, while ready:null and
 			// runtime_checked:false continue to describe unprobed runtime state.
-			return !!detail && detail.configured === true;
+			return { sandbox, selected: caps.model_migration === true && detail ? selected : null,
+				available: sandbox ? caps.enabled !== false && caps.quarantined !== true && detail?.configured === true : (caps.model_migration ? caps.host_ready : caps.ready) === true,
+				quarantined: caps.quarantined === true };
 		},
 		capabilities: () => {
 			const caps = codex.asrStatus ? codex.asrStatus() : {};
@@ -1355,27 +1357,30 @@ function createLocalAsrDriver(codex) {
 					quarantined: caps.quarantined === true, diagnostic, models: caps.models || [],
 				};
 			}
+			const hostReady = caps.model_migration ? caps.host_ready : caps.ready;
 			return {
 				id: 'local-asr',
 				label: 'Local ASR',
 				kind: 'local-runtime',
 				enabled: caps.enabled !== false,
-				ready: caps.ready === true,
-				runtime_checked: caps.runtime_checked,
-				diagnostic: caps.ready === true ? '' : (caps.ready === false ? 'Open Local ASR on the status page and install a model, or press Refresh runtime.' : 'Open Local ASR on the status page and press Refresh runtime to probe the Python environment.'),
+				ready: hostReady === true,
+				runtime_checked: caps.model_migration ? caps.host_runtime_checked : caps.runtime_checked,
+				diagnostic: hostReady === true ? '' : (hostReady === false ? 'Open Local ASR on the status page and install a model, or press Refresh runtime.' : 'Open Local ASR on the status page and press Refresh runtime to probe the Python environment.'),
 				models: caps.models || [],
 			};
 		},
 		models: () => {
 			const caps = codex.asrStatus ? codex.asrStatus() : {};
-			return (caps.models || []).map((id) => ({
-				id: id === 'local-asr' ? 'model-relay:local-asr:auto' : relayModel('local-asr', id.replace(/^local-asr:/, '')),
-				legacy_id: id,
-				type: 'audio',
-				backend: 'local-asr',
-				...(caps.sandbox === true ? { ready: null, sandbox: true,
-					configured: !!((caps.model_details || {})[id === 'local-asr' ? caps.auto_model : id] || {}).configured } : {}),
-			}));
+			return (caps.models || []).map((id) => {
+				const detail = (caps.model_details || {})[id === 'local-asr' ? caps.auto_model : id];
+				return {
+					id: id === 'local-asr' ? 'model-relay:local-asr:auto' : relayModel('local-asr', id.replace(/^local-asr:/, '')),
+					legacy_id: id,
+					type: 'audio',
+					backend: 'local-asr',
+					...(caps.sandbox === true || detail?.sandbox === true ? { ready: null, sandbox: true, configured: detail?.configured === true } : {}),
+				};
+			});
 		},
 		transcribe: (payload, session) => codex.transcribe({ ...payload, model: asrModelFromRelay(payload.model) }, session),
 	};
@@ -2174,11 +2179,17 @@ function createBackendRegistry(options = {}) {
 		const id = aliases[selection.provider] || selection.provider;
 		const driver = byId.get(id);
 		if (!driver) return { error: { success: false, category: 'configuration', code: 'backend_unknown', message: `Selected provider is unavailable: ${selection.model || selection.provider}.`, details: { job_type: jobType, provider: selection.provider, model: selection.model } } };
-		const capabilities = capabilitiesFor(driver);
+		let capabilities = capabilitiesFor(driver);
 		const supported = driver.supports ? driver.supports(jobType) : (capabilities.job_types || []).includes(jobType);
 		if (!supported || typeof driver[jobType] !== 'function') return { error: { success: false, category: 'configuration', code: 'backend_unsupported', message: `Selected provider does not support ${jobType}: ${selection.model || selection.provider}.`, details: { job_type: jobType, provider: driver.id, model: selection.model } } };
-		const available = driver.id === 'local-asr' && capabilities.sandbox === true
-			? driver.canRunConfiguredSandbox(payload) : capabilities.ready;
+		const localAsr = driver.id === 'local-asr' ? driver.selectForRequest(payload) : null;
+		if (localAsr?.sandbox && capabilities.sandbox !== true) {
+			const diagnostic = localAsr.quarantined
+				? 'Local ASR sandbox is quarantined after unconfirmed termination. An operator must confirm container cleanup before recovery.'
+				: 'Check the Local ASR sandbox Docker executable and configuration for this model.';
+			capabilities = { ...capabilities, sandbox: true, ready: null, runtime_checked: false, diagnostic };
+		}
+		const available = localAsr ? localAsr.available : capabilities.ready;
 		if (!available) return { error: { success: false, category: 'configuration', code: 'backend_unavailable', message: `Selected provider is unavailable: ${selection.model || selection.provider}. ${capabilities.diagnostic || 'Refresh provider detection or select another provider.'}`, details: { job_type: jobType, provider: driver.id, model: selection.model } } };
 		const modelEntries = (selection.model || jobType === 'images') && driver.models ? driver.models() : [];
 		const model = selection.model && Array.isArray(modelEntries)
@@ -2199,7 +2210,10 @@ function createBackendRegistry(options = {}) {
 			if (!String(stamped.model || '').trim()) stamped.model = imageModel.id;
 			return { driver, capabilities, provider: driver.id, payload: stamped };
 		}
-		return { driver, capabilities, provider: driver.id };
+		// Capture the model used for queue admission so automatic selection cannot
+		// change the queued job's host/sandbox cancellation policy before dequeue.
+		return { driver, capabilities, provider: driver.id,
+			...(localAsr?.selected ? { payload: { ...payload, model: localAsr.selected } } : {}) };
 	}
 
 	function driverFor(jobType, payload = {}) {

@@ -13,6 +13,7 @@ const MAX_INPUT_BYTES = 20 * 1024 ** 2;
 const MAX_OUTPUT_BYTES = 8 * 1024 ** 2;
 const MAX_DURATION_SECONDS = 600;
 const MAX_LEGACY_SETTINGS_BYTES = 256 * 1024;
+const supportsAsrSandboxPlatform = platform => platform === 'linux' || platform === 'win32';
 // Reserved exit statuses emitted by the offline, source-verified Qwen operator overlay.
 const QWEN_DIAGNOSTIC_CODES = Object.freeze({
   20: 'asr_qwen_audio_decode_failed',
@@ -75,7 +76,7 @@ function createAsrSandbox(options = {}) {
   const collectWhisperEvidence = options.legacyContract === true && options.operatorProbe === true &&
     options.verifyRemoval === true && typeof options.onWhisperDecode === 'function';
   let occupied = false, quarantined = false;
-  const configured = () => options.enabled === true && ['linux', 'win32'].includes(platform) && typeof executable === 'string' && path.isAbsolute(executable) && /^sha256:[a-f0-9]{64}$/.test(image) && Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 1800000;
+  const configured = () => options.enabled === true && supportsAsrSandboxPlatform(platform) && typeof executable === 'string' && path.isAbsolute(executable) && /^sha256:[a-f0-9]{64}$/.test(image) && Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 1800000;
   function cli(args, { input, prefix, signal, duration = 10000, limit = 65536, onStderr } = {}) {
     return new Promise(resolve => {
       let child, timer, stopTimer, reason = '', closed = false, done = false, closing = false, bytes = 0, errors = 0, parts = [], feed = Promise.resolve();
@@ -270,4 +271,4 @@ function createAsrSandbox(options = {}) {
     },
   };
 }
-module.exports = { createAsrSandbox, validateAsrSettings, validateLegacyAsrSettings, parseResult, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, MAX_DURATION_SECONDS, MAX_LEGACY_SETTINGS_BYTES, QWEN_DIAGNOSTIC_CODES };
+module.exports = { createAsrSandbox, supportsAsrSandboxPlatform, validateAsrSettings, validateLegacyAsrSettings, parseResult, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, MAX_DURATION_SECONDS, MAX_LEGACY_SETTINGS_BYTES, QWEN_DIAGNOSTIC_CODES };

@@ -697,15 +697,16 @@ function modelIds(config = settings()) {
 	return [MODEL_PREFIX, ...transcriptionModels(config).map((entry) => fullModelId(entry.id))];
 }
 
-function selectModel(requestedModel = MODEL_PREFIX, config = settings(), hardware = probe(config)) {
+function selectModel(requestedModel = MODEL_PREFIX, config = settings(), hardware = probe(config), migrated = {}) {
 	const requestedSlug = modelSlug(requestedModel);
 	const models = enabledModels(config);
+	const describe = (model) => migrated[fullModelId(model.id)] || decorateSelection(model, config, hardware);
 	if (requestedSlug) {
 		const explicit = models.find((entry) => entry.id === requestedSlug);
 		if (!explicit) {
 			return { error: `Unknown or disabled Local ASR model: ${requestedModel}` };
 		}
-		return decorateSelection(explicit, config, hardware);
+		return describe(explicit);
 	}
 	const defaultSlug = modelSlug(config.default_model);
 	if (defaultSlug) {
@@ -716,7 +717,7 @@ function selectModel(requestedModel = MODEL_PREFIX, config = settings(), hardwar
 		if (defaultModel.provider === 'qwen-aligner') {
 			return { error: `Default Local ASR model cannot be alignment-only: ${fullModelId(defaultSlug)}` };
 		}
-		return decorateSelection(defaultModel, config, hardware);
+		return describe(defaultModel);
 	}
 	const sorted = models.slice().sort((a, b) => Number(b.min_vram_mb || 0) - Number(a.min_vram_mb || 0));
 	let offloadCandidate = null;
@@ -724,7 +725,11 @@ function selectModel(requestedModel = MODEL_PREFIX, config = settings(), hardwar
 		if (model.provider === 'qwen-aligner') {
 			continue;
 		}
-		const selected = decorateSelection(model, config, hardware);
+		const selected = describe(model);
+		if (selected.sandbox) {
+			if (selected.configured) return selected;
+			continue;
+		}
 		if (selected.ready && selected.cpu_offload) {
 			offloadCandidate = offloadCandidate || selected;
 			continue;
@@ -737,7 +742,8 @@ function selectModel(requestedModel = MODEL_PREFIX, config = settings(), hardwar
 		return offloadCandidate;
 	}
 	const firstWhisper = sorted.find((model) => (model.provider || 'faster-whisper') === 'faster-whisper');
-	return firstWhisper ? decorateSelection(firstWhisper, config, hardware) : (sorted[0] ? decorateSelection(sorted[0], config, hardware) : { error: 'No Local ASR models are enabled.' });
+	const fallback = firstWhisper || sorted[0];
+	return fallback ? describe(fallback) : { error: 'No Local ASR models are enabled.' };
 }
 
 function decorateSelection(model, config, hardware) {
@@ -1193,13 +1199,16 @@ async function transcribe(payload, session = {}) {
 	// Branch before host probes, model resolution, installers and decoders.
 	// An opted-in request never falls back to a host runtime after failure.
 	if (legacySandbox.enabled()) return legacySandbox.transcribe(payload, settings(), session);
+	const config = settings();
+	const requestedModel = payload.model || MODEL_PREFIX;
+	const requestedSlug = modelSlug(requestedModel);
+	const migrated = legacySandbox.describeMigrated(config);
+	const sandboxSelected = migrated[fullModelId(requestedSlug || modelSlug(config.default_model))];
+	if (sandboxSelected) return legacySandbox.transcribe({ ...payload, model: sandboxSelected.model_id }, config, session);
 	const audioBase64 = String(payload.audio_base64 || '');
 	if (!audioBase64 || audioBase64.length > MAX_AUDIO_BASE64_LENGTH) {
 		return { success: false, category: 'validation', message: 'Audio payload is missing or too large.' };
 	}
-	const config = settings();
-	const requestedModel = payload.model || MODEL_PREFIX;
-	const requestedSlug = modelSlug(requestedModel);
 	if (requestedSlug && !enabledModels(config).some((model) => model.id === requestedSlug)) {
 		return { success: false, category: 'validation', code: 'asr_model_unavailable', message: `Unknown or disabled Local ASR model: ${requestedModel}` };
 	}
@@ -1213,10 +1222,11 @@ async function transcribe(payload, session = {}) {
 		return { success: false, category: 'validation', message: 'Audio payload is empty.' };
 	}
 	let hardware = probe(config);
-	let selected = selectModel(requestedModel, config, hardware);
+	let selected = selectModel(requestedModel, config, hardware, migrated);
 	if (selected.error) {
 		return { success: false, category: 'validation', code: 'asr_model_unavailable', message: selected.error };
 	}
+	if (selected.sandbox) return legacySandbox.transcribe({ ...payload, model: selected.model_id }, config, session);
 	if (selected.provider === 'qwen-asr') {
 		return transcribeQwen(payload, audioBytes, selected, config, hardware, session);
 	}
@@ -1233,10 +1243,11 @@ async function transcribe(payload, session = {}) {
 			session.appendSessionOutput('stderr', `${cudaRuntime.message || 'CUDA runtime unavailable; falling back to CPU.'}\n`);
 		}
 		hardware = probe(config);
-		selected = selectModel(requestedModel, config, hardware);
+		selected = selectModel(requestedModel, config, hardware, migrated);
 		if (selected.error) {
 			return { success: false, category: 'validation', code: 'asr_model_unavailable', message: selected.error };
 		}
+		if (selected.sandbox) return legacySandbox.transcribe({ ...payload, model: selected.model_id }, config, session);
 	}
 	if (!selected.model_path) {
 		return { success: false, category: 'configuration', code: 'asr_model_missing', message: `Local Whisper model ${selected.model_id} is not cached or configured. Allow ASR model downloads or set a local model path on the Local ASR page of the status page.`, details: { selected, hardware } };
@@ -1648,9 +1659,15 @@ function models(options = {}) {
 		...legacySandbox.describe(config),
 	};
 	const hardware = runtimeForOptions(config, options);
+	const migrated = legacySandbox.describeMigrated(config);
 	const details = {};
 	for (const entry of enabledModels(config)) {
-		const selected = selectModel(fullModelId(entry.id), config, hardware);
+		const id = fullModelId(entry.id);
+		if (migrated[id]) {
+			details[id] = migrated[id];
+			continue;
+		}
+		const selected = selectModel(id, config, hardware);
 		if (!selected.error) {
 			details[selected.model_id] = {
 				model_id: selected.model_id,
@@ -1693,17 +1710,22 @@ function capabilities(options = {}) {
 			...legacySandbox.describe(config) };
 	}
 	const hardware = runtimeForOptions(config, options);
-	const auto = selectModel(MODEL_PREFIX, config, hardware);
+	const migrated = legacySandbox.describeMigrated(config);
+	const mixed = Object.keys(migrated).length > 0;
+	const hostAuto = selectModel(MODEL_PREFIX, config, hardware);
+	const auto = mixed ? selectModel(MODEL_PREFIX, config, hardware, migrated) : hostAuto;
 	const modelPayload = models({ ...options, hardware });
 	const runtimeChecked = hardware.checked !== false;
 	const runtimeReady = runtimeChecked
-		? (auto.provider === 'qwen-asr' ? hardware.qwen_venv_exists && hardware.qwen_asr_installed && (hardware.qwen_torch_cuda || {}).available : hardware.venv_exists && hardware.faster_whisper_installed)
+		? (hostAuto.provider === 'qwen-asr' ? hardware.qwen_venv_exists && hardware.qwen_asr_installed && (hardware.qwen_torch_cuda || {}).available : hardware.venv_exists && hardware.faster_whisper_installed)
 		: null;
+	const hostReady = runtimeReady === null ? null : runtimeReady && !!hostAuto.ready;
 	return {
 		enabled: true,
-		ready: runtimeReady === null ? null : runtimeReady && !!auto.ready,
-		runtime_checked: runtimeChecked,
-		runtime_cached: !!hardware.cached,
+		ready: auto.sandbox ? null : hostReady,
+		runtime_checked: !auto.sandbox && runtimeChecked,
+		runtime_cached: !auto.sandbox && !!hardware.cached,
+		...(mixed ? { model_migration: true, host_ready: hostReady, host_runtime_checked: runtimeChecked, quarantined: legacySandbox.quarantined() } : {}),
 		auto_model: auto.model_id || MODEL_PREFIX,
 		selected_device: auto.error ? null : auto.device,
 		selected_compute_type: auto.error ? null : auto.compute_type,

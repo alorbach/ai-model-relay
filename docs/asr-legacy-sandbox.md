@@ -1,12 +1,32 @@
 # Existing local ASR API: optional sandbox migration
 
-The existing `/v1/transcribe` and queued transcription APIs can use isolated
-containers through `asr.transcribe`. The switch is disabled by default:
-`AI_MODEL_RELAY_ASR_LEGACY_SANDBOX_ENABLED=1`. It is separate from the upload-based
-ASR coordinator switch. No environment configuration is changed by this patch.
-Cloud providers keep their existing dispatch. Once opted in, local requests
-branch before host probes, Python setup, decoding or model resolution. A sandbox
-failure never retries through the host implementation.
+The existing `/v1/transcribe` and `/v1/relay/jobs/transcribe` APIs can route
+Local ASR through isolated containers. The operator controls this separately
+from the upload-based ASR coordinator. All migration flags default to off.
+
+## Whisper Small and Medium
+
+Set `AI_MODEL_RELAY_ASR_WHISPER_SMALL_SANDBOX=1` or
+`AI_MODEL_RELAY_ASR_WHISPER_MEDIUM_SANDBOX=1` to migrate either model. Both flags
+can be set together. Set `AI_MODEL_RELAY_ASR_DOCKER` to the absolute Docker
+executable path and provision the corresponding immutable child image in the
+local Docker inventory. The image IDs come from
+`src/asr-whisper-evidence.js`. Each selected model uses its own pin even when
+the other model is also enabled. A sandbox failure ends that request without a
+host retry. The worker limits media duration to 600 seconds. The API retains
+the existing model IDs and transcription response fields.
+
+The saved Local ASR default still takes precedence for automatic selection.
+The queued API captures the resolved model at submission in mixed mode. Only
+sandbox executions can use owner-scoped running cancellation on that API.
+Unselected local models and cloud providers continue through their existing
+runtimes.
+
+## All-model operator configuration
+
+`AI_MODEL_RELAY_ASR_LEGACY_SANDBOX_ENABLED=1` selects the original all-model
+sandbox configuration and takes precedence over the per-model switches.
+Opted-in requests branch before host probes, Python setup and decoding.
 
 The server must retain the existing shared JobManager GPU lane for local ASR.
 `termination_confirmed: false` must quarantine that lane; never convert an
@@ -329,18 +349,16 @@ layers. Record the parent and child image IDs, build recipe and installer
 hashes, and the hashes of both generated workers. Review those records and
 run a CPU smoke check of the child before pinning its model, child image ID
 and parent image ID in `WHISPER_EVIDENCE_IMAGES` in
-`src/asr-legacy-operator-probe.js`. An offline build uses
+`src/asr-whisper-evidence.js`. An offline build uses
 `docker build --network none --pull=false --platform linux/amd64` with
 `--build-arg ASR_WHISPER_PARENT_TAG=<verified-local-tag>` and the
 `sandbox/asr/whisper-evidence` context. The CPU-only build and verification
 for Small and Medium recorded immutable child IDs, matched parent layers,
 worker and model hashes, framing, WAV and MP3 decoding, and confirmed
-container removal. The code pins both children exclusively for the explicit
-selectors `whisper-evidence:whisper-small` and
-`whisper-evidence:whisper-medium`; normal model selectors and the batch keep
-using the original images. Missing or mismatched child pins fail closed. These
-selectors establish inference cancellation only after a controlled GPU run
-actually reports success.
+container removal. The explicit `whisper-evidence:whisper-small` and
+`whisper-evidence:whisper-medium` probe selectors use the pinned children. The
+normal probe selectors and batch use the original images. Missing or
+mismatched child pins fail closed.
 [CPU overlay receipt](../sandbox/asr/whisper-evidence/cpu-overlay.receipt.json)
 
 The receipt references the exact CPU script components. Concatenate the
@@ -363,13 +381,11 @@ quarantines the lane. The test with a simulated Docker CLI checks that
 the next queued GPU job starts only after confirmed teardown.
 [Docker container kill](https://docs.docker.com/reference/cli/docker/container/kill/)
 
-An early exit, a missed progress event, or a race with normal completion
-leaves inference cancellation unverified. A passing hardware run would
-establish interruption after real CUDA transcription produced progress and
-before the worker reported completion. Establishing that a kernel was
-executing at the instant of cancellation requires process-correlated CUDA
-tracing. The startup receipt's `activation_approved` stays false. The
-legacy API still requires its own operator evidence.
+The Build49 shared-queue probes passed for Small and Medium on 1 December
+2026. Each run verified CUDA word timestamps, observed inference progress
+before cancellation and confirmed container removal before releasing the
+queue. The startup receipts report `activation_approved: false`. Serving
+through the pinned images requires the per-model flags above.
 
 Mock regression tests: `node test/asr-legacy-sandbox.test.js`,
 `node test/asr-sandbox.test.js`, `node --test test/asr-legacy-operator-probe.test.js`,

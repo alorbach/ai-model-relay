@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { Readable } = require('stream');
 const { createAsrSandbox, QWEN_DIAGNOSTIC_CODES } = require('./asr-sandbox');
+const { WHISPER_EVIDENCE_IMAGES } = require('./asr-whisper-evidence');
 const { JobManager } = require('./job-manager');
 const { GPU_SCOPE, relayGpuSlotBusy, checkMediaOperatorGpu } = require('./media-operator-gpu-preflight');
 
@@ -19,18 +20,6 @@ const PROBE_IMAGES = Object.freeze({
 	'qwen3-forced-aligner-0.6b': 'sha256:0bd3cf33440c0f6685ebc276976be6271e78555aa880ff52c6e595b2f151267e',
 });
 const ASR_OPERATOR_MODELS = Object.freeze(Object.keys(PROBE_IMAGES));
-// CPU-verified children in sandbox/asr/whisper-evidence/cpu-overlay.receipt.json.
-// They are used only by the explicit cancellation-evidence selector.
-const WHISPER_EVIDENCE_IMAGES = Object.freeze({
-	'whisper-small': {
-		image_id: 'sha256:5ca28a1d4cb04ce14406cd048d35d97e9ae97d465f2915a431be640bc8dc23c9',
-		parent_image_id: 'sha256:22e67454071d06a2e8b6002a66065f281fbc74157b05d875e4e9d2d30271d58c',
-	},
-	'whisper-medium': {
-		image_id: 'sha256:9cbc910284974671c13fd9d736ddbac8091bcec287ca37178d56a118f6fafb1e',
-		parent_image_id: 'sha256:bfe4e90a5c97495bc86bb639c38e64e89addf57ee53efda6d72f67d97f43e6f5',
-	},
-});
 // CPU-verified children in sandbox/asr/qwen-diagnostics/cpu-overlay.receipt.json.
 // Only an explicit one-shot diagnostic selector can use these images.
 const QWEN_DIAGNOSTIC_IMAGES = Object.freeze({

@@ -75,6 +75,7 @@ async function waitFor(check) {
   const originalReadState = securityModule.readState;
   securityModule.readState = () => ({ asr: config });
   let runs = 0;
+  let hostReady = true;
   const held = new Map();
   const runHost = heldRun();
   const adapter = createLegacyAsrSandbox({ env, createWorker: () => ({ async run(settings, session, input) {
@@ -95,10 +96,16 @@ async function waitFor(check) {
     capabilities: () => ({ success: true, bridge_features: {}, codex: {} }),
     models: () => ({ success: true, models: { text: [], image: [], audio: ['local-asr'] } }),
     // Use the real exported ASR status contract; only the GPU worker is fake.
-    asrStatus: () => adapter.enabled() ? asr.capabilities() : { enabled: true, ready: true, models: ['local-asr', 'local-asr:whisper-small'] },
+    asrStatus: () => {
+      const caps = asr.capabilities({ hardware: { checked: false } });
+      return adapter.enabled() ? caps : { ...caps, ready: hostReady, host_ready: hostReady };
+    },
     transcribe(payload, session) {
       if (adapter.enabled()) return adapter.transcribe(payload, config, session);
-      if (session.requestId !== 'asr-host') return { success: true, response: { text: 'Host result' } };
+      const details = adapter.describeMigrated(config);
+      const model = payload.model === 'local-asr' ? `local-asr:${config.default_model}` : payload.model;
+      if (details[model]) return adapter.transcribe({ ...payload, model }, config, session);
+      if (session.requestId !== 'asr-host' && session.requestId !== 'asr-mixed-host') return { success: true, response: { text: 'Host result' } };
       runHost.signal = session.signal;
       return runHost.result;
     },
@@ -255,6 +262,55 @@ async function waitFor(check) {
     assert.strictEqual(cloudResult.status, 200);
     assert.strictEqual(cloudResult.body.response.text, 'Cloud result');
     assert.strictEqual(cloudResult.body.response.provider_details.cloud, true);
+
+    const medium = 'local-asr:whisper-medium';
+    const mediumRelay = 'model-relay:local-asr:whisper-medium';
+    const autoModel = 'model-relay:local-asr:auto';
+    const qwenModel = 'model-relay:local-asr:qwen3-asr-0.6b';
+    config.models.push({ id: 'whisper-medium', provider: 'faster-whisper' });
+    env.AI_MODEL_RELAY_ASR_WHISPER_SMALL_SANDBOX = process.env.AI_MODEL_RELAY_ASR_WHISPER_SMALL_SANDBOX = '1';
+    config.default_model = 'whisper-small';
+    assert.strictEqual(registry.resolve('transcribe', { model: mediumRelay }).capabilities.sandbox, undefined);
+    assert.strictEqual(registry.resolve('transcribe', { model: qwenModel }).capabilities.sandbox, undefined);
+    assert.strictEqual(registry.models().find(entry => entry.id === MODEL).configured, true);
+    assert.strictEqual(registry.models().find(entry => entry.id === mediumRelay).sandbox, undefined);
+    hostReady = false;
+    assert.strictEqual(registry.resolve('transcribe', { model: qwenModel }).error.code, 'backend_unavailable');
+    assert.strictEqual((await request(port, MODEL, 'scoped-small')).body.response.provider_details.sandbox, true);
+    env.AI_MODEL_RELAY_ASR_DOCKER = process.env.AI_MODEL_RELAY_ASR_DOCKER = '';
+    assert.strictEqual((await request(port, MODEL, 'scoped-unconfigured')).status, 503);
+    // The real ASR entry point rejects both explicit and saved-default routing
+    // with an unconfigured sandbox, before calling any host runtime.
+    for (const model of ['codex-local:audio:whisper-small', 'local-asr']) {
+      const direct = await asr.transcribe(audioPayload(model, 'fixture'));
+      assert.strictEqual(direct.code, 'asr_operator_configuration_required');
+    }
+    env.AI_MODEL_RELAY_ASR_DOCKER = process.env.AI_MODEL_RELAY_ASR_DOCKER = process.execPath;
+    env.AI_MODEL_RELAY_ASR_WHISPER_MEDIUM_SANDBOX = process.env.AI_MODEL_RELAY_ASR_WHISPER_MEDIUM_SANDBOX = '1';
+    const legacyScoped = await post(port, '/v1/transcribe', { ...envelope('scoped-medium'), payload: audioPayload(medium, 'fixture') });
+    assert.strictEqual(legacyScoped.body.response.model, medium);
+    assert.strictEqual(legacyScoped.body.response.provider_details.sandbox, true);
+    assert.strictEqual((await request(port, 'model-relay:xai:stt', 'mixed-cloud')).body.response.text, 'Cloud result');
+
+    hostReady = true;
+    const mixedHost = heldRun();
+    runHost.result = mixedHost.result;
+    delete runHost.signal;
+    const activeHost = request(port, qwenModel, 'mixed-host');
+    await waitFor(() => runHost.signal);
+    assert.strictEqual((await post(port, CANCEL, envelope('mixed-host'))).body.code, 'local_asr_running_cancel_unavailable');
+    const scopedWorker = heldRun();
+    held.set('scoped-running', scopedWorker);
+    const scopedRunning = post(port, SUBMIT, { ...envelope('scoped-running'), payload: audioPayload(autoModel, 'scoped-running') });
+    await waitFor(() => manager.queue.length === 1);
+    config.default_model = 'qwen3-asr-0.6b';
+    mixedHost.finish(hostResult);
+    assert.deepStrictEqual(await activeHost, { status: 200, body: hostResult });
+    await waitFor(() => scopedWorker.signal);
+    assert.strictEqual((await post(port, CANCEL, envelope('scoped-running'))).body.status, 'cancelling');
+    assert.strictEqual(scopedWorker.signal.aborted, true);
+    scopedWorker.finish({ success: false, code: 'asr_cancelled', termination_confirmed: true });
+    assert.strictEqual((await scopedRunning).status, 409);
 
     env.AI_MODEL_RELAY_ASR_LEGACY_SANDBOX_ENABLED = process.env.AI_MODEL_RELAY_ASR_LEGACY_SANDBOX_ENABLED = '1';
     const uncertainWorker = heldRun();
