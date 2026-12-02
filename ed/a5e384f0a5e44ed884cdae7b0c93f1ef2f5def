@@ -1,0 +1,135 @@
+test/asr-driver-capabilities.test.js
+  s_a693de8e77e04c::t_52ea014a525623 25,27
+  s_a693de8e77e04c::t_97ae8177b0a0be 26,28-31
+sandbox/asr/provision-whisper-small/build-source-snapshot.js
+  s_a693de8e77e04c::t_f2e188966b7696 6,12
+test/main-operator-probe-once.test.js
+  s_a693de8e77e04c::t_b350ce0aa17921 18-21,23,25-34,42,54,64,73,81-83,88-121,123-130,132
+  s_a693de8e77e04c::t_d4942ba9421006 122
+docs/job-manager-enqueue.md
+  s_a693de8e77e04c::t_877db5d9640dc8 50
+src/backend-registry.js
+  s_a693de8e77e04c::t_97ae8177b0a0be 1340,1366,1369
+  s_a693de8e77e04c::t_8fdc0ef0a14fcc 1367
+test/upscale-video-sandbox.test.js
+  s_a693de8e77e04c::t_0247566ee5e149 17-19,26,29-35,37,41,60,64-65,68-74,80,82,93-94,96,109,112
+src/crc32.js
+  s_a693de8e77e04c::t_169e5ff26205a7 1-18
+test/asr-coordinator-routes.test.js
+  s_a693de8e77e04c::t_0247566ee5e149 30,32-34,116-136
+docs/README.md
+  s_a693de8e77e04c::t_877db5d9640dc8 9-11,14
+sandbox/asr/provision-whisper-small/build.js
+  s_a693de8e77e04c::t_f2e188966b7696 32
+docs/render-job-store.md
+  s_a693de8e77e04c::t_877db5d9640dc8 3-5
+src/render-blender-integrity.js
+  s_a693de8e77e04c::t_169e5ff26205a7 8,10,18,96,100,108,131
+docs/render-integration-status.md
+  s_a693de8e77e04c::t_a7ea715730a185 1,3
+src/asr-coordinator-routes.js
+  s_a693de8e77e04c::t_f2e188966b7696 17-22,139-155
+test/relay-routes.test.js
+  s_a693de8e77e04c::t_e89e1c60c3c1c6 282-283
+src/main.js
+  s_a693de8e77e04c::t_9bb00a23dc5ad0 183-186,195-200,307,319-321,334-350,470
+  s_a693de8e77e04c::t_d4942ba9421006 193
+test/status-page.test.js
+  s_a693de8e77e04c::t_52ea014a525623 255-262,265-271
+  s_a693de8e77e04c::t_97ae8177b0a0be 263-264
+  s_a693de8e77e04c::t_1e4b692a427f43 301,683
+src/cuda-torch-venv.js
+  s_a693de8e77e04c::t_cb7b07181b2dba 87-88
+  s_a693de8e77e04c::t_c39009dda0193a 9,80,82-86,89-101,110,117-121,123-147,153-194,224
+src/bridge-shutdown.js
+  s_a693de8e77e04c::t_5a82f39f3a6fe1 27-33,37-38,41-43,48-49,51-56,59-65,68-71
+test/blender-partial.test.js
+  s_a693de8e77e04c::t_a0e716ee04aa2c 62-67
+src/server.js
+  s_a693de8e77e04c::t_3117d725458bb3 1992-1994
+  s_a693de8e77e04c::t_e89e1c60c3c1c6 643-652,654,671
+docs/local-encode.md
+  s_a693de8e77e04c::t_877db5d9640dc8 7
+sandbox/asr/provision-whisper-small/.gitattributes
+  s_a693de8e77e04c::t_f2e188966b7696 3-4
+src/status-page/app.js
+  s_a693de8e77e04c::t_67412b5d2f48ca 2721-2722,2725-2727,2746,2750,2795,2941
+  s_a693de8e77e04c::t_97ae8177b0a0be 2723
+  s_a693de8e77e04c::t_fefa72f90adcc6 2724
+  s_a693de8e77e04c::t_a4bb986aa908f0 2729
+  s_a693de8e77e04c::t_86078662034073 4528-4530,4532-4533,4537-4543,5631-5635,5640-5644
+src/local-upscale.js
+  s_a693de8e77e04c::t_80de6f46d26d8b 22,634-645
+src/upscale-video-sandbox.js
+  s_a693de8e77e04c::t_f2e188966b7696 61,111-114
+src/local-image.js
+  s_a693de8e77e04c::t_992676335813c3 13,1056-1070,1072-1075,1077-1078,1080-1081,1086,1093,1105
+docs/gpu-jobs-client.md
+  s_a693de8e77e04c::t_877db5d9640dc8 208,224
+sandbox/asr/provision-whisper-small/README.md
+  s_a693de8e77e04c::t_f2e188966b7696 89-95
+test/asr-provision-source-snapshot.test.js
+  s_a693de8e77e04c::t_0247566ee5e149 8-9,19-20,22-23,26,28-38
+src/upscale-image-integrity.js
+  s_a693de8e77e04c::t_169e5ff26205a7 5
+docs/render-file-encode.md
+  s_a693de8e77e04c::t_877db5d9640dc8 3-5
+src/job-manager.js
+  s_a693de8e77e04c::t_ec0c9c70111881 217,241,285,307,321-331
+test/render-upload-blender-bridge.test.js
+  s_a693de8e77e04c::t_5518e77fe0add9 99
+  s_3c80aecb00d834::t_70b1a176013415 61-62
+docs/asr-coordinator.md
+  s_a693de8e77e04c::t_f2e188966b7696 52-54
+test/blender-integrity-scale.test.js
+  s_a693de8e77e04c::t_169e5ff26205a7 46-47
+docs/render-capabilities.md
+  s_a693de8e77e04c::t_e5fd469f94853b 36
+package.json
+  s_a693de8e77e04c::t_877db5d9640dc8 13
+  s_a693de8e77e04c::t_a7ea715730a185 3,14
+src/render-upload-routes.js
+  s_a693de8e77e04c::t_5518e77fe0add9 250,449
+test/job-manager-enqueue.test.js
+  s_a693de8e77e04c::t_3095748443066c 175-189
+  s_a693de8e77e04c::t_877db5d9640dc8 135-174
+src/render-blender-partial.js
+  s_a693de8e77e04c::t_169e5ff26205a7 177,201
+src/asr.js
+  s_a693de8e77e04c::t_bbd949da08e3c1 12,966,968-981,983-999,1001-1014,1294,1305,1455,1589
+test/blender-stream-integrity.test.js
+  s_a693de8e77e04c::t_2819ab7282d808 5-6,14-30,56-63
+  s_a693de8e77e04c::t_fc037a3770e844 64
+package-lock.json
+  s_a693de8e77e04c::t_954a8ecf9989ea 3,9
+sandbox/asr/provision-whisper-small/build-source-snapshot.at-optimized-image-build.source.txt
+  s_a693de8e77e04c::t_cb25b4a7aa6c14 6-16
+sandbox/asr/provision-whisper-small/build.at-optimized-image-build.source.txt
+  s_a693de8e77e04c::t_f9388232089a60 4-55
+test/bridge-shutdown.test.js
+  s_a693de8e77e04c::t_08046defacb7ad 10,12-13,68-181,183-184,202,218
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "eda5e384f0a5e44ed884cdae7b0c93f1ef2f5def",
+  "prompts": {},
+  "sessions": {
+    "s_3c80aecb00d834": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23730-550c-7e20-beab-01b9df16b52b",
+        "model": "unknown"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    },
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
