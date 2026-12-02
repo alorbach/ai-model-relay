@@ -2,15 +2,7 @@
 
 const { createInflate } = require('zlib');
 const { once } = require('events');
-const CRC_TABLE = Array.from({ length: 256 }, (_, value) => {
-  for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
-  return value >>> 0;
-});
-function crc32(bytes) {
-  let value = 0xffffffff;
-  for (const byte of bytes) value = CRC_TABLE[(value ^ byte) & 255] ^ (value >>> 8);
-  return (value ^ 0xffffffff) >>> 0;
-}
+const { crc32 } = require('./crc32');
 
 // Restricted producer contract: RGB8, non-interlaced, static PNG, only
 // IHDR/contiguous IDAT/IEND. Zlib is streamed into a byte/filter counter;

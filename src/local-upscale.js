@@ -19,6 +19,7 @@ const {
 	DEFAULT_TORCH_INDEX,
 	evaluateCudaTorch,
 	killProcessTree,
+	waitForProcessResult,
 	probeTorchStatus,
 	torchConstraintText,
 } = require('./cuda-torch-venv');
@@ -630,38 +631,18 @@ function createLocalUpscaleDriver(options = {}) {
 				const timeoutMs = Number(config.timeout_ms || env.AI_MODEL_RELAY_UPSCALE_TIMEOUT_MS || 1800000);
 				fs.writeFileSync(jobPath, JSON.stringify({ model, source_path: sourcePath, output_path: outputPath, source_mime_type: payload.source_mime_type, crop_pixels: cropPixels, target_print: payload.target_print, output_print: outputPrint, output_policy: payload.output_policy, scale, cuda_device: 0, tile, precision, output_max_bytes: Number(model.max_output_bytes || MAX_BYTES), timeout_seconds: Math.max(1, Math.ceil(timeoutMs / 1000)) }));
 				const python = pythonCommand(env, model);
-				const result = await new Promise((resolve) => {
-					const stdoutCollector = createBoundedCollector({ maxChars: Number(process.env.AI_MODEL_RELAY_UPSCALE_OUTPUT_MAX_CHARS || 1024 * 1024) });
-					const stderrCollector = createBoundedCollector({ maxChars: Number(process.env.AI_MODEL_RELAY_UPSCALE_OUTPUT_MAX_CHARS || 1024 * 1024) });
-					let settled = false; let timeout = null; let stopReason = ''; let removeAbort = () => {};
-					const child = spawn(python, [runner, '--job-json', jobPath], { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, PYTHONUNBUFFERED: '1' } });
-					const settle = (value) => { if (settled) return; settled = true; if (timeout) clearTimeout(timeout); removeAbort(); resolve(value); };
-					const requestStop = (reason) => {
-						if (settled || stopReason) return;
-						stopReason = reason;
-						killProcessTree(child);
-					};
-					timeout = setTimeout(() => requestStop('timeout'), timeoutMs);
-					const onAbort = () => requestStop('cancelled');
-					if (session.signal) {
-						if (session.signal.aborted) onAbort();
-						else { session.signal.addEventListener('abort', onAbort, { once: true }); removeAbort = () => session.signal.removeEventListener('abort', onAbort); }
-					}
-					child.stdout.on('data', (chunk) => { stdoutCollector.append(String(chunk)); session.appendSessionOutput && session.appendSessionOutput('stdout', String(chunk)); });
-					child.stderr.on('data', (chunk) => { stderrCollector.append(String(chunk)); session.appendSessionOutput && session.appendSessionOutput('stderr', String(chunk)); });
-					child.on('error', (error) => settle({ error, stdout: stdoutCollector.value(), stderr: stderrCollector.value() }));
-					child.on('close', (status) => {
-						const stdout = stdoutCollector.value();
-						const stderr = stderrCollector.value();
-						if (stopReason === 'cancelled') settle({ cancelled: true, stdout, stderr });
-						else if (stopReason === 'timeout') settle({ timeout: true, stdout, stderr });
-						else settle({ status, stdout, stderr });
-					});
-				});
-				if (result.cancelled) return { success: false, category: 'cancelled', code: 'local_upscale_cancelled', message: 'The local CUDA upscale was cancelled; source bytes were preserved.' };
-				if (result.timeout) return { success: false, category: 'timeout', code: 'local_upscale_timeout', message: 'The local CUDA upscale job timed out; source bytes were preserved.', details: { stderr: result.stderr } };
-				if (result.error || result.status !== 0) return { success: false, category: 'configuration', code: 'local_upscale_failed', message: 'The local CUDA upscale runner did not complete; source bytes were preserved.', details: { stderr: String(result.stderr || '').slice(-4000) } };
-				const metadata = JSON.parse(String(result.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '{}');
+				const stdoutCollector = createBoundedCollector({ maxChars: Number(process.env.AI_MODEL_RELAY_UPSCALE_OUTPUT_MAX_CHARS || 1024 * 1024) });
+				const stderrCollector = createBoundedCollector({ maxChars: Number(process.env.AI_MODEL_RELAY_UPSCALE_OUTPUT_MAX_CHARS || 1024 * 1024) });
+				const child = spawn(python, [runner, '--job-json', jobPath], { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, PYTHONUNBUFFERED: '1' } });
+				child.stdout.on('data', (chunk) => { stdoutCollector.append(String(chunk)); session.appendSessionOutput && session.appendSessionOutput('stdout', String(chunk)); });
+				child.stderr.on('data', (chunk) => { stderrCollector.append(String(chunk)); session.appendSessionOutput && session.appendSessionOutput('stderr', String(chunk)); });
+				const result = await waitForProcessResult(child, { signal: session.signal, timeoutMs });
+				const termination = result.termination_confirmed === undefined ? {} : { termination_confirmed: result.termination_confirmed };
+				const stderr = stderrCollector.value();
+				if (result.stopReason === 'cancelled') return { success: false, category: 'cancelled', code: 'local_upscale_cancelled', message: 'The local CUDA upscale was cancelled; source bytes were preserved.', ...termination };
+				if (result.stopReason === 'timeout') return { success: false, category: 'timeout', code: 'local_upscale_timeout', message: 'The local CUDA upscale job timed out; source bytes were preserved.', details: { stderr }, ...termination };
+				if (result.error || result.status !== 0) return { success: false, category: 'configuration', code: 'local_upscale_failed', message: 'The local CUDA upscale runner did not complete; source bytes were preserved.', details: { stderr: stderr.slice(-4000) } };
+				const metadata = JSON.parse(stdoutCollector.value().trim().split(/\r?\n/).filter(Boolean).pop() || '{}');
 				if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size < 1 || fs.statSync(outputPath).size > Number(model.max_output_bytes || MAX_BYTES)) return { success: false, category: 'validation', code: 'local_upscale_output_missing', message: 'The local CUDA runner did not produce a bounded PNG result.' };
 				const outputChecksum = sha256File(outputPath);
 				const output = { ...metadata.output, path: outputPath, checksum: outputChecksum, mime_type: 'image/png', byte_size: fs.statSync(outputPath).size };

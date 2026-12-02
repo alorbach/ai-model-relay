@@ -1,5 +1,8 @@
 # Internal file-based NVENC encoder
 
+**Historical record.** The prototype and its dedicated tests were removed in 1.1.0. The source and test instructions below describe commit `cf06ce7`. For the current service, see the [GPU job client guide](gpu-jobs-client.md).
+
+
 `src/render-file-encode.js` exports `createRenderFileEncode`, a bounded file worker for a future trusted coordinator. It is **not connected to HTTP, uploads, persistent jobs, the JobManager, or the existing encode endpoint**. It does not add background execution, automatic scheduling, artifact downloads or cleanup timers.
 
 ## Coordinator contract

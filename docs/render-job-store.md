@@ -1,5 +1,8 @@
 # Persistent render job metadata
 
+**Historical record.** The prototype and its dedicated tests were removed in 1.1.0. The source and test instructions below describe commit `cf06ce7`. For the current service, see the [GPU job client guide](gpu-jobs-client.md).
+
+
 `src/render-job-store.js` exports `RenderJobStore`. This is an independent storage foundation, **not connected to HTTP routes, the existing JobManager, uploads, a scheduler, or executable workers**. It persists job identity/status, idempotency bindings and optional strictly bounded encode manifests. It does not persist uploaded bytes or output artifacts, and does not change the existing encode endpoint's synchronous execution semantics.
 
 ## Integration contract

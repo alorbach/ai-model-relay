@@ -58,7 +58,8 @@ const sha = value => crypto.createHash('sha256').update(value).digest('hex');
     await assert.rejects(pin(id), { code: 'NOT_FOUND' });
     currentToken = 'paired-secret';
     const lease = await pin(id);
-    assert.deepEqual(Object.keys(lease).sort(), ['open', 'release', 'sizeBytes']);
+    assert.deepEqual(Object.keys(lease).sort(), ['open', 'release', 'sha256', 'sizeBytes']);
+    assert.equal(lease.sha256, sha(bytes));
     assert.equal(lease.sizeBytes, bytes.length);
     assert.equal((await request('DELETE', `${prefix}/${id}`)).status, 409, 'queued pin blocks deletion');
     // A new scheduler lease fails after TTL; an already admitted job still reads.
@@ -95,7 +96,7 @@ const sha = value => crypto.createHash('sha256').update(value).digest('hex');
     assert.equal((await request('DELETE', `${prefix}/${queuedId}`)).status, 200);
 
     const disabled = createRenderUploadRoutes({ security, requirePairing });
-    await assert.rejects(disabled.blenderUploads.pin({ id: queuedId, origin, token: currentToken }), { code: 'STORE_CLOSED' });
+    assert.equal(disabled.blenderUploads, null, 'disabled uploads must not advertise a pin capability to render jobs');
     await disabled.close();
     const shutdownId = await make(bytes);
     const shutdownLease = await pin(shutdownId);

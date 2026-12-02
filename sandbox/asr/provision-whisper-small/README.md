@@ -86,8 +86,13 @@ The reviewed builder captures embedded-input hashes from the private build
 context and captures host tooling hashes before invoking Docker, so later source
 tree edits cannot rewrite build provenance.
 This snapshot includes `.dockerignore` because Docker evaluates it to select
-context contents. The current image receipt includes that hash and the exact
-pre-build source snapshot used for the successful offline rebuild.
+context contents. New receipts include `model-variant.js` and `asset-paths.js`
+for every build, since the builder loads both for the default build as well as
+variants. The checked-in optimized Small image receipt predates that coverage.
+Its recorded builder and snapshot helper are preserved in
+[`build.at-optimized-image-build.source.txt`](build.at-optimized-image-build.source.txt)
+and [`build-source-snapshot.at-optimized-image-build.source.txt`](build-source-snapshot.at-optimized-image-build.source.txt).
+The variant receipts also match that archived snapshot helper.
 
 `build.js` first rejects extra files/directories and symlink/reparse inputs in
 every asset folder, checks every locked byte/hash, and copies only whitelisted

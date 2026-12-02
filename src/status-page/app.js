@@ -2718,7 +2718,15 @@
 				'<p class="muted">Output can be set to at most 40 GiB. MP4 output remains limited to 512 MiB. Resolution is limited to 3840 px per dimension and 8,294,400 pixels.</p>';
 		}
 
+		function eligibleRelayModel(model, backend, jobType, type) {
+			if (model.type !== type || !backend || !Array.isArray(backend.job_types) || !backend.job_types.includes(jobType) || (Array.isArray(model.job_types) && model.job_types.length && !model.job_types.includes(jobType))) return false;
+			if (model.backend === 'local-asr' && (backend.enabled === false || backend.quarantined === true)) return false;
+			if (model.backend === 'local-asr' && model.sandbox === true) return model.configured === true;
+			return model.ready !== false && backend.ready === true;
+		}
+
 		function renderRelaySettings(payload) {
+			const blenderAdvancedOpen = !!(fields.relayRuntimeSettings && fields.relayRuntimeSettings.querySelector('#blenderAdvanced') || {}).open;
 			lastRelaySettingsPayload = payload || null;
 			const settings = payload && payload.settings || {};
 			const defaults = settings.defaults || {};
@@ -2735,11 +2743,11 @@
 				const expectedType = (jobType === 'chat' || jobType === 'media.analyze') ? 'text' : ({ images: 'image', videos: 'video', transcribe: 'audio', 'music.analyze': 'audio' }[jobType]);
 				const compatible = models.filter((model) => {
 					const backend = backendById.get(model.backend);
-					return model.type === expectedType && model.ready !== false && backend && backend.ready === true && Array.isArray(backend.job_types) && backend.job_types.includes(jobType) && (!Array.isArray(model.job_types) || !model.job_types.length || model.job_types.includes(jobType));
+					return eligibleRelayModel(model, backend, jobType, expectedType);
 				});
 				const selectedKnown = compatible.some((model) => model.id === current);
 				const unavailable = current && !selectedKnown ? ['<option value="' + escapeHtml(current) + '" selected disabled>Unavailable saved selection: ' + escapeHtml(current) + '</option>'] : [];
-				const options = unavailable.concat(compatible.map((model) => '<option value="' + escapeHtml(model.id) + '"' + optionAttr(model.id, current) + '>' + escapeHtml(model.id) + (model.experimental ? ' (experimental)' : '') + '</option>'));
+				const options = unavailable.concat(compatible.map((model) => '<option value="' + escapeHtml(model.id) + '"' + optionAttr(model.id, current) + '>' + escapeHtml(model.id) + (model.sandbox === true && model.ready !== true ? ' (configured; runtime not checked)' : '') + (model.experimental ? ' (experimental)' : '') + '</option>'));
 				return '<label class="field"><span>' + labels[jobType] + '</span><select data-relay-job="' + jobType + '">' + options.join('') + '</select></label>';
 			}).join('');
 			const tokenFields = [
@@ -2784,7 +2792,7 @@
 					'<label class="field"><span>Render profile</span><select id="blenderProfile">' + ['balanced', 'quiet', 'large', 'custom'].map((key) => '<option value="' + key + '"' + optionAttr(key, blender.profile) + '>' + profileLabels[key] + '</option>').join('') + '</select></label>' +
 					storageFields +
 					'<p class="muted">CPU limits and priority reduce contention. CPU shares affect competition with other workloads on Linux or WSL2. Extra waiting between frames can reduce average GPU load for animations; a single frame can still fully load the GPU. The pause cannot interrupt an active frame or limit or reserve VRAM or GPU time, and requires an updated sandbox image. No disk throttling is applied.</p>' +
-					'<details class="settings-advanced" id="blenderAdvanced"><summary>Advanced render limits</summary><div class="settings-grid blender-limits">' + blenderFields.map(([key, label, scale = 1]) => {
+					'<details class="settings-advanced" id="blenderAdvanced"' + (blenderAdvancedOpen ? ' open' : '') + '><summary>Advanced render limits</summary><div class="settings-grid blender-limits">' + blenderFields.map(([key, label, scale = 1]) => {
 						const bound = blenderBounds[key];
 						if (!bound) return '';
 						return '<label class="field"><span>' + escapeHtml(label) + '</span><input type="number" inputmode="decimal" data-blender-limit="' + key + '" data-blender-scale="' + scale + '" data-field-key="blender:' + key + '" aria-describedby="blenderHint-' + key + ' fieldError-blender:' + key + '" min="' + bound.min / scale + '" max="' + bound.max / scale + '" step="' + bound.step / scale + '" value="' + escapeHtml(blender.limits[key] / scale) + '"><small class="muted" id="blenderHint-' + key + '">Range ' + bound.min / scale + '–' + bound.max / scale + '; step ' + bound.step / scale + '.</small>' + fieldErrorSlot('blender:' + key) + '</label>';
@@ -2930,7 +2938,7 @@
 			const backendById = new Map(backends.map((backend) => [backend.id, backend]));
 			return models.filter((model) => {
 				const backend = backendById.get(model.backend);
-				return model.type === type && model.ready !== false && backend && backend.ready === true && Array.isArray(backend.job_types) && backend.job_types.includes(jobType) && (!Array.isArray(model.job_types) || !model.job_types.length || model.job_types.includes(jobType));
+				return eligibleRelayModel(model, backend, jobType, type);
 			});
 		}
 
@@ -4517,16 +4525,22 @@
 			fields.asrSettingsJson.value = JSON.stringify(settings || {}, null, 2);
 		}
 
+		function asrDefaultModelOptions(models, defaultModel) {
+			const eligible = models.filter((model) => model && model.id && model.enabled !== false && model.provider !== 'qwen-aligner');
+			return [
+				'<option value=""' + optionAttr('', defaultModel) + '>Auto</option>',
+				...(defaultModel && !eligible.some((model) => model.id === defaultModel) ? ['<option value="' + escapeHtml(defaultModel) + '" selected>Unavailable saved selection: ' + escapeHtml(defaultModel) + '</option>'] : []),
+				...eligible.map((model) => (
+					'<option value="' + escapeHtml(model.id || '') + '"' + optionAttr(model.id || '', defaultModel) + '>' + escapeHtml(model.label || model.id || 'Model') + '</option>'
+				)),
+			].join('');
+		}
+
 		function renderAsrSettingsForm(settings) {
 			currentAsrSettings = settings || {};
 			const models = Array.isArray(currentAsrSettings.models) ? currentAsrSettings.models : [];
 			const defaultModel = currentAsrSettings.default_model || '';
-			const defaultModelOptions = [
-				'<option value=""' + optionAttr('', defaultModel) + '>Auto</option>',
-				...models.filter((model) => model && model.id && model.enabled !== false && model.provider !== 'qwen-aligner').map((model) => (
-					'<option value="' + escapeHtml(model.id || '') + '"' + optionAttr(model.id || '', defaultModel) + '>' + escapeHtml(model.label || model.id || 'Model') + '</option>'
-				)),
-			].join('');
+			const defaultModelOptions = asrDefaultModelOptions(models, defaultModel);
 			fields.asrGeneralSettings.innerHTML = [
 				'<label class="checkbox-row"><input type="checkbox" id="asrAllowPackageInstall"' + checkedAttr(currentAsrSettings.allow_package_install !== false) + '><span>Install Python packages automatically</span></label>',
 				'<label class="checkbox-row"><input type="checkbox" id="asrAllowModelDownloads"' + checkedAttr(currentAsrSettings.allow_model_downloads === true) + '><span>Allow ASR model downloads</span></label>',
@@ -5614,10 +5628,20 @@
 				fields.asrSettingsMessage.textContent = 'JSON edited - apply or reload';
 				return;
 			}
+			if (fields.asrModelSettings.contains(event.target)) {
+				const selected = document.getElementById('asrDefaultModel');
+				const settings = serializeAsrSettingsForm();
+				selected.innerHTML = asrDefaultModelOptions(settings.models, settings.default_model);
+			}
 			markAsrSettingsDirty();
 		});
 		fields.asrSettingsForm.addEventListener('change', (event) => {
 			if (event.target !== fields.asrSettingsJson) {
+				if (fields.asrModelSettings.contains(event.target)) {
+					const selected = document.getElementById('asrDefaultModel');
+					const settings = serializeAsrSettingsForm();
+					selected.innerHTML = asrDefaultModelOptions(settings.models, settings.default_model);
+				}
 				markAsrSettingsDirty();
 			}
 		});

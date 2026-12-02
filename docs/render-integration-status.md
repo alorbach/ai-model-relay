@@ -1,10 +1,6 @@
-# Internal: asynchronous encode integration status
+# Historical design review of persistent encode jobs
 
-This document concerns the persistent multi-GB **encode** design. The separate bounded inline-script [Blender CUDA service](render-blender-sandbox.md) now has operator-enabled in-memory 202/poll/cancel/PNG integration with the existing JobManager GPU lane. Its durable crash/orphan recovery was explicitly deferred; it does not implement or claim the persistent guarantees described below.
-
-The new storage/worker primitives are **not an operational 202/poll/cancel/download encode service**. No coordinator or asynchronous encode endpoint has been enabled. The new `/v1/relay/jobs/encode` and `/v1/relay/jobs/encode/cancel` routes reject paired requests with HTTP 503 (`sandbox_backend_unavailable`) before body reading or job admission. There is no host fallback or enable switch. Optional chunk-upload staging does not submit a job.
-
-This status is based on the current owning source interfaces, not on an end-to-end acceptance test. Passing individual module tests does not establish transactional admission, restart recovery or production-sized encoding.
+For the shipped, process-local 202/poll/cancel/download API, see the [encode coordinator](encode-coordinator.md) and [GPU job client guide](gpu-jobs-client.md). The following design review records the storage and recovery gaps identified before that coordinator was added. Durable job and worker recovery across relay restarts remains deferred.
 
 ## Verified integration blockers
 

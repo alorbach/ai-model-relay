@@ -180,14 +180,24 @@ async function handlePairingCodeSaveRequest(child, message) {
 }
 
 let bridgeStopPromise = null;
+let bridgeRestartBlocked = '';
+let bridgeRestarting = false;
+let quitInProgress = false;
+let quitComplete = false;
 function stopBridge() {
 	if (bridgeStopPromise) return bridgeStopPromise;
 	if (!serverProcess) {
 		return Promise.resolve();
 	}
 	const child = serverProcess;
-	bridgeStopPromise = stopBridgeChild(child).then(() => {
+	bridgeStopPromise = Promise.resolve().then(() => stopBridgeChild(child)).then(({ prepared }) => {
 		if (serverProcess === child) serverProcess = null;
+		if (process.platform === 'win32' && !prepared) {
+			bridgeRestartBlocked = 'The Bridge exited without confirming shutdown preparation.';
+		}
+	}).catch((error) => {
+		if (process.platform === 'win32') bridgeRestartBlocked = 'The previous Bridge process tree could not be confirmed stopped.';
+		throw error;
 	}).finally(() => { bridgeStopPromise = null; });
 	return bridgeStopPromise;
 }
@@ -294,7 +304,7 @@ function startBridge() {
 			}
 		});
 		child.once('error', (error) => {
-			if (serverProcess === child) {
+			if (serverProcess === child && (!child.pid || process.platform !== 'win32')) {
 				serverProcess = null;
 			}
 			lastServerError = error && error.message ? error.message : String(error);
@@ -306,6 +316,9 @@ function startBridge() {
 		child.once('exit', (code) => {
 			if (serverProcess === child) {
 				serverProcess = null;
+				if (process.platform === 'win32' && !bridgeStopPromise) {
+					bridgeRestartBlocked = 'The previous Bridge exited before its process-tree shutdown could be confirmed.';
+				}
 				bridgeState = code === 0 ? 'Stopped' : 'Stopped unexpectedly';
 				if (code !== 0) {
 					appendLog('main', 'Bridge server stopped unexpectedly.', { exit_code: code });
@@ -318,10 +331,23 @@ function startBridge() {
 }
 
 async function restartBridge() {
-	bridgeState = 'Restarting';
-	refreshTray();
-	await stopBridge();
-	await startBridge();
+	if (bridgeRestarting || quitInProgress) return;
+	bridgeRestarting = true;
+	try {
+		if (bridgeRestartBlocked) throw new Error(bridgeRestartBlocked);
+		bridgeState = 'Restarting';
+		refreshTray();
+		await stopBridge();
+		if (bridgeRestartBlocked) throw new Error(bridgeRestartBlocked);
+		if (!quitInProgress) await startBridge();
+	} catch (error) {
+		bridgeState = 'Restart blocked';
+		lastServerError = bridgeRestartBlocked || error.message;
+		appendLog('main', 'Bridge restart was blocked.', { error: safeError(error) });
+		refreshTray();
+	} finally {
+		bridgeRestarting = false;
+	}
 }
 
 function buildMenu() {
@@ -440,10 +466,8 @@ process.on('unhandledRejection', (reason) => {
 	refreshTray();
 });
 
-let quitInProgress = false;
-let quitComplete = false;
 app.on('before-quit', (event) => {
-	if (quitComplete || !serverProcess) return;
+	if (quitComplete || (!serverProcess && !bridgeStopPromise)) return;
 	event.preventDefault();
 	if (quitInProgress) return;
 	quitInProgress = true;

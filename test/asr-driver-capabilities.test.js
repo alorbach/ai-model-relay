@@ -22,6 +22,13 @@ assert(!/Python|Refresh runtime/.test(result.diagnostic));
 result = capabilities({ ...sandbox, quarantined: true, ready: true });
 assert.strictEqual(result.ready, false);
 assert.match(result.diagnostic, /quarantined.*operator.*cleanup/);
+result = capabilities({ enabled: true, model_migration: true, host_ready: true, quarantined: true });
+assert.strictEqual(result.ready, false);
+assert.strictEqual(result.quarantined, true);
+assert.match(result.diagnostic, /quarantined.*operator.*cleanup/);
+const mixedQuarantined = { enabled: true, model_migration: true, host_ready: true, quarantined: true, model_details: { 'local-asr:host': { sandbox: false } } };
+assert.strictEqual(createLocalAsrDriver({ asrStatus: () => mixedQuarantined }).selectForRequest({ model: 'local-asr:host' }).available, false);
+assert.strictEqual(createLocalAsrDriver({ asrStatus: () => ({ ...mixedQuarantined, quarantined: false }) }).selectForRequest({ model: 'local-asr:host' }).available, true);
 
 result = capabilities({ ...sandbox, ready: true, runtime_checked: true, model_details: { model: { configured: true } } });
 assert.strictEqual(result.ready, true);

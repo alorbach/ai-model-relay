@@ -8,9 +8,8 @@ const { appendLog, createBoundedCollector, safeError } = require('./diagnostics'
 const {
 	constraintPath,
 	DEFAULT_TORCH_INDEX,
-	attachProcessAbort,
 	evaluateCudaTorch,
-	killProcessTree,
+	waitForProcessResult,
 	parseTorchProbe,
 	torchConstraintText,
 	TORCH_PROBE,
@@ -964,76 +963,55 @@ async function qwenEvaluateCudaTorch(run, venvPython, emit, pythonVersion) {
 	return { success: true, torch: evaluated.torch };
 }
 
-function runAsync(command, args, options = {}) {
+async function runAsync(command, args, options = {}) {
 	const onOutput = typeof options.onOutput === 'function' ? options.onOutput : () => {};
-	return new Promise((resolve) => {
-		const stdoutCollector = createBoundedCollector({
-			maxChars: Number(process.env.ALORBACH_ASR_OUTPUT_MAX_CHARS || 1024 * 1024),
-		});
-		const stderrCollector = createBoundedCollector({
-			maxChars: Number(process.env.ALORBACH_ASR_OUTPUT_MAX_CHARS || 1024 * 1024),
-		});
-		let spawnError = null;
-		let timedOut = false;
-		let child;
-		try {
-			child = spawn(command, args, {
-				cwd: options.cwd || undefined,
-				windowsHide: true,
-				shell: false,
-				stdio: [options.input ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-				env: { ...process.env, ...(options.env || {}) },
-			});
-		} catch (error) {
-			appendLog('server', 'ASR child process spawn failed.', { error: safeError(error), command, args });
-			resolve({ stdout: '', stderr: '', status: null, signal: null, error });
-			return;
-		}
-		if (options.input && child.stdin) {
-			if (typeof child.stdin.once === 'function') child.stdin.once('error', () => {});
-			child.stdin.end(options.input);
-		}
-		const timer = options.timeout ? setTimeout(() => {
-			timedOut = true;
-			killProcessTree(child);
-		}, options.timeout) : null;
-		if (timer && typeof timer.unref === 'function') {
-			timer.unref();
-		}
-		const detachAbort = attachProcessAbort(child, options.signal);
-		child.stdout.on('data', (chunk) => {
-			const text = String(chunk || '');
-			stdoutCollector.append(text);
-			onOutput('stdout', text);
-		});
-		child.stderr.on('data', (chunk) => {
-			const text = String(chunk || '');
-			stderrCollector.append(text);
-			onOutput('stderr', text);
-		});
-		child.once('error', (error) => {
-			spawnError = error;
-		});
-		child.once('close', (status, signal) => {
-			detachAbort();
-			if (timer) {
-				clearTimeout(timer);
-			}
-			const stdout = stdoutCollector.value();
-			const stderr = stderrCollector.value();
-			const stdoutStats = stdoutCollector.stats();
-			const stderrStats = stderrCollector.stats();
-			if (stdoutStats.truncated_chars || stderrStats.truncated_chars) {
-				appendLog('server', 'ASR child process output was truncated.', {
-					stdout: stdoutStats,
-					stderr: stderrStats,
-					status,
-					signal,
-				});
-			}
-			resolve({ stdout, stderr, status, signal, error: spawnError || (timedOut ? new Error('Local Whisper execution timed out.') : null) });
-		});
+	const stdoutCollector = createBoundedCollector({
+		maxChars: Number(process.env.ALORBACH_ASR_OUTPUT_MAX_CHARS || 1024 * 1024),
 	});
+	const stderrCollector = createBoundedCollector({
+		maxChars: Number(process.env.ALORBACH_ASR_OUTPUT_MAX_CHARS || 1024 * 1024),
+	});
+	let child;
+	try {
+		child = spawn(command, args, {
+			cwd: options.cwd || undefined,
+			windowsHide: true,
+			shell: false,
+			stdio: [options.input ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+			env: { ...process.env, ...(options.env || {}) },
+		});
+	} catch (error) {
+		appendLog('server', 'ASR child process spawn failed.', { error: safeError(error), command, args });
+		return { stdout: '', stderr: '', status: null, signal: null, error };
+	}
+	if (options.input && child.stdin) {
+		if (typeof child.stdin.once === 'function') child.stdin.once('error', () => {});
+		child.stdin.end(options.input);
+	}
+	child.stdout.on('data', (chunk) => {
+		const text = String(chunk || '');
+		stdoutCollector.append(text);
+		onOutput('stdout', text);
+	});
+	child.stderr.on('data', (chunk) => {
+		const text = String(chunk || '');
+		stderrCollector.append(text);
+		onOutput('stderr', text);
+	});
+	const result = await waitForProcessResult(child, { signal: options.signal, timeoutMs: options.timeout });
+	const stdoutStats = stdoutCollector.stats();
+	const stderrStats = stderrCollector.stats();
+	if (stdoutStats.truncated_chars || stderrStats.truncated_chars) {
+		appendLog('server', 'ASR child process output was truncated.', {
+			stdout: stdoutStats,
+			stderr: stderrStats,
+			status: result.status,
+			signal: result.signal,
+		});
+	}
+	const stopError = result.stopReason === 'timeout' ? new Error('Local Whisper execution timed out.')
+		: result.stopReason === 'cancelled' ? new Error('Local Whisper execution was cancelled.') : null;
+	return { ...result, stdout: stdoutCollector.value(), stderr: stderrCollector.value(), error: result.error || stopError };
 }
 
 async function ensureRuntime(config = settings(), session = {}, options = {}) {
@@ -1313,7 +1291,7 @@ async function transcribe(payload, session = {}) {
 		return run;
 	}
 	let run = await runSelected(selected);
-	if ((run.error || run.status !== 0) && selected.device === 'cuda' && isCudaRuntimeFailure(run)) {
+	if (!run.stopReason && !session.signal?.aborted && (run.error || run.status !== 0) && selected.device === 'cuda' && isCudaRuntimeFailure(run)) {
 		const fallback = cpuFallbackSelection(selected, config, hardware);
 		if (!fallback.error && fallback.model_path) {
 			if (typeof session.appendSessionOutput === 'function') {
@@ -1324,7 +1302,7 @@ async function transcribe(payload, session = {}) {
 		}
 	}
 	if (run.error || run.status !== 0) {
-		return { success: false, category: 'asr_runtime', code: 'asr_transcribe_failed', message: 'Local Whisper transcription failed.', details: { stdout: run.stdout, stderr: run.stderr, status: run.status, signal: run.signal, error: run.error && run.error.message, selected, debug_log_dirs: debugLogDirs } };
+		return { success: false, category: 'asr_runtime', code: 'asr_transcribe_failed', message: 'Local Whisper transcription failed.', termination_confirmed: run.termination_confirmed, details: { stdout: run.stdout, stderr: run.stderr, status: run.status, signal: run.signal, error: run.error && run.error.message, selected, debug_log_dirs: debugLogDirs } };
 	}
 	let parsed;
 	try {
@@ -1474,7 +1452,7 @@ async function transcribeQwen(payload, audioBytes, selected, config, hardware, s
 		});
 	}
 	if (run.error || run.status !== 0) {
-		return { success: false, category: 'asr_runtime', code: 'qwen_asr_transcribe_failed', message: 'Local Qwen ASR transcription failed.', details: { stdout: run.stdout, stderr: run.stderr, status: run.status, signal: run.signal, error: run.error && run.error.message, selected, debug_log_dir: debugLog && debugLog.dir || '' } };
+		return { success: false, category: 'asr_runtime', code: 'qwen_asr_transcribe_failed', message: 'Local Qwen ASR transcription failed.', termination_confirmed: run.termination_confirmed, details: { stdout: run.stdout, stderr: run.stderr, status: run.status, signal: run.signal, error: run.error && run.error.message, selected, debug_log_dir: debugLog && debugLog.dir || '' } };
 	}
 	let parsed;
 	try {
@@ -1608,7 +1586,7 @@ async function alignQwen(payload, audioBytes, selected, config, hardware, sessio
 		});
 	}
 	if (run.error || run.status !== 0) {
-		return { success: false, category: 'asr_runtime', code: 'qwen_aligner_failed', message: 'Local Qwen ForcedAligner alignment failed.', details: { stdout: run.stdout, stderr: run.stderr, status: run.status, signal: run.signal, error: run.error && run.error.message, selected, debug_log_dir: debugLog && debugLog.dir || '' } };
+		return { success: false, category: 'asr_runtime', code: 'qwen_aligner_failed', message: 'Local Qwen ForcedAligner alignment failed.', termination_confirmed: run.termination_confirmed, details: { stdout: run.stdout, stderr: run.stderr, status: run.status, signal: run.signal, error: run.error && run.error.message, selected, debug_log_dir: debugLog && debugLog.dir || '' } };
 	}
 	let parsed;
 	try {

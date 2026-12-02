@@ -14,6 +14,12 @@ const DOWNLOAD_IDLE_MS = 30000;
 const TTL = 24 * 60 * 60 * 1000;
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const failure = (code, confirmed = true) => ({ success: false, code, termination_confirmed: confirmed });
+const PUBLIC_WORKER_FAILURE_CODES = new Set([
+  'asr_busy', 'asr_cancelled', 'asr_cli_error', 'asr_exit_unconfirmed', 'asr_failed',
+  'asr_input_error', 'asr_input_limit', 'asr_operator_configuration_required', 'asr_output_invalid',
+  'asr_output_limit', 'asr_payload_invalid', 'asr_sandbox_failed', 'asr_stream_invalid',
+  'asr_timeout', 'asr_word_timestamps_missing',
+]);
 
 function asrConfigFromEnv(env = process.env) {
   return { enabled: env.AI_MODEL_RELAY_ASR_SANDBOX_ENABLED === '1',
@@ -130,20 +136,24 @@ function createAsrRoutes({ config = {}, jobManager, security, requirePairing, up
       catch { workerResult = failure('asr_termination_unconfirmed', false); }
       if (workerResult?.termination_confirmed !== true) throw new Error('termination_unconfirmed');
       if (session.signal?.aborted) throw new Error('cancelled');
-      if (workerResult?.success !== true) throw new Error('execution_failed');
-      if (!complete || !input.readableEnded) throw new Error('input_incomplete');
-      const normalized = normalizeTranscript(workerResult);
-      for (const record of records) {
-        const bytes = normalized[record.index];
-        const published = await store.publishOutput(record.request, record.worker,
-          { stream: Readable.from([bytes]), sizeBytes: bytes.length, sha256: sha(bytes) });
-        record.artifact = { index: record.index, request: record.request,
-          mimeType: record.index === 'json' ? 'application/json' : 'application/x-subrip',
-          expiresAt: published.expiresAt, ...published.output };
+      if (workerResult.success !== true) {
+        const code = workerResult.code;
+        result = failure(PUBLIC_WORKER_FAILURE_CODES.has(code) ? code : 'asr_sandbox_failed');
+      } else {
+        if (!complete || !input.readableEnded) throw new Error('input_incomplete');
+        const normalized = normalizeTranscript(workerResult);
+        for (const record of records) {
+          const bytes = normalized[record.index];
+          const published = await store.publishOutput(record.request, record.worker,
+            { stream: Readable.from([bytes]), sizeBytes: bytes.length, sha256: sha(bytes) });
+          record.artifact = { index: record.index, request: record.request,
+            mimeType: record.index === 'json' ? 'application/json' : 'application/x-subrip',
+            expiresAt: published.expiresAt, ...published.output };
+        }
+        if (session.signal?.aborted) throw new Error('cancelled');
+        job.pendingArtifacts = records.map(record => record.artifact);
+        result = { success: true, termination_confirmed: true };
       }
-      if (session.signal?.aborted) throw new Error('cancelled');
-      job.pendingArtifacts = records.map(record => record.artifact);
-      result = { success: true, termination_confirmed: true };
     } catch (error) {
       result = failure(attempted && workerResult?.termination_confirmed !== true ? 'asr_termination_unconfirmed' :
         error.code === 'LIMIT_EXCEEDED' ? 'asr_artifact_quota' : 'asr_artifact_invalid', !attempted || workerResult?.termination_confirmed === true);

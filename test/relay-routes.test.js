@@ -279,6 +279,8 @@ function createMockSecurity() {
 		assert.strictEqual(capabilities.body.frontend_interfaces.relay_v1, true);
 		assert.ok(capabilities.body.frontend_interfaces.legacy_routes.includes('/v1/chat'));
 		assert.ok(capabilities.body.frontend_interfaces.relay_routes.includes('/v1/relay/jobs/music/analyze'));
+		assert.ok(capabilities.body.frontend_interfaces.relay_routes.includes('/v1/relay/render/capabilities'));
+		assert.ok(capabilities.body.frontend_interfaces.relay_routes.includes('/v1/relay/jobs/render/blender'));
 		assert.ok(!JSON.stringify(capabilities.body).includes('test-token'));
 
 		const models = await requestJson(port, 'GET', '/v1/relay/models');

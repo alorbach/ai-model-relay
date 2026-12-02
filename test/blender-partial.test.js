@@ -59,6 +59,12 @@ async function valid(bytes, frames) { await validateArtifact(source(bytes), { ..
   await valid(await collect(input, { max_frames: 3600 }), 2);
   await valid(await collect(zip([{ name: name(1), bytes: image }]), { max_frames: 300 }, { ...settings, frame_end: 1 }), 1);
   await valid(await collect(zip([1, 2, 3].map(n => ({ name: name(n), bytes: image }))), { max_frames: 3600 }, { ...settings, frame_end: 3 }), 3);
+  const manyFrames = zip(Array.from({ length: 100 }, (_, i) => ({ name: name(i + 1), bytes: image })));
+  const manySettings = { ...settings, frame_end: 100 };
+  const manyOutput = await collect(manyFrames, {}, manySettings);
+  await valid(manyOutput, 100);
+  assert.deepStrictEqual(await collect(manyFrames, { max_output_bytes: manyOutput.length }, manySettings), manyOutput);
+  await assert.rejects(collect(manyFrames, { max_output_bytes: manyOutput.length - 1 }, manySettings), { code: 'BLENDER_ARTIFACT_INVALID' });
   await assert.rejects(collect(input, { max_output_bytes: entrySize }), { code: 'BLENDER_ARTIFACT_INVALID' });
   await assert.rejects(collect(input, {}, { ...settings, output_format: 'both' }), { code: 'BLENDER_ARTIFACT_INVALID' });
   await assert.rejects(collect(input.subarray(0, entrySize), { complete_only: true }), { code: 'BLENDER_ARTIFACT_INVALID' });

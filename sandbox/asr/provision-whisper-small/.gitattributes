@@ -1,4 +1,6 @@
 /model.lock.json text eol=lf
 /build.at-variant-image-build.source.txt text eol=lf
+/build.at-optimized-image-build.source.txt text eol=lf
+/build-source-snapshot.at-optimized-image-build.source.txt text eol=lf
 /historical/**/verify-cpu.at-verification.source.txt text eol=lf
 /historical/**/*.receipt.json text eol=lf

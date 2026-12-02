@@ -27,9 +27,11 @@ const transcript = { text: 'Hello world', language: 'en', duration: 2,
   const storageBudget = new RenderStorageBudget({ maxTotalBytes: 64 * 1024 ** 2 });
   const jobManager = new JobManager();
   const uploads = createRenderUploadRoutes({ config: { enabled: true, root: path.join(root, 'uploads'), privateRootConfirmed: true }, security, requirePairing, storageBudget });
-  let starts = 0, pending, release, uncertain = false, invalid = false;
+  let starts = 0, pending, release, workerFailure, uncertain = false, invalid = false;
   const sandbox = { availability: () => ({ configured: true }), async run(settings, session, input) {
-    starts++; let count = 0; for await (const chunk of input) count += chunk.length;
+    starts++;
+    if (workerFailure) return { success: false, code: workerFailure, termination_confirmed: true };
+    let count = 0; for await (const chunk of input) count += chunk.length;
     assert.equal(count, 128); assert.equal(settings.language, null);
     if (pending) {
       await Promise.race([pending, new Promise(resolve => { session.signal.addEventListener('abort', resolve, { once: true }); if (session.signal.aborted) resolve(); })]);
@@ -111,8 +113,27 @@ const transcript = { text: 'Hello world', language: 'en', duration: 2,
     assert.equal(cancelled.status, 'cancelled'); assert.deepEqual(cancelled.artifacts, []);
     pending = null; invalid = true;
     const bad = await call(prefix, { request_id: 'bad', payload });
-    assert.equal((await terminal(bad.body.job.status_url)).status, 'failed');
-    invalid = false; uncertain = true;
+    const badJob = await terminal(bad.body.job.status_url);
+    assert.equal(badJob.status, 'failed');
+    assert.equal(badJob.code, 'asr_artifact_invalid');
+    assert.deepEqual(badJob.artifacts, []);
+    invalid = false;
+    for (const [code, publicCode] of [
+      ['asr_timeout', 'asr_timeout'],
+      ['asr_output_limit', 'asr_output_limit'],
+      ['asr_unrecognized_worker_code', 'asr_sandbox_failed'],
+      ['private daemon diagnostics', 'asr_sandbox_failed'],
+    ]) {
+      workerFailure = code;
+      const request = await call(prefix, { request_id: `worker-failure-${starts}`, payload });
+      assert.equal(request.status, 202);
+      const job = await terminal(request.body.job.status_url);
+      assert.equal(job.status, 'failed');
+      assert.equal(job.code, publicCode);
+      assert.equal(job.termination_confirmed, true);
+      assert.deepEqual(job.artifacts, []);
+    }
+    workerFailure = null; uncertain = true;
     const uncertainJob = await call(prefix, { request_id: 'uncertain', payload });
     const quarantined = await terminal(uncertainJob.body.job.status_url);
     assert.equal(quarantined.status, 'quarantined'); assert.deepEqual(quarantined.artifacts, []);

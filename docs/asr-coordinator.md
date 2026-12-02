@@ -49,6 +49,9 @@ After creating and completing a normal `/v1/relay/render/uploads` upload, submit
 GET the status URL; DELETE it or POST the cancel URL to request cancellation.
 Authenticated GET downloads become available as `artifacts/json` and
 `artifacts/srt` after successful termination, validation and both publications.
+Failed jobs expose a bounded `job.code`. Worker failures can report values
+such as `asr_timeout`. Unrecognized worker codes become `asr_sandbox_failed`,
+and coordinator artifact validation failures report `asr_artifact_invalid`.
 Downloads have a 30-second socket idle timeout. Shutdown tracks pending reader
 openings and closes late or active readers before closing artifact storage.
 All requests use canonical paired `Origin` and `X-Alorbach-Bridge-Token` headers;

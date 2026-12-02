@@ -247,7 +247,7 @@ function createRenderUploadRoutes({ config = {}, security, requirePairing, stora
     return operation;
   } });
 
-  // This capability is passed only to the in-process Blender scheduler. It never
+  // This capability is passed only to in-process render coordinators. It never
   // exposes the store, filesystem paths, job secrets, or an HTTP download route.
   const blenderUploads = Object.freeze({ pin({ id, origin, token } = {}) {
     const operation = (async () => {
@@ -446,7 +446,7 @@ function createRenderUploadRoutes({ config = {}, security, requirePairing, stora
     }
     return closePromise;
   }
-  return { handle, close, blenderUploads, fileImports, initializeStorage: () => enabled ? getStore() : Promise.resolve() };
+  return { handle, close, blenderUploads: enabled ? blenderUploads : null, fileImports, initializeStorage: () => enabled ? getStore() : Promise.resolve() };
 }
 
 module.exports = { createRenderUploadRoutes, renderUploadConfigFromEnv };

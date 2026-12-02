@@ -24,33 +24,51 @@ function attachBridgeShutdown(channel, serverPromise) {
   return () => channel.off('message', listener);
 }
 
-function stopBridgeChild(child, { graceMs = 30000, forceExitWaitMs = 10000, killTree = killProcessTree } = {}) {
-  if (!child || child.exitCode !== null && child.exitCode !== undefined || child.signalCode) return Promise.resolve();
+function stopBridgeChild(child, { graceMs = 30000, forceExitWaitMs = 10000, killTree = killProcessTree, platform = process.platform } = {}) {
+  const windows = platform === 'win32';
+  const unconfirmed = () => new Error('Bridge process-tree shutdown could not be confirmed');
+  if (!child) return Promise.resolve({ prepared: false });
+  if (child.exitCode != null || child.signalCode) {
+    return windows ? Promise.reject(unconfirmed()) : Promise.resolve({ prepared: false });
+  }
   return new Promise((resolve, reject) => {
     const requestId = crypto.randomUUID();
     let forced = false;
+    let prepared = false;
+    let finished = false;
     let forceTimer;
     let graceTimer;
-    const cleanup = () => {
+    const finish = error => {
+      if (finished) return;
+      finished = true;
       clearTimeout(graceTimer);
       clearTimeout(forceTimer);
       child.off('message', onMessage);
       child.off('exit', onExit);
+      if (error) reject(error);
+      else resolve({ prepared });
     };
-    const onExit = () => { cleanup(); resolve(); };
-    const force = () => {
-      if (forced) return;
+    const onExit = () => {
+      if (!windows) finish();
+      else if (!forced) finish(unconfirmed());
+    };
+    const force = async () => {
+      if (finished || forced) return;
       forced = true;
       clearTimeout(graceTimer);
-      forceTimer = setTimeout(() => {
-        cleanup();
-        reject(new Error('Bridge process-tree shutdown could not be confirmed'));
-      }, forceExitWaitMs);
-      try { killTree(child); }
-      catch { /* Keep waiting for exit; do not report an unverified stop. */ }
+      forceTimer = setTimeout(() => finish(unconfirmed()), forceExitWaitMs);
+      try {
+        const confirmed = await killTree(child, { timeoutMs: forceExitWaitMs, platform });
+        if (windows) finish(confirmed === true ? undefined : unconfirmed());
+      } catch {
+        if (windows) finish(unconfirmed());
+      }
     };
     const onMessage = message => {
-      if (message && message.type === 'shutdown-ready' && message.requestId === requestId) force();
+      if (!forced && message && message.type === 'shutdown-ready' && message.requestId === requestId) {
+        prepared = true;
+        force();
+      }
     };
     child.on('message', onMessage);
     child.once('exit', onExit);

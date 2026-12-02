@@ -43,7 +43,8 @@ function virtualArchive(size, corruptOffset = false, end64 = true) {
   let source = fs.readFileSync(require.resolve('../src/render-blender-integrity'), 'utf8');
   source = source.replace('new Reader(stream, maximum)', 'new VirtualReader(stream, maximum)');
   source += '\npng = async (reader, settings, record) => { reader.offset += reader.input.size; if (reader.offset > reader.maximum) invalid(); record({length:reader.input.size}); }; crcUpdate = () => 0;';
-  vm.runInNewContext(source, { require, module, Buffer, VirtualReader });
+  const sourceRequire = id => id === './crc32' ? require('../src/crc32') : require(id);
+  vm.runInNewContext(source, { require: sourceRequire, module, Buffer, VirtualReader });
   const validate = module.exports.validateArtifact, large = 4 * 1024 ** 3 + 1024;
   await validate(virtualArchive(large), {...settings,frame_end:3});
   await assert.rejects(validate(virtualArchive(large,true), {...settings,frame_end:3}));

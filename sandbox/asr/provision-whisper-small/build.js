@@ -29,7 +29,7 @@ try {
   contextDir = createLockedBuildContext(root, variant?.directory);
   // Freeze evidence before Docker starts. Embedded inputs come from the same
   // immutable private context consumed by Docker, never a later mutable tree.
-  const hashes = snapshotBuildSources(root, contextDir, variant);
+  const hashes = snapshotBuildSources(root, contextDir);
   if (variant && hashes['model.lock.json'] !== variant.sha256) throw Error('Model lock changed while creating the offline build context');
   const log = safe.assertPath(path.join(output, 'build.log'), 'file', true);
   const receiptFile = safe.assertPath(path.join(output, 'image.receipt.json'), 'file', true);

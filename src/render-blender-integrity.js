@@ -5,13 +5,9 @@
 const { Readable, PassThrough } = require('stream');
 const { once } = require('events');
 const { createInflate } = require('zlib');
+const { crcUpdate: updateCrc } = require('./crc32');
 const MAX_ARTIFACT_BYTES = 50 * 1024 ** 3;
-const CRC_TABLE = Array.from({ length: 256 }, (_, index) => {
-  let crc = index;
-  for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
-  return crc >>> 0;
-});
-function crcUpdate(crc, bytes) { for (const byte of bytes) crc = CRC_TABLE[(crc ^ byte) & 255] ^ (crc >>> 8); return crc >>> 0; }
+function crcUpdate(crc, bytes) { return updateCrc(crc, bytes); }
 function invalid() { throw Object.assign(new Error('Invalid Blender artifact'), { code: 'BLENDER_ARTIFACT_INVALID' }); }
 class Reader {
   constructor(stream, maximum = MAX_ARTIFACT_BYTES) { this.iterator = stream[Symbol.asyncIterator](); this.buffer = Buffer.alloc(0); this.offset = 0; this.ended = false; this.maximum = maximum; }
@@ -19,7 +15,7 @@ class Reader {
     while (!this.buffer.length && !this.ended) {
       const next = await this.iterator.next();
       this.ended = !!next.done;
-      if (!next.done) this.buffer = Buffer.from(next.value);
+      if (!next.done) this.buffer = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value);
     }
     return this.buffer.length;
   }
@@ -97,9 +93,11 @@ async function png(reader, settings, onBytes) {
 async function video(reader, settings, verifyVideo, onBytes, zipped) {
   const input = new PassThrough({ highWaterMark: 65536 });
   input.on('error', () => {});
+  let inputEnded = false;
   const checked = Promise.resolve().then(() => verifyVideo(settings, input));
   checked.then(result => {
     if (!result.success) input.destroy(new Error('Video verification failed'));
+    else if (!inputEnded) input.destroy(new Error('Video verification ended before input'));
   }, error => input.destroy(error));
   let size = 0, boxes = 0, mdat = false, moov = false;
   async function forward(bytes) {
@@ -107,7 +105,7 @@ async function video(reader, settings, verifyVideo, onBytes, zipped) {
     if (size > reader.maximum) invalid();
     await onBytes(bytes);
     if (input.destroyed) invalid();
-    if (!input.write(bytes)) await Promise.race([once(input, 'drain'), checked.then(() => { invalid(); })]);
+    if (!input.write(bytes)) await once(input, 'drain');
   }
   try {
     do {
@@ -130,7 +128,7 @@ async function video(reader, settings, verifyVideo, onBytes, zipped) {
       if (zipped && mdat) break;
     } while (await reader.available());
     if (!moov || !mdat) invalid();
-    input.end();
+    inputEnded = true; input.end();
     const result = await checked;
     if (!result.success) {
       const error = new Error('Video verification failed');

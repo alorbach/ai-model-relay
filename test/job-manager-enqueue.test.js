@@ -132,5 +132,60 @@ const confirmed = { success: true, termination_confirmed: true };
 		const job = manager.enqueue({ resource: 'gpu' }, () => ({ success: false, termination_confirmed: false })); await job.promise;
 		assert.strictEqual(manager.releaseQuarantine(job.id, { capability: Symbol(), terminationConfirmed: true }), false, 'Release is disabled without a configured recovery capability.');
 	}
+	{
+		const result = { success: true, artifact: { mime_type: 'video/mp4', bytes: Buffer.from('encoded') } };
+		// Cancellation must retain the GPU slot until the process runner settles.
+		const manager = new JobManager({ maxConcurrent: 3, cancelGraceMs: 5 });
+		let release;
+		const first = manager.run({ requestId: 'gpu-first', type: 'encode', resource: 'gpu' }, () => new Promise((resolve) => { release = resolve; }));
+		let nextStarted = false;
+		const second = manager.run({ requestId: 'gpu-next', type: 'upscale', provider: 'local-upscale' }, () => { nextStarted = true; return result; });
+		await tick();
+		assert.strictEqual(manager.cancelByRequestId('gpu-first'), true);
+		await new Promise((resolve) => setTimeout(resolve, 15));
+		assert.strictEqual(nextStarted, false);
+		assert.strictEqual(manager.snapshot().active[0].status, 'cancelling');
+		release({ success: false, category: 'cancelled' });
+		await Promise.all([first, second]);
+		assert.strictEqual(nextStarted, true);
+		assert.strictEqual(manager.artifactByRequestId('gpu-next').mime_type, 'video/mp4');
+		// All built-in local GPU providers serialize with encoding, while the
+		// CPU-only librosa music analyzer may use another shared-queue slot.
+		const shared = new JobManager({ maxConcurrent: 5 });
+		const starts = [];
+		const releases = {};
+		const work = (name) => () => { starts.push(name); return new Promise((resolve) => { releases[name] = resolve; }); };
+		const jobs = [shared.run({ requestId: 'encode', resource: 'gpu' }, work('encode'))];
+		for (const provider of ['local-asr', 'local-image', 'local-upscale']) jobs.push(shared.run({ requestId: provider, provider, resource: provider === 'local-asr' ? 'cpu' : '' }, work(provider)));
+		jobs.push(shared.run({ requestId: 'music', provider: 'music-analysis' }, work('music')));
+		await tick();
+		assert.deepStrictEqual(starts, ['encode', 'music']);
+		assert.strictEqual(shared.snapshot().queued[0].provider, 'local-asr', 'An advisory CPU hint must not let ASR bypass the GPU reservation.');
+		releases.music({ success: true });
+		await tick();
+		for (const [index, name] of ['encode', 'local-asr', 'local-image', 'local-upscale'].entries()) {
+			assert.strictEqual(shared.snapshot().running_count, 1);
+			assert.strictEqual(shared.snapshot().queued_count, 3 - index);
+			releases[name]({ success: true });
+			await tick();
+		}
+		await Promise.all(jobs);
+		assert.deepStrictEqual(starts, ['encode', 'music', 'local-asr', 'local-image', 'local-upscale']);
+	}
+	for (const stopped of [true, false]) {
+		const manager = new JobManager();
+		let exit;
+		const active = manager.enqueue({ ...owner, resource: 'gpu' }, () => new Promise(resolve => { exit = resolve; }));
+		const queued = manager.enqueue({ ...owner, resource: 'gpu' }, () => assert.fail('queued worker started during shutdown'));
+		await tick();
+		const shutdown = manager.stopGpuWork();
+		assert.throws(() => manager.enqueue({}, () => {}), /shutting down/);
+		assert.equal((await queued.promise).category, 'cancelled');
+		assert.equal(manager.snapshot().active[0].status, 'cancelling');
+		exit({ success: false, termination_confirmed: stopped });
+		await active.promise;
+		if (stopped) await shutdown;
+		else await assert.rejects(shutdown, /termination could not be confirmed/);
+	}
 	console.log('job manager enqueue tests passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

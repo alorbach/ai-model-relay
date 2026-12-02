@@ -33,7 +33,7 @@ Set environment variables before starting the Relay and restart it after changes
 | `AI_MODEL_RELAY_BLENDER_PATH` | Exact Blender executable, including a portable installation. No filesystem search or PATH fallback is performed for Blender |
 | `AI_MODEL_RELAY_NODE_PATH` | Optional Node executable; otherwise detect `node`/`node.exe` on absolute PATH entries |
 | `AI_MODEL_RELAY_REMOTION_ROOT` | Optional absolute project root; only the installed renderer package manifest is inspected |
-| `AI_MODEL_RELAY_FFMPEG_PATH` | FFmpeg executable also used by [local encoding](local-encode.md); otherwise the capability probe may detect FFmpeg on PATH, without enabling encode jobs |
+| `AI_MODEL_RELAY_FFMPEG_PATH` | Host executable for FFmpeg version and NVENC encoder detection. The probe searches PATH by default. Encode jobs run FFmpeg inside the [configured sandbox](encode-coordinator.md). |
 | `AI_MODEL_RELAY_NVIDIA_SMI` | Optional exact nvidia-smi executable; otherwise detect it on absolute PATH entries |
 
 WhisperX/faster-whisper inspection uses the existing configured Relay-ASR virtual environment (`ALORBACH_ASR_VENV` or the saved Local ASR settings), not an arbitrary global Python installation. Configure and install that environment through the existing Local ASR workflow. Installing WhisperX alone does not add a WhisperX transcription backend.

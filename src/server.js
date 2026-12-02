@@ -640,8 +640,18 @@ function modelFromPayload(payload, fallback) {
 }
 
 function capabilitiesPayload(context) {
+	const frontend_interfaces = {
+		legacy_v1: true,
+		relay_v1: true,
+		legacy_routes: ['/v1/status', '/v1/capabilities', '/v1/models', '/v1/chat', '/v1/images', '/v1/transcribe', '/v1/media/analyze', '/v1/music/analyze'],
+		relay_routes: ['/v1/relay/status', '/v1/relay/capabilities', '/v1/relay/models', '/v1/relay/jobs/chat', '/v1/relay/jobs/images', '/v1/relay/jobs/upscale', '/v1/relay/jobs/transcribe', '/v1/relay/jobs/videos', '/v1/relay/jobs/media/analyze', '/v1/relay/jobs/music/analyze',
+			'/v1/relay/render/capabilities', '/v1/relay/render/uploads', '/v1/relay/render/uploads/multipart', '/v1/relay/render/import-url',
+			'/v1/relay/jobs/render/blender', '/v1/relay/jobs/render/remotion', '/v1/relay/jobs/encode', '/v1/relay/jobs/asr', '/v1/relay/jobs/render/upscale'],
+		status_test_route: '/v1/relay/test',
+		local_status_test_route: '/v1/relay/test',
+	};
 	if (context.statusCache) {
-		return { ...context.statusCache.capabilities(), product: { name: PRODUCT_NAME, short_name: SHORT_NAME, legacy_name: LEGACY_PRODUCT_NAME }, bridge: { version: packageInfo.version }, frontend_interfaces: { legacy_v1: true, relay_v1: true, legacy_routes: ['/v1/status', '/v1/capabilities', '/v1/models', '/v1/chat', '/v1/images', '/v1/transcribe', '/v1/media/analyze', '/v1/music/analyze'], relay_routes: ['/v1/relay/status', '/v1/relay/capabilities', '/v1/relay/models', '/v1/relay/jobs/chat', '/v1/relay/jobs/images', '/v1/relay/jobs/upscale', '/v1/relay/jobs/transcribe', '/v1/relay/jobs/videos', '/v1/relay/jobs/media/analyze', '/v1/relay/jobs/music/analyze'], status_test_route: '/v1/relay/test', local_status_test_route: '/v1/relay/test' } };
+		return { ...context.statusCache.capabilities(), product: { name: PRODUCT_NAME, short_name: SHORT_NAME, legacy_name: LEGACY_PRODUCT_NAME }, bridge: { version: packageInfo.version }, frontend_interfaces };
 	}
 	const codexCapabilities = context.codex.capabilities ? context.codex.capabilities() : { success: true, bridge_features: {} };
 	return {
@@ -658,14 +668,7 @@ function capabilitiesPayload(context) {
 		asr: codexCapabilities.asr || {},
 		features: codexCapabilities.bridge_features || {},
 		backends: context.backends.capabilities(),
-		frontend_interfaces: {
-			legacy_v1: true,
-			relay_v1: true,
-			legacy_routes: ['/v1/status', '/v1/capabilities', '/v1/models', '/v1/chat', '/v1/images', '/v1/transcribe', '/v1/media/analyze', '/v1/music/analyze'],
-			relay_routes: ['/v1/relay/status', '/v1/relay/capabilities', '/v1/relay/models', '/v1/relay/jobs/chat', '/v1/relay/jobs/images', '/v1/relay/jobs/upscale', '/v1/relay/jobs/transcribe', '/v1/relay/jobs/videos', '/v1/relay/jobs/media/analyze', '/v1/relay/jobs/music/analyze'],
-			status_test_route: '/v1/relay/test',
-			local_status_test_route: '/v1/relay/test',
-		},
+		frontend_interfaces,
 		media_analysis: context.mediaAnalysis.capabilities ? context.mediaAnalysis.capabilities() : { enabled: false },
 		music_analysis: context.musicAnalysis.capabilities ? context.musicAnalysis.capabilities() : { enabled: false },
 	};
@@ -1986,7 +1989,9 @@ function createServer(options = {}) {
 			// retain one result across explicit and HTTP-event shutdown paths. Keep
 			// storage locked if any worker cannot establish its termination.
 			const closers = [context.blenderRoutes, context.remotionRoutes, operatorRemotionProbe, context.encodeRoutes, context.asrRoutes, operatorAsrProbe, context.upscaleRoutes, context.imageUpscaleRoutes, context.operatorImageUpscaleRoutes, operatorImageUpscaleProbe, operatorMediaProbeBatch, context.renderUrlImports];
-			cleanupPromise = Promise.allSettled(closers.map(service => Promise.resolve().then(() => service.close()))).then(results => {
+			const workers = closers.map(service => Promise.resolve().then(() => service.close()));
+			workers.push(context.jobManager.stopGpuWork());
+			cleanupPromise = Promise.allSettled(workers).then(results => {
 				const failure = results.find(result => result.status === 'rejected');
 				if (failure) throw failure.reason;
 				return context.renderUploads.close();

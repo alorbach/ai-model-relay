@@ -15,9 +15,23 @@ const mainPath = require.resolve('../src/main.js');
 const mainSource = fs.readFileSync(mainPath, 'utf8');
 const requireFromMain = createRequire(mainPath);
 
-async function launchTray(env, firstForkFailure) {
+async function launchTray(env, firstForkFailure, stopBridgeChild = async child => {
+	child.emit('exit', 0);
+	return { prepared: true };
+}) {
 	const forkEnvironments = [];
+	const children = [];
 	let menu;
+	let appQuits = 0;
+	const app = Object.assign(new EventEmitter(), {
+		whenReady: () => Promise.resolve(),
+		getLoginItemSettings: () => ({}),
+		quit() {
+			let prevented = false;
+			app.emit('before-quit', { preventDefault: () => { prevented = true; } });
+			if (!prevented) appQuits += 1;
+		},
+	});
 	class FakeTray extends EventEmitter {
 		setImage() {}
 		setToolTip() {}
@@ -25,7 +39,7 @@ async function launchTray(env, firstForkFailure) {
 	}
 	const replacements = new Map([
 		['electron', {
-			app: { whenReady: () => Promise.resolve(), getLoginItemSettings: () => ({}), on() {} },
+			app,
 			Menu: { buildFromTemplate: (template) => template },
 			nativeImage: { createFromPath: () => ({ isEmpty: () => false, resize: () => ({}) }) },
 			Tray: FakeTray,
@@ -37,6 +51,7 @@ async function launchTray(env, firstForkFailure) {
 				if (failure === 'throw') throw new Error('fork failed');
 				const child = new EventEmitter();
 				child.send = () => {};
+				children.push(child);
 				if (failure === 'error') {
 					queueMicrotask(() => child.emit('error', new Error('process could not be spawned')));
 				} else {
@@ -46,7 +61,7 @@ async function launchTray(env, firstForkFailure) {
 				return child;
 			},
 		}],
-		['./bridge-shutdown', { stopBridgeChild: async (child) => child.emit('exit', 0) }],
+		['./bridge-shutdown', { stopBridgeChild }],
 		['./codex', {}],
 		['./diagnostics', { appendLog() {}, safeError: (error) => error }],
 		['./secure-pairing-code', { isSecureStorageAvailable: async () => false }],
@@ -55,7 +70,7 @@ async function launchTray(env, firstForkFailure) {
 	vm.runInNewContext(mainSource, {
 		__dirname: path.dirname(mainPath),
 		require: (name) => replacements.has(name) ? replacements.get(name) : requireFromMain(name),
-		process: { env, platform: process.platform, on() {} },
+		process: { env, platform: 'win32', on() {} },
 		setTimeout() {},
 		setInterval: () => ({ unref() {} }),
 	}, { filename: mainPath });
@@ -63,11 +78,58 @@ async function launchTray(env, firstForkFailure) {
 	assert.strictEqual(forkEnvironments.length, 1);
 	return {
 		forkEnvironments,
+		children,
+		appQuits: () => appQuits,
+		quit: () => app.quit(),
 		restart: () => menu.find((item) => item.label === 'Restart bridge').click(),
 	};
 }
 
+async function testWindowsRestart() {
+	let confirmStop;
+	const delayed = await launchTray({}, undefined, child => {
+		child.emit('exit', 0);
+		return new Promise(resolve => { confirmStop = resolve; });
+	});
+	const restarting = delayed.restart();
+	await delayed.restart();
+	assert.equal(delayed.forkEnvironments.length, 1, 'The bridge root exit does not allow an early or duplicate restart');
+	confirmStop({ prepared: true });
+	await restarting;
+	assert.equal(delayed.forkEnvironments.length, 2);
+
+	for (const treeConfirmed of [true, false]) {
+		const unsafe = await launchTray({}, undefined, async child => {
+			child.emit('exit', 0);
+			if (!treeConfirmed) throw new Error('Unconfirmed process-tree shutdown');
+			return { prepared: false };
+		});
+		await unsafe.restart();
+		await unsafe.restart();
+		assert.equal(unsafe.forkEnvironments.length, 1, 'An uncertain stop remains blocked on subsequent clicks');
+	}
+
+	const unexpected = await launchTray({});
+	unexpected.children[0].emit('exit', 1);
+	await unexpected.restart();
+	assert.equal(unexpected.forkEnvironments.length, 1, 'An unexpected root exit leaves tree shutdown unconfirmed');
+
+	const quitting = await launchTray({}, undefined, child => {
+		child.emit('exit', 0);
+		return new Promise(resolve => { confirmStop = resolve; });
+	});
+	const restartingBeforeQuit = quitting.restart();
+	await new Promise(setImmediate);
+	quitting.quit();
+	assert.equal(quitting.appQuits(), 0, 'Quit joins the stop already in progress');
+	confirmStop({ prepared: true });
+	await restartingBeforeQuit;
+	assert.equal(quitting.forkEnvironments.length, 1);
+	assert.equal(quitting.appQuits(), 1);
+}
+
 async function run() {
+	await testWindowsRestart();
 	for (const mode of ['1', 'd3d12', 'd3d12-surfaceless', 'd3d12-mesa25']) {
 		const enabled = { [probeFlag]: mode };
 		const tray = await launchTray(enabled);

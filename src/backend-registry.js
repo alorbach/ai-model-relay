@@ -1337,7 +1337,7 @@ function createLocalAsrDriver(codex) {
 			// Admission uses reviewed operator configuration, while ready:null and
 			// runtime_checked:false continue to describe unprobed runtime state.
 			return { sandbox, selected: caps.model_migration === true && detail ? selected : null,
-				available: sandbox ? caps.enabled !== false && caps.quarantined !== true && detail?.configured === true : (caps.model_migration ? caps.host_ready : caps.ready) === true,
+				available: caps.quarantined !== true && (sandbox ? caps.enabled !== false && detail?.configured === true : (caps.model_migration ? caps.host_ready : caps.ready) === true),
 				quarantined: caps.quarantined === true };
 		},
 		capabilities: () => {
@@ -1363,9 +1363,10 @@ function createLocalAsrDriver(codex) {
 				label: 'Local ASR',
 				kind: 'local-runtime',
 				enabled: caps.enabled !== false,
-				ready: hostReady === true,
+				ready: caps.quarantined !== true && hostReady === true,
+				quarantined: caps.quarantined === true,
 				runtime_checked: caps.model_migration ? caps.host_runtime_checked : caps.runtime_checked,
-				diagnostic: hostReady === true ? '' : (hostReady === false ? 'Open Local ASR on the status page and install a model, or press Refresh runtime.' : 'Open Local ASR on the status page and press Refresh runtime to probe the Python environment.'),
+				diagnostic: caps.quarantined === true ? 'Local ASR sandbox is quarantined after unconfirmed termination. An operator must confirm container cleanup before recovery.' : hostReady === true ? '' : (hostReady === false ? 'Open Local ASR on the status page and install a model, or press Refresh runtime.' : 'Open Local ASR on the status page and press Refresh runtime to probe the Python environment.'),
 				models: caps.models || [],
 			};
 		},

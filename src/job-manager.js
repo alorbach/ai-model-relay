@@ -214,6 +214,7 @@ class JobManager {
 		this.onChange = typeof options.onChange === 'function' ? options.onChange : () => {};
 		this.onChangeError = typeof options.onChangeError === 'function' ? options.onChangeError : logObserverFailure;
 		this.running = new Map();
+		this.stopping = false;
 		this.queue = [];
 		this.recent = [];
 		this.artifacts = new Map();
@@ -237,6 +238,7 @@ class JobManager {
 	enqueue(meta, runner) { return this._enqueue(meta, runner, true); }
 
 	_enqueue(meta, runner, strictGpu) {
+		if (this.stopping) throw new Error('Relay is shutting down.');
 		if (typeof runner !== 'function') {
 			throw new TypeError('A job runner function is required.');
 		}
@@ -280,6 +282,7 @@ class JobManager {
 			job.resolve = resolve;
 			job.reject = reject;
 		});
+		job.completion = promise;
 		this.queue.push(job);
 		this.emitChange();
 		this.drain();
@@ -301,6 +304,7 @@ class JobManager {
 	}
 
 	drain() {
+		if (this.stopping) return;
 		let started = false;
 		do {
 			started = false;
@@ -312,6 +316,17 @@ class JobManager {
 			this.start(job);
 			started = true;
 		} while (started);
+	}
+
+	async stopGpuWork() {
+		this.stopping = true;
+		// Finishing one job normally starts the next. Close admission before
+		// cancelling queued work or signalling any of the running workers.
+		for (const job of [...this.queue]) this.cancel(job.id, job);
+		const active = [...this.running.values()].filter(usesLocalGpu);
+		for (const job of active) this.cancel(job.id, job);
+		await Promise.allSettled(active.map(job => job.completion));
+		if ([...this.running.values()].some(usesLocalGpu)) throw new Error('GPU worker termination could not be confirmed.');
 	}
 
 	start(job) {

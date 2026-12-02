@@ -10,6 +10,7 @@ const {
 	DEFAULT_TORCH_INDEX,
 	evaluateCudaTorch,
 	killProcessTree,
+	waitForProcessResult,
 	probeTorchStatus,
 	torchConstraintText,
 } = require('./cuda-torch-venv');
@@ -1052,80 +1053,44 @@ function createLocalImageDriver(options = {}) {
 				const venvPython = state.python;
 				const timeoutMs = imageJobTimeoutMs(payload, modelProfile, outputSize);
 
-				const result = await new Promise((resolve) => {
-					const stdoutCollector = createBoundedCollector({ maxChars: 1024 * 1024 });
-					const stderrCollector = createBoundedCollector({ maxChars: 1024 * 1024 });
-					let settled = false;
-					let timeout = null;
-					let stopReason = '';
-					let removeAbort = () => {};
-
-					const child = spawnJob(venvPython, [runner, '--job-json', jobPath], {
-						shell: false,
-						windowsHide: true,
-						stdio: ['ignore', 'pipe', 'pipe'],
-						env: { ...env, PYTHONUNBUFFERED: '1' },
-					});
-
-					const settle = (val) => {
-						if (settled) return;
-						settled = true;
-						if (timeout) clearTimeout(timeout);
-						removeAbort();
-						resolve(val);
-					};
-
-					const requestStop = (reason) => {
-						if (settled || stopReason) return;
-						stopReason = reason;
-						killProcessTree(child);
-					};
-
-					timeout = setTimeout(() => requestStop('timeout'), timeoutMs);
-					const onAbort = () => requestStop('cancelled');
-					if (session.signal) {
-						if (session.signal.aborted) onAbort();
-						else {
-							session.signal.addEventListener('abort', onAbort, { once: true });
-							removeAbort = () => session.signal.removeEventListener('abort', onAbort);
-						}
-					}
-
-					child.stdout.on('data', (chunk) => {
-						stdoutCollector.append(String(chunk));
-						if (typeof session.appendSessionOutput === 'function') session.appendSessionOutput('stdout', String(chunk));
-					});
-					child.stderr.on('data', (chunk) => {
-						stderrCollector.append(String(chunk));
-						if (typeof session.appendSessionOutput === 'function') session.appendSessionOutput('stderr', String(chunk));
-					});
-					child.on('error', (error) => settle({ error, stdout: stdoutCollector.value(), stderr: stderrCollector.value() }));
-					child.on('close', (status) => {
-						const stdout = stdoutCollector.value();
-						const stderr = stderrCollector.value();
-						if (stopReason === 'cancelled') settle({ cancelled: true, stdout, stderr });
-						else if (stopReason === 'timeout') settle({ timeout: true, stdout, stderr });
-						else settle({ status, stdout, stderr });
-					});
+				const stdoutCollector = createBoundedCollector({ maxChars: 1024 * 1024 });
+				const stderrCollector = createBoundedCollector({ maxChars: 1024 * 1024 });
+				const child = spawnJob(venvPython, [runner, '--job-json', jobPath], {
+					shell: false,
+					windowsHide: true,
+					stdio: ['ignore', 'pipe', 'pipe'],
+					env: { ...env, PYTHONUNBUFFERED: '1' },
 				});
+				child.stdout.on('data', (chunk) => {
+					stdoutCollector.append(String(chunk));
+					if (typeof session.appendSessionOutput === 'function') session.appendSessionOutput('stdout', String(chunk));
+				});
+				child.stderr.on('data', (chunk) => {
+					stderrCollector.append(String(chunk));
+					if (typeof session.appendSessionOutput === 'function') session.appendSessionOutput('stderr', String(chunk));
+				});
+				const result = await waitForProcessResult(child, { signal: session.signal, timeoutMs });
+				const termination = result.termination_confirmed === undefined ? {} : { termination_confirmed: result.termination_confirmed };
+				const stdout = stdoutCollector.value();
+				const stderr = stderrCollector.value();
 
-				if (result.cancelled) {
-					return { success: false, category: 'cancelled', code: 'local_image_cancelled', message: 'Local image generation job was cancelled.' };
+				if (result.stopReason === 'cancelled') {
+					return { success: false, category: 'cancelled', code: 'local_image_cancelled', message: 'Local image generation job was cancelled.', ...termination };
 				}
-				if (result.timeout) {
-					return { success: false, category: 'timeout', code: 'local_image_timeout', message: `Local image generation timed out after ${Math.round(timeoutMs / 1000)} seconds.` };
+				if (result.stopReason === 'timeout') {
+					return { success: false, category: 'timeout', code: 'local_image_timeout', message: `Local image generation timed out after ${Math.round(timeoutMs / 1000)} seconds.`, ...termination };
 				}
 				if (result.error || result.status !== 0) {
 					let parsedErr = null;
 					try {
-						parsedErr = JSON.parse(String(result.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '{}');
+						parsedErr = JSON.parse(stdout.trim().split(/\r?\n/).filter(Boolean).pop() || '{}');
 					} catch (e) {}
 					return {
 						success: false,
 						category: 'runtime',
 						code: (parsedErr && parsedErr.code) || 'local_image_failed',
 						message: (parsedErr && parsedErr.message) || 'Image generation script failed.',
-						details: { stdout: result.stdout, stderr: result.stderr },
+						details: { stdout, stderr },
 					};
 				}
 
@@ -1137,7 +1102,7 @@ function createLocalImageDriver(options = {}) {
 				const b64 = imageBytes.toString('base64');
 				let parsed = {};
 				try {
-					parsed = JSON.parse(String(result.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '{}');
+					parsed = JSON.parse(stdout.trim().split(/\r?\n/).filter(Boolean).pop() || '{}');
 				} catch (e) {}
 
 				return {

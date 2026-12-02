@@ -58,7 +58,7 @@ function createUpscaleVideoSandbox(options = {}) {
         if (done) return; done = true; clearTimeout(timer); clearTimeout(stopTimer); signal?.removeEventListener('abort', abort);
         leaveBarrier();
         if (!confirmed) quarantined = true;
-        resolve({ ok: code === 0 && !reason && confirmed, reason, stdout: Buffer.concat(parts), bytes, termination_confirmed: confirmed, started: Boolean(child), barrierStop });
+        resolve({ ok: code === 0 && !reason && confirmed, code, reason, stdout: Buffer.concat(parts), bytes, termination_confirmed: confirmed, started: Boolean(child), barrierStop });
       };
       const finish = code => {
         if (done || awaiting) return; awaiting = true;
@@ -108,7 +108,10 @@ function createUpscaleVideoSandbox(options = {}) {
     // Let the daemon finish creating the named object before cancellation
     // cleanup. Terminating the client does not roll back an in-flight create.
     const result = await cli(args, { duration: Math.min(timeoutMs, 10000) });
-    if (result.started && !result.ok) quarantined = true;
+    // A normal CLI exit, including a nonzero status, leaves cleanup to rm and
+    // the independent inventory check. An interrupted create can finish on the
+    // daemon after both cleanup calls have returned.
+    if (result.started && (result.reason || !Number.isInteger(result.code))) quarantined = true;
     return result.ok && /^[a-f0-9]{64}\s*$/.test(result.stdout.toString());
   }
   async function remove(name) {

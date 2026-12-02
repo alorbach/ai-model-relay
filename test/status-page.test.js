@@ -252,6 +252,23 @@ function extractPageFunction(name) {
 	assert.ok(end > start, 'page function ' + name + ' ends');
 	return providerTestLines.slice(start, end + 1).join('\n');
 }
+{
+	const eligible = new Function(extractPageFunction('eligibleRelayModel') + '\nreturn eligibleRelayModel;')();
+	const model = { type: 'audio', backend: 'local-asr', sandbox: true, configured: true, ready: null };
+	const backend = { job_types: ['transcribe'], enabled: true, ready: false };
+	assert.strictEqual(eligible(model, backend, 'transcribe', 'audio'), true);
+	assert.strictEqual(eligible({ ...model, configured: false }, backend, 'transcribe', 'audio'), false);
+	assert.strictEqual(eligible(model, { ...backend, enabled: false }, 'transcribe', 'audio'), false);
+	assert.strictEqual(eligible(model, { ...backend, quarantined: true }, 'transcribe', 'audio'), false);
+	assert.strictEqual(eligible({ ...model, sandbox: false }, { ...backend, ready: true, quarantined: true }, 'transcribe', 'audio'), false);
+	assert.strictEqual(eligible({ ...model, sandbox: false }, { ...backend, ready: true }, 'transcribe', 'audio'), true);
+	assert.strictEqual(eligible({ ...model, backend: 'other', sandbox: false }, backend, 'transcribe', 'audio'), false);
+	assert.strictEqual(eligible(model, backend, 'music.analyze', 'audio'), false);
+	const options = new Function('escapeHtml', 'optionAttr', extractPageFunction('asrDefaultModelOptions') + '\nreturn asrDefaultModelOptions;')(
+		String, (value, selected) => value === selected ? ' selected' : '');
+	assert.match(options([{ id: 'a', enabled: false }], 'a'), /value="a" selected>Unavailable saved selection/);
+	assert.match(options([{ id: 'new', label: 'New' }], 'new'), /value="new" selected>New/);
+}
 // Page-level state of the settings load / retry / save logic, for functions extracted into a bare scope.
 const RELAY_LOAD_STATE = 'let relaySettingsRetryTimer = null; let relaySettingsRetryDelay = 5000; const relaySettingsRetryMaxMs = 30000; let relaySettingsSaveGeneration = 0; let relaySettingsQueuedOptions = null; const settingsLoadTimeoutMs = 15000; const settingsPostTimeoutMs = 30000; const statusFetchTimeoutMs = 10000;\n';
 // The connectivity model's page-level state, for functions extracted into a bare scope.
@@ -281,7 +298,7 @@ function fakeTimers() {
 		},
 	};
 }
-const PROVIDER_TEST_FUNCTIONS = ['text', 'escapeHtml', 'elapsed', 'jobRequestId', 'readyMediaModels', 'chatTestImageField', 'providerTestControls', 'renderProviderMediaTests', 'renderProviderChatTests', 'setProviderTestPanel', 'copyProviderTestCardState', 'providerTestTerminal', 'providerTestsBusy', 'renderProviderTestPanels', 'flushPendingProviderTestRender', 'waitForProviderTestSettled', 'providerTestSettled', 'updateChatRunAllState', 'chatRunAllSummaryText', 'chatRunAllCountChips', 'renderChatRunAllSummary', 'runAllChatTests', 'cancelChatRunAll', 'chatReplyText', 'chatElapsed', 'renderChatTestResult', 'renderChatTestFailure', 'createProviderTestRequestId', 'providerTestJob', 'setProviderTestActivity', 'restoreProviderTestButton', 'chatTestOutcomeMessage', 'settleProviderTestCard', 'updateProviderTestProgress', 'renderProviderTestResult', 'runProviderMediaTest'];
+const PROVIDER_TEST_FUNCTIONS = ['text', 'escapeHtml', 'elapsed', 'jobRequestId', 'eligibleRelayModel', 'readyMediaModels', 'chatTestImageField', 'providerTestControls', 'renderProviderMediaTests', 'renderProviderChatTests', 'setProviderTestPanel', 'copyProviderTestCardState', 'providerTestTerminal', 'providerTestsBusy', 'renderProviderTestPanels', 'flushPendingProviderTestRender', 'waitForProviderTestSettled', 'providerTestSettled', 'updateChatRunAllState', 'chatRunAllSummaryText', 'chatRunAllCountChips', 'renderChatRunAllSummary', 'runAllChatTests', 'cancelChatRunAll', 'chatReplyText', 'chatElapsed', 'renderChatTestResult', 'renderChatTestFailure', 'createProviderTestRequestId', 'providerTestJob', 'setProviderTestActivity', 'restoreProviderTestButton', 'chatTestOutcomeMessage', 'settleProviderTestCard', 'updateProviderTestProgress', 'renderProviderTestResult', 'runProviderMediaTest'];
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const unescapeAttr = (value) => String(value).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
@@ -663,7 +680,7 @@ function loadProviderTestApi(deps = {}) {
 // ---- Providers view: one expandable card per backend, Routing card, sticky save bar, inline validation, secrets ----
 {
 	const load = (names, params = [], prelude = '', args = [], returns) => new Function(...params, prelude + '\n' + names.map(extractPageFunction).join('\n\n') + '\nreturn ' + (returns || '{ ' + names.join(', ') + ' }') + ';')(...args);
-	const cardFunctions = ['text', 'escapeHtml', 'claudeNum', 'formatUsd', 'formatLocalDateTime', 'optionAttr', 'backendStatusInfo', 'providerDiagnosticLine', 'providerStatusPill', 'readyMediaModels', 'providerCardSpecs', 'providerCardEntries', 'providerKindLabel', 'providerCardIsOpen', 'fieldErrorSlot', 'providerInputField', 'secretStatusText', 'providerSecretField', 'providerCodexImageToolField', 'providerFieldGroup', 'providerCliPathField', 'providerModelChips', 'providerTestTabTargets', 'providerMediaTestLinks', 'chatTestImageField', 'providerCardChatTestMarkup', 'yesNoLabel', 'providerDetailsMarkup', 'claudeCardUsageMarkup', 'renderProviderCard', 'renderProviderCards'];
+	const cardFunctions = ['text', 'escapeHtml', 'claudeNum', 'formatUsd', 'formatLocalDateTime', 'optionAttr', 'backendStatusInfo', 'providerDiagnosticLine', 'providerStatusPill', 'eligibleRelayModel', 'readyMediaModels', 'providerCardSpecs', 'providerCardEntries', 'providerKindLabel', 'providerCardIsOpen', 'fieldErrorSlot', 'providerInputField', 'secretStatusText', 'providerSecretField', 'providerCodexImageToolField', 'providerFieldGroup', 'providerCliPathField', 'providerModelChips', 'providerTestTabTargets', 'providerMediaTestLinks', 'chatTestImageField', 'providerCardChatTestMarkup', 'yesNoLabel', 'providerDetailsMarkup', 'claudeCardUsageMarkup', 'renderProviderCard', 'renderProviderCards'];
 	const makeCards = (open) => load(cardFunctions, [], 'const providerCardOpen = new Map(Object.entries(' + JSON.stringify(open || {}) + ')); let pendingProviderFocus = ""; let lastClaudeUsage = null;', [], '{ ' + cardFunctions.join(', ') + ', providerCardOpen, setPending: (value) => { pendingProviderFocus = value; }, setUsage: (value) => { lastClaudeUsage = value; } }');
 	const chat = (id, label, extra = {}) => ({ id, label, ready: true, state: 'ready', provider_kind: 'local-cli', kind: 'driver', job_types: ['chat'], ...extra });
 	const backends = [

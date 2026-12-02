@@ -174,7 +174,7 @@ function repackPartialPngZip(source, settings, limits = {}) {
       !Number.isSafeInteger(settings.frame_start) || settings.frame_start < 1 || !Number.isSafeInteger(settings.frame_end) || settings.frame_end > 1000000 ||
       !Number.isSafeInteger(settings.frame_step) || settings.frame_step < 1) invalid();
     const reader = new PrefixReader(source, maximum), entries = [];
-    let outputOffset = 0, inputComplete = false;
+    let outputOffset = 0, directoryBytes = 0, inputComplete = false;
     try {
       try {
         while (true) {
@@ -198,7 +198,7 @@ function repackPartialPngZip(source, settings, limits = {}) {
           entries.push(entry);
           if (limits.on_frame) await limits.on_frame({ frame_count: entries.length, expected_frame_count: count });
           outputOffset += expected.length + entry.size + 24;
-          const directoryBytes = entries.reduce((sum, e) => sum + 46 + e.name.length + 28, 0);
+          directoryBytes += 46 + entry.name.length + 28;
           if (outputOffset + directoryBytes + 98 > maximum) invalid();
           yield expected; for (const part of parts) yield part; yield descriptor(entry);
         }
