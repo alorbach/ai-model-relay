@@ -13,7 +13,10 @@ const LOCK_NAME = 'relay-remotion-d3d12-maintenance.lock';
 const helper = String.raw`
 $ErrorActionPreference = 'Stop'
 [Console]::WriteLine('STARTED')
-Add-Type -TypeDefinition @'
+# Load the inbox module directly instead of searching PSModulePath.
+Import-Module -Name ([IO.Path]::Combine($PSHOME, 'Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1'))
+[Console]::WriteLine('MODULE_LOADED')
+Microsoft.PowerShell.Utility\Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
 using System.IO;
@@ -131,14 +134,16 @@ async function acquireMaintenanceLock(owner, file) {
   } else {
     assert.ok(path.isAbsolute(file));
   }
-  const powershell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const windows = 'C:\\Windows';
+  const system = path.join(windows, 'System32');
+  const powershell = path.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   // Keep the release pipe open for Console.ReadLine without letting the
   // Windows PowerShell host wait for pipeline input before running the helper.
   const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-InputFormat', 'None',
     '-EncodedCommand', Buffer.from(helper, 'utf16le').toString('base64')], {
-    windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-    env: { SystemRoot: process.env.SystemRoot, TEMP: os.tmpdir(), TMP: os.tmpdir(), RELAY_D3D12_LOCK_NAME: LOCK_NAME,
-      RELAY_D3D12_LOCK_FILE: file, RELAY_D3D12_LOCK_OWNER: owner },
+    cwd: system, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+    env: { SystemRoot: windows, WINDIR: windows, PATH: system, TEMP: os.tmpdir(), TMP: os.tmpdir(),
+      RELAY_D3D12_LOCK_NAME: LOCK_NAME, RELAY_D3D12_LOCK_FILE: file, RELAY_D3D12_LOCK_OWNER: owner },
   });
   let output = '', ended = false, finishing = false;
   child.once('exit', () => { ended = true; });
@@ -155,6 +160,7 @@ async function acquireMaintenanceLock(owner, file) {
   }
   return new Promise((resolve, reject) => {
     let waiting = true;
+    let deadline, phase;
     const fail = message => {
       if (!waiting) return;
       waiting = false;
@@ -162,11 +168,19 @@ async function acquireMaintenanceLock(owner, file) {
       stop();
       reject(new Error(message));
     };
-    const deadline = setTimeout(() => {
-      const phase = /^STARTED\r?\nCOMPILED\r?\n/.test(output) ? 'file acquisition' :
-        /^STARTED\r?\n/.test(output) ? 'helper compilation' : 'PowerShell startup';
-      fail(`maintenance lock acquisition could not be confirmed during ${phase}`);
-    }, 12000);
+    const setDeadline = (nextPhase, timeout) => {
+      if (phase === nextPhase) return;
+      clearTimeout(deadline);
+      phase = nextPhase;
+      deadline = setTimeout(() => {
+        let detail = phase;
+        if (phase === 'helper preparation') {
+          detail = /^STARTED\r?\nMODULE_LOADED\r?\n/.test(output) ? 'helper compilation' : 'PowerShell module loading';
+        }
+        fail(`maintenance lock acquisition could not be confirmed during ${detail}`);
+      }, timeout);
+    };
+    setDeadline('PowerShell startup', 12000);
     const unavailable = () => fail('maintenance lock unavailable or already held');
     child.once('error', unavailable);
     child.once('exit', unavailable);
@@ -178,7 +192,12 @@ async function acquireMaintenanceLock(owner, file) {
         else stop();
         return;
       }
-      if (!waiting || !/^STARTED\r?\nCOMPILED\r?\nLOCKED\r?\n$/.test(output)) return;
+      if (!waiting) return;
+      if (!/^STARTED\r?\nMODULE_LOADED\r?\nCOMPILED\r?\nLOCKED\r?\n$/.test(output)) {
+        if (/^STARTED\r?\nMODULE_LOADED\r?\nCOMPILED\r?\n/.test(output)) setDeadline('file acquisition', 12000);
+        else if (/^STARTED\r?\n/.test(output)) setDeadline('helper preparation', 90000);
+        return;
+      }
       waiting = false;
       clearTimeout(deadline);
       resolve({
@@ -190,7 +209,7 @@ async function acquireMaintenanceLock(owner, file) {
           let timer;
           const status = await Promise.race([closed, new Promise(done => { timer = setTimeout(() => { stop(); done(null); }, 5000); })]);
           clearTimeout(timer);
-          return status === 0 && /^STARTED\r?\nCOMPILED\r?\nLOCKED\r?\nRELEASED\r?\n$/.test(output);
+          return status === 0 && /^STARTED\r?\nMODULE_LOADED\r?\nCOMPILED\r?\nLOCKED\r?\nRELEASED\r?\n$/.test(output);
         },
       });
     });
