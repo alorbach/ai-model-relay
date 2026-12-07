@@ -16,7 +16,7 @@ class InventoryTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="asr-build-inventory-")
         self.addCleanup(self.temporary.cleanup)
-        self.root = pathlib.Path(self.temporary.name)
+        self.root = pathlib.Path(self.temporary.name).resolve(strict=True)
         self.source = pathlib.Path(__file__).with_name("verify-assets.py")
         for lock, key, folder, field, filename in [("model.lock.json", "files", "model", "file", "model.bin"),
                                                    ("debian.lock.json", "packages", "debs", "filename", "safe.deb"),
