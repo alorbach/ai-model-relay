@@ -1,0 +1,33 @@
+test/encode-coordinator-lifecycle.test.js
+  s_a693de8e77e04c::t_63e888c51076ff 45,81-82
+test/encode-coordinator-routes.test.js
+  s_a693de8e77e04c::t_2eea452788eef0 60,166,170-176
+test/asr-coordinator-lifecycle.test.js
+  s_a693de8e77e04c::t_63e888c51076ff 70-75
+test/blender-partial-routes.test.js
+  s_a693de8e77e04c::t_a20dde455a515c 215-221
+test/upscale-video-fault-acceptance.test.js
+  s_a693de8e77e04c::t_a20dde455a515c 237-243
+test/asr-coordinator-routes.test.js
+  s_a693de8e77e04c::t_63e888c51076ff 46,144,148-153
+test/upscale-coordinator-lifecycle.test.js
+  s_a693de8e77e04c::t_63e888c51076ff 46,74-75
+test/upscale-coordinator-routes.test.js
+  s_a693de8e77e04c::t_63e888c51076ff 79,295,301-305
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b544ae4cc774472a2192a8c704270dd5cba12376",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
