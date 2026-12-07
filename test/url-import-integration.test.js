@@ -231,6 +231,10 @@ async function payloadDirectories(root) {
     assert.equal(badHash.status, 400);
     assert.equal(badHash.body.code, 'upload_hash');
     assert.deepEqual(await payloadDirectories(dispatched.root), [savedId]);
+    // Test ownership after rotation before starting the shutdown case: changing
+    // credentials during the import can legitimately fail it before shutdown.
+    dispatched.app.rotateToken();
+    assert.equal((await dispatched.app.request(`${uploadsPrefix}/${savedId}`, undefined, {}, 'GET').result).status, 404);
     const source = new PassThrough();
     dispatched.app.replies.push({ bytes, stream: source });
     const activeDownload = dispatched.app.import(bytes);
@@ -243,8 +247,6 @@ async function payloadDirectories(root) {
       }
       return false;
     });
-    dispatched.app.rotateToken();
-    assert.equal((await dispatched.app.request(`${uploadsPrefix}/${savedId}`, undefined, {}, 'GET').result).status, 404);
     await dispatched.app.closeRenderUploads();
     assert.equal((await activeDownload).status, 408);
     assert(source.destroyed);
