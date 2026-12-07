@@ -1,0 +1,21 @@
+src/remotion-d3d12-lock.js
+  s_a693de8e77e04c::t_6a344828bace15 175-181,198
+  s_a693de8e77e04c::t_c77be2af00261e 16-19,137-139,144-146,163,171-174,182-183,195-197,212
+  s_a693de8e77e04c::t_4ead30ee029329 199-200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "907c084a6720f2d2ea14b5a4af46522b44f5bc3a",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
