@@ -1,0 +1,3 @@
+# These workers are verified byte-for-byte against the approved image hashes.
+/asr.py text eol=lf
+/legacy_asr.py text eol=lf
