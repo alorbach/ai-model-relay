@@ -212,7 +212,13 @@ async function scenario(mode, format = 'png_zip') {
     // Quarantine intentionally retains the strict GPU reservation and rejects
     // shutdown readiness; release only in this test after independently knowing
     // that no real process exists (all child processes above are mocks).
-    else await assert.rejects(routes.close(), /termination is unconfirmed/);
+    else {
+      const store = await routes.initializeStorage();
+      await assert.rejects(routes.close(), /termination is unconfirmed/);
+      // Only mocked children ran; retain the quarantine markers while releasing
+      // the fixture's open Windows handle before removing its temporary root.
+      await store.lock.close();
+    }
   } finally {
     releaseRemoval();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });

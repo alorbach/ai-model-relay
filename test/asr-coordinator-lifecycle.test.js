@@ -67,7 +67,12 @@ async function harness() {
   }
   return { root, routes, store, config, uploads, storageBudget, jobManager, call, submit, terminal, runCount: () => runs,
     setGate(value) { gate = value; }, setShortIdle(value) { shortIdle = value; }, async dispose() {
-    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await fs.rm(root, { recursive: true, force: true });
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
+    await routes.close().catch(error => { if (!/unconfirmed/.test(error.message)) throw error; });
+    // Only mock workers run here; retain the quarantine marker but release the
+    // fixture's OS handle after all coordinator work has settled.
+    await store.lock.close();
+    await fs.rm(root, { recursive: true, force: true });
   } };
 }
 

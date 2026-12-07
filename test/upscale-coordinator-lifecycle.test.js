@@ -43,6 +43,7 @@ async function fixture(downloadIdleTimeoutMs = 30000, producerReadDelayMs = 0) {
       return { success: true, content_verified: true, termination_confirmed: true };
     } } });
   storageBudget.initializeWith(() => routes.initializeStorage());
+  const store = await routes.initializeStorage();
   const server = http.createServer((req, res) => routes.handle(req, res, new URL(req.url, 'http://localhost')).catch(error => res.destroy(error)));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   function call(target, body, method = 'POST', token = 'owner') {
@@ -70,6 +71,8 @@ async function fixture(downloadIdleTimeoutMs = 30000, producerReadDelayMs = 0) {
     async cleanup(expectFault = false) {
       server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
       if (expectFault) await assert.rejects(routes.close(), /unconfirmed/); else await routes.close();
+      // Fault fixtures retain the quarantine marker but own this mock lock.
+      await store.lock.close();
       await fs.rm(root, { recursive: true, force: true });
     } };
 }

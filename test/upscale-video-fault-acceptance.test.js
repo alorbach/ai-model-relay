@@ -234,8 +234,13 @@ async function harness(t, { enabled = true, inventoryFailure = false, faultSessi
   t.after(async () => {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
-    if (inventoryFailure) await assert.rejects(routes.close(), /unconfirmed/);
-    else await routes.close();
+    if (inventoryFailure) {
+      const store = await routes.initializeStorage();
+      await assert.rejects(routes.close(), /unconfirmed/);
+      // The containers are mocks. Keep the quarantine markers but release the
+      // fixture's open Windows handle before removing its temporary root.
+      await store.lock.close();
+    } else await routes.close();
     await uploads.close();
     await fs.rm(root, { recursive: true, force: true });
   });

@@ -43,6 +43,7 @@ const transcript = { text: 'Hello world', language: 'en', duration: 2,
   const dependencies = { config, jobManager, security, requirePairing, uploads: uploads.blenderUploads, sandbox, storageBudget };
   const routes = createAsrRoutes(dependencies);
   storageBudget.initializeWith(() => Promise.all([uploads.initializeStorage(), routes.initializeStorage()]));
+  const artifactStore = await routes.initializeStorage();
   const server = http.createServer(async (req, res) => {
     try { const url = new URL(req.url, 'http://localhost'); if (await uploads.handle(req, res, url)) return; if (await routes.handle(req, res, url)) return; res.writeHead(404); res.end('{}'); }
     catch (error) { res.destroy(error); }
@@ -140,9 +141,15 @@ const transcript = { text: 'Hello world', language: 'en', duration: 2,
     assert.equal(jobManager.running.size, 1, 'Unconfirmed termination retains GPU lane');
     assert.equal((await call(uploadUrl, undefined, 'DELETE')).status, 409);
     await assert.rejects(routes.close(), /unconfirmed/);
+    assert.ok(artifactStore.lock.fd >= 0, 'Quarantine retains the store lock until supervised recovery');
     console.log('ASR coordinator route tests passed');
   } finally {
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
-    await uploads.close(); await fs.rm(root, { recursive: true, force: true });
+    await routes.close().catch(error => { if (!/unconfirmed/.test(error.message)) throw error; });
+    await uploads.close();
+    // The test worker has returned; release the fixture's lock without
+    // changing the quarantined workspace before deleting the test root.
+    await artifactStore.lock.close();
+    await fs.rm(root, { recursive: true, force: true });
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -76,6 +76,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   let thirdStorePromise;
   const thirdStore = () => thirdStorePromise ||= RenderArtifactStore.open({ root: path.join(root, 'blender-artifacts'), privateRootConfirmed: true, storageBudget });
   storageBudget.initializeWith(() => Promise.all([uploads.initializeStorage(), routes.initializeStorage(), thirdStore()]));
+  const artifactStore = await routes.initializeStorage();
   let repliesToDrop = 0;
   const droppedAdmissions = [];
   const server = http.createServer(async (req, res) => {
@@ -291,11 +292,16 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.equal(jobManager.running.size, 1, 'Uncertain verifier retains the GPU lane');
     assert.equal((await call('/v1/relay/render/uploads/' + uncertainId, undefined, 'DELETE')).status, 409, 'Uncertain worker preserves the upload pin');
     await assert.rejects(routes.close(), /unconfirmed/);
+    assert.ok(artifactStore.lock.fd >= 0, 'Quarantine retains the store lock until supervised recovery');
     console.log('upscale coordinator route tests passed');
   } finally {
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
     // Quarantined test marker is intentionally left until the owning root is
     // removed here, after both injected test workers have returned.
-    await uploads.close(); if (thirdStorePromise) await (await thirdStorePromise).close(); await fs.rm(root, { recursive: true, force: true });
+    await routes.close().catch(error => { if (!/unconfirmed/.test(error.message)) throw error; });
+    await uploads.close(); if (thirdStorePromise) await (await thirdStorePromise).close();
+    // The mock workers have returned; release only the fixture's OS lock.
+    await artifactStore.lock.close();
+    await fs.rm(root, { recursive: true, force: true });
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
