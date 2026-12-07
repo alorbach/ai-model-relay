@@ -1,0 +1,20 @@
+test/url-import-integration.test.js
+  s_a693de8e77e04c::t_5cea97740c9705 236-237
+  s_a693de8e77e04c::t_53b83876b887d7 234-235
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c7f01f77782b05bdbb88fdd381d47e5787ddcb4e",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
