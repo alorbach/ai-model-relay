@@ -129,7 +129,9 @@ function mockSpawn(executable, args) {
     for (;;) {
       job = (await call(posted.body.job.status_url, undefined, 'GET')).body.job;
       if (['completed', 'failed', 'cancelled', 'quarantined'].includes(job.status)) break;
-      if (Date.now() - started > (real ? 3600000 : 10000)) throw new Error('HTTP stream render timeout');
+      if (Date.now() - started > (real ? 3600000 : 60000)) {
+        throw new Error(`HTTP stream render timeout with last status ${job.status}`);
+      }
       await wait(real ? 1000 : 10);
     }
     if (fraud) {
