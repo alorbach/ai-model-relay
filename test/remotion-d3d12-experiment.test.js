@@ -781,7 +781,9 @@ test('ambiguous container ownership is never removed and interruption retains qu
 });
 
 test('Windows maintenance lock prevents replacement and releases only the owned file', { skip: process.platform !== 'win32' }, async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-lock-test-'));
+  // Windows CI can provide TEMP as an 8.3 alias. The lock compares the
+  // supplied path against the canonical path of its open handle.
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'relay-lock-test-'));
   const owner = 'relay-remotion-d3d12-' + '1'.repeat(36);
   const secondOwner = 'relay-remotion-d3d12-' + '2'.repeat(36);
   const file = path.join(dir, 'lock');
@@ -831,7 +833,7 @@ test('Windows machine-wide lock admission preserves a legacy per-user quarantine
 });
 
 test('Windows maintenance lock will not delete a foreign hardlink or follow a substituted junction', { skip: process.platform !== 'win32' }, async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-lock-path-test-'));
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'relay-lock-path-test-'));
   const owner = 'relay-remotion-d3d12-' + '2'.repeat(36);
   const target = path.join(dir, 'target');
   const outside = path.join(target, 'lock');

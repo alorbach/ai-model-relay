@@ -12,6 +12,7 @@ const LOCK_NAME = 'relay-remotion-d3d12-maintenance.lock';
 // the private ACL at creation. Release marks the held handle for deletion.
 const helper = String.raw`
 $ErrorActionPreference = 'Stop'
+[Console]::WriteLine('STARTED')
 Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -111,6 +112,7 @@ public static class RelayMaintenanceLock {
     }
 }
 '@
+[Console]::WriteLine('COMPILED')
 [RelayMaintenanceLock]::Run($env:RELAY_D3D12_LOCK_FILE, $env:RELAY_D3D12_LOCK_OWNER, $env:RELAY_D3D12_LOCK_NAME)
 `;
 
@@ -130,12 +132,16 @@ async function acquireMaintenanceLock(owner, file) {
     assert.ok(path.isAbsolute(file));
   }
   const powershell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
-  const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(helper, 'utf16le').toString('base64')], {
+  // Keep the release pipe open for Console.ReadLine without letting the
+  // Windows PowerShell host wait for pipeline input before running the helper.
+  const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-InputFormat', 'None',
+    '-EncodedCommand', Buffer.from(helper, 'utf16le').toString('base64')], {
     windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
     env: { SystemRoot: process.env.SystemRoot, TEMP: os.tmpdir(), TMP: os.tmpdir(), RELAY_D3D12_LOCK_NAME: LOCK_NAME,
       RELAY_D3D12_LOCK_FILE: file, RELAY_D3D12_LOCK_OWNER: owner },
   });
   let output = '', ended = false, finishing = false;
+  child.once('exit', () => { ended = true; });
   const closed = new Promise(resolve => {
     child.once('close', status => { ended = true; resolve(status); });
   });
@@ -148,15 +154,32 @@ async function acquireMaintenanceLock(owner, file) {
     child.unref();
   }
   return new Promise((resolve, reject) => {
-    const deadline = setTimeout(() => { stop(); reject(new Error('maintenance lock acquisition could not be confirmed')); }, 12000);
-    const fail = () => { clearTimeout(deadline); reject(new Error('maintenance lock unavailable or already held')); };
-    child.once('error', fail);
-    closed.then(fail);
+    let waiting = true;
+    const fail = message => {
+      if (!waiting) return;
+      waiting = false;
+      clearTimeout(deadline);
+      stop();
+      reject(new Error(message));
+    };
+    const deadline = setTimeout(() => {
+      const phase = /^STARTED\r?\nCOMPILED\r?\n/.test(output) ? 'file acquisition' :
+        /^STARTED\r?\n/.test(output) ? 'helper compilation' : 'PowerShell startup';
+      fail(`maintenance lock acquisition could not be confirmed during ${phase}`);
+    }, 12000);
+    const unavailable = () => fail('maintenance lock unavailable or already held');
+    child.once('error', unavailable);
+    child.once('exit', unavailable);
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', chunk => {
       output += chunk;
-      if (output.length > 64) { stop(); fail(); return; }
-      if (output.trim() !== 'LOCKED') return;
+      if (output.length > 64) {
+        if (waiting) unavailable();
+        else stop();
+        return;
+      }
+      if (!waiting || !/^STARTED\r?\nCOMPILED\r?\nLOCKED\r?\n$/.test(output)) return;
+      waiting = false;
       clearTimeout(deadline);
       resolve({
         get held() { return !ended && !finishing; },
@@ -167,7 +190,7 @@ async function acquireMaintenanceLock(owner, file) {
           let timer;
           const status = await Promise.race([closed, new Promise(done => { timer = setTimeout(() => { stop(); done(null); }, 5000); })]);
           clearTimeout(timer);
-          return status === 0 && output.trim().split(/\r?\n/).at(-1) === 'RELEASED';
+          return status === 0 && /^STARTED\r?\nCOMPILED\r?\nLOCKED\r?\nRELEASED\r?\n$/.test(output);
         },
       });
     });
