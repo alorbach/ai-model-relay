@@ -258,6 +258,8 @@ function normalizeImagePayloadForModel(payload, modelEntry) {
 		'size',
 		'quality',
 		'background',
+		// Planning depth for image models that take it (OpenAI gpt-image-2.6); drivers without it ignore the key.
+		'complexity',
 		'aspect_ratio',
 		'output_format',
 		'n',

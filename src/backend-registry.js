@@ -11,7 +11,7 @@ const { detectCli, detectCliAsync, materializeChatImages, messagesToPromptJson, 
 const { createLocalUpscaleDriver } = require('./local-upscale');
 const { createLocalImageDriver } = require('./local-image');
 const { resolveMaxTokens } = require('./token-policy');
-const { IMAGE_CAPABILITY_CONTRACT_VERSION, imageCapabilityContract, isCompleteImageCapabilityContract, findRelayImageModel, normalizeImageOutputFormat, normalizeImagePayloadForModel, relayCatalogEntrySupportsImages } = require('./image-capabilities');
+const { IMAGE_CAPABILITY_CONTRACT_VERSION, SUNBURST_IMAGE_SIZE_CONSTRAINTS, canonicalConstrainedImageSize, imageCapabilityContract, isCompleteImageCapabilityContract, findRelayImageModel, normalizeImageOutputFormat, normalizeImagePayloadForModel, relayCatalogEntrySupportsImages } = require('./image-capabilities');
 const { readImageDimensions } = require('./image-dimensions');
 const { ANTHROPIC_VERSION, recordRateLimitHeaders } = require('./anthropic-usage');
 const { antigravityAuthenticationFailure, antigravityResultText, createAntigravityImageArtifactResolver, findAntigravityImagePath, isAntigravityAuthenticationError } = require('./antigravity-cli');
@@ -147,6 +147,9 @@ function providerFromPayload(payload = {}) {
 	if (model.startsWith('model-relay:xai:')) {
 		return 'xai-api';
 	}
+	if (model.startsWith('model-relay:openai:')) {
+		return 'openai-api';
+	}
 	if (model.startsWith('model-relay:anthropic:') || model.startsWith('model-relay:claude:')) {
 		return 'anthropic-api';
 	}
@@ -252,20 +255,27 @@ function decodeImageDataUri(value) {
 	return `data:${mime};base64,${bytes.toString('base64')}`;
 }
 
-function xaiImageReferences(payload = {}, maxCount = XAI_IMAGE_REFERENCE_LIMIT) {
+function imageReferenceDataUris(payload = {}, maxCount, messages) {
 	const entries = [payload.input_reference_data_url, payload.input_reference, ...(Array.isArray(payload.reference_images) ? payload.reference_images : []), ...(Array.isArray(payload.frames) ? payload.frames : [])].filter(Boolean);
 	const uris = [];
 	for (const entry of entries) {
 		const uri = typeof entry === 'object' && !Buffer.isBuffer(entry)
 			? decodeImageDataUri(`data:${String(entry.mime_type || 'image/jpeg').toLowerCase()};base64,${String(entry.b64_json || '')}`)
 			: decodeImageDataUri(entry);
-		if (!uri) return { error: 'xAI image references must be PNG, JPEG, or WebP data URLs or { b64_json, mime_type } objects smaller than 20 MB.' };
+		if (!uri) return { error: messages.invalid };
 		uris.push(uri);
 	}
 	if (uris.length > maxCount) {
-		return { error: `xAI Imagine accepts at most ${maxCount} reference images.` };
+		return { error: messages.tooMany(maxCount) };
 	}
 	return { uris };
+}
+
+function xaiImageReferences(payload = {}, maxCount = XAI_IMAGE_REFERENCE_LIMIT) {
+	return imageReferenceDataUris(payload, maxCount, {
+		invalid: 'xAI image references must be PNG, JPEG, or WebP data URLs or { b64_json, mime_type } objects smaller than 20 MB.',
+		tooMany: (limit) => `xAI Imagine accepts at most ${limit} reference images.`,
+	});
 }
 
 function xaiImagineUrlRef(uri, withType = false) {
@@ -633,6 +643,57 @@ const XAI_IMAGE_TEST_OPTIONS = [
 const GROK_IMAGE_CAPABILITIES = imageCapabilityContract(GROK_IMAGE_TEST_OPTIONS, { referenceImagesMax: 4, outputFormats: ['image/jpeg'] });
 const ANTIGRAVITY_IMAGE_CAPABILITIES = imageCapabilityContract(ANTIGRAVITY_IMAGE_TEST_OPTIONS, { referenceImagesMax: 3, outputFormats: ['image/jpeg'] });
 const XAI_IMAGE_CAPABILITIES = imageCapabilityContract(XAI_IMAGE_TEST_OPTIONS, { resolutionKey: 'resolution', referenceImagesMax: XAI_IMAGE_REFERENCE_LIMIT, candidateCountMax: 10, cloudUpload: true, outputFormats: ['image/jpeg'], preserveAutoQuality: true });
+
+// gpt-image-2.5-sunburst through the OpenAI Images API. Unlike the Codex login
+// route (about 1.57 MP), this route takes a native pixel size, so any valid
+// WIDTHxHEIGHT is accepted through SUNBURST_IMAGE_SIZE_CONSTRAINTS; the listed
+// choices are only presets.
+const OPENAI_SUNBURST_UPSTREAM_MODEL = 'gpt-image-2.5-sunburst';
+const OPENAI_SUNBURST_RELAY_MODEL = `${RELAY_MODEL_PREFIX}:openai:${OPENAI_SUNBURST_UPSTREAM_MODEL}`;
+// Same Images API contract and token rates (OpenAI model page gpt-image-2.6-sunburst, read 2026-12-10).
+const OPENAI_SUNBURST_26_UPSTREAM_MODEL = 'gpt-image-2.6-sunburst';
+const OPENAI_SUNBURST_26_RELAY_MODEL = `${RELAY_MODEL_PREFIX}:openai:${OPENAI_SUNBURST_26_UPSTREAM_MODEL}`;
+const OPENAI_UPSTREAM_BY_RELAY_MODEL = Object.freeze({ [OPENAI_SUNBURST_RELAY_MODEL]: OPENAI_SUNBURST_UPSTREAM_MODEL, [OPENAI_SUNBURST_26_RELAY_MODEL]: OPENAI_SUNBURST_26_UPSTREAM_MODEL });
+const OPENAI_IMAGE_REFERENCE_LIMIT = 16;
+const OPENAI_IMAGE_TIMEOUT_MS = 900000;
+// A 3840-edge PNG as base64 exceeds the generic 8 MiB JSON cap.
+const OPENAI_IMAGE_RESPONSE_MAX_BYTES = 96 * 1024 * 1024;
+const OPENAI_IMAGE_MAX_DECODED_BYTES = 64 * 1024 * 1024;
+const OPENAI_IMAGE_QUALITIES = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+const OPENAI_IMAGE_BACKGROUNDS = new Set(['opaque', 'transparent']);
+const OPENAI_IMAGE_FORMATS = { 'image/png': 'png', 'image/jpeg': 'jpeg', 'image/webp': 'webp' };
+// USD per 1M tokens. Source: OpenAI model page gpt-image-2.5-sunburst, read 2026-12-10.
+const OPENAI_SUNBURST_PRICE_USD_PER_MILLION_TOKENS = Object.freeze({ text_input: 5, image_input: 8, image_output: 30 });
+
+const OPENAI_IMAGE_TEST_OPTIONS = [
+	testOption('size', 'Size', 'direct', [
+		{ value: 'auto', label: 'Auto · model chooses' },
+		{ value: '1024x1024', label: 'Square 1:1 · 1024 × 1024' },
+		{ value: '1024x1536', label: 'Portrait 2:3 · 1024 × 1536' },
+		{ value: '1536x1024', label: 'Landscape 3:2 · 1536 × 1024' },
+		{ value: '2048x2048', label: 'Square 1:1 · 2048 × 2048' },
+		{ value: '2336x3504', label: 'Portrait 2:3 · 2336 × 3504' },
+		{ value: '3504x2336', label: 'Landscape 3:2 · 3504 × 2336' },
+		{ value: '2528x3280', label: 'Portrait ≈ 8.5:11 · 2528 × 3280' },
+		{ value: '3280x2528', label: 'Landscape ≈ 11:8.5 · 3280 × 2528' },
+		{ value: '2160x3840', label: 'Portrait 9:16 · 2160 × 3840' },
+		{ value: '3840x2160', label: 'Landscape 16:9 · 3840 × 2160' },
+	]),
+	testOption('quality', 'Quality', 'direct', [
+		{ value: 'auto', label: 'Auto · provider chooses' },
+		{ value: 'low', label: 'Low' },
+		{ value: 'medium', label: 'Medium' },
+		{ value: 'high', label: 'High' },
+		{ value: 'xhigh', label: 'Extra high' },
+		{ value: 'max', label: 'Max' },
+	]),
+	testOption('background', 'Background', 'direct', [
+		{ value: 'auto', label: 'Auto · provider chooses' },
+		{ value: 'opaque', label: 'Opaque' },
+		{ value: 'transparent', label: 'Transparent (PNG or WebP)' },
+	]),
+];
+const OPENAI_IMAGE_CAPABILITIES = imageCapabilityContract(OPENAI_IMAGE_TEST_OPTIONS, { referenceImagesMax: OPENAI_IMAGE_REFERENCE_LIMIT, candidateCountMax: 1, cloudUpload: true, sizeConstraints: SUNBURST_IMAGE_SIZE_CONSTRAINTS });
 
 const XAI_VIDEO_TEST_OPTIONS = [
 	testOption('aspect_ratio', 'Aspect ratio', 'direct', [
@@ -1751,6 +1812,217 @@ function createXaiApiDriver(options = {}) {
 	};
 }
 
+function openAiImageBytesAreRecognized(bytes) {
+	if (!bytes || bytes.length < 12) return false;
+	if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return true;
+	if (bytes[0] === 0xff && bytes[1] === 0xd8) return true;
+	return bytes.slice(0, 4).toString('latin1') === 'RIFF' && bytes.slice(8, 12).toString('latin1') === 'WEBP';
+}
+
+function openAiImageReferenceParts(uris) {
+	return uris.map((uri) => {
+		const match = String(uri).match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/);
+		const mime = match ? match[1] : 'image/png';
+		return { mime, extension: mime === 'image/jpeg' ? 'jpg' : mime.slice(6), bytes: Buffer.from(match ? match[2] : '', 'base64') };
+	});
+}
+
+// Estimated from the official token prices. Unknown is never reported as zero.
+function openAiImageCostUsd(usage, referenceCount) {
+	if (!usage || typeof usage !== 'object') return null;
+	const input = Number(usage.input_tokens);
+	const output = Number(usage.output_tokens);
+	if (!Number.isFinite(input) || !Number.isFinite(output) || input < 0 || output < 0) return null;
+	const details = usage.input_tokens_details && typeof usage.input_tokens_details === 'object' ? usage.input_tokens_details : null;
+	let textTokens;
+	let imageTokens;
+	if (details && (Number.isFinite(Number(details.text_tokens)) || Number.isFinite(Number(details.image_tokens)))) {
+		textTokens = Math.max(0, Number(details.text_tokens) || 0);
+		imageTokens = Math.max(0, Number(details.image_tokens) || 0);
+		// Input tokens the breakdown does not account for are priced as text.
+		textTokens += Math.max(0, input - textTokens - imageTokens);
+	} else if (referenceCount === 0) {
+		textTokens = input;
+		imageTokens = 0;
+	} else {
+		return null;
+	}
+	const prices = OPENAI_SUNBURST_PRICE_USD_PER_MILLION_TOKENS;
+	const cost = (textTokens * prices.text_input + imageTokens * prices.image_input + output * prices.image_output) / 1000000;
+	return Math.round(cost * 1000000) / 1000000;
+}
+
+function openAiImageUsage(usage) {
+	if (!usage || typeof usage !== 'object') return null;
+	const normalized = {};
+	for (const key of ['input_tokens', 'output_tokens', 'total_tokens']) {
+		if (Number.isFinite(Number(usage[key])) && usage[key] !== null && usage[key] !== '') normalized[key] = Number(usage[key]);
+	}
+	const details = usage.input_tokens_details && typeof usage.input_tokens_details === 'object' ? usage.input_tokens_details : null;
+	if (details) {
+		const input = {};
+		for (const key of ['text_tokens', 'image_tokens']) {
+			if (Number.isFinite(Number(details[key])) && details[key] !== null && details[key] !== '') input[key] = Number(details[key]);
+		}
+		if (Object.keys(input).length) normalized.input_tokens_details = input;
+	}
+	return Object.keys(normalized).length ? normalized : null;
+}
+
+function createOpenAiApiDriver(options = {}) {
+	const imageTimeoutMs = Number(options.imageTimeoutMs || process.env.AI_MODEL_RELAY_OPENAI_IMAGE_TIMEOUT_MS || OPENAI_IMAGE_TIMEOUT_MS) || OPENAI_IMAGE_TIMEOUT_MS;
+	const fetchImpl = withFetchTimeout(options.fetch || globalThis.fetch, imageTimeoutMs);
+	const apiKey = String(options.apiKey || process.env.OPENAI_API_KEY || process.env.AI_MODEL_RELAY_OPENAI_API_KEY || '').trim();
+	const baseUrl = String(options.baseUrl || process.env.OPENAI_BASE_URL || process.env.AI_MODEL_RELAY_OPENAI_BASE_URL || 'https://api.openai.com/v1').trim().replace(/\/+$/, '');
+	const keyRequirement = 'OPENAI_API_KEY or AI_MODEL_RELAY_OPENAI_API_KEY';
+	const fail = (category, code, message, extra = {}) => ({ success: false, category, code, message, ...extra, details: { provider: 'openai-api', ...(extra.details || {}) } });
+	const invalid = (code, message) => fail('validation', code, message);
+	function requestId(response) {
+		const value = response && response.headers && typeof response.headers.get === 'function' ? response.headers.get('x-request-id') : '';
+		return value ? String(value).slice(0, 128) : undefined;
+	}
+	function httpFailure(response, parsed) {
+		const status = response.status;
+		const upstream = parsed && parsed.error && typeof parsed.error.message === 'string' ? parsed.error.message.slice(0, 2000) : '';
+		const message = redactProviderSecret(upstream || `OpenAI image request failed with HTTP ${status}.`, apiKey);
+		const category = status === 401 || status === 403 ? 'configuration' : (status === 400 || status === 413 ? 'validation' : (status === 429 ? 'rate_limit' : 'api'));
+		return fail(category, 'openai_image_failed', message, { retryable: status === 429 || status >= 500, details: { status, request_id: requestId(response) } });
+	}
+	return {
+		id: 'openai-api',
+		label: 'OpenAI API',
+		kind: 'api',
+		job_types: ['images'],
+		checkStatus: () => ({ success: !!apiKey, message: apiKey ? 'OpenAI API key is configured.' : 'OpenAI API key is not configured.', details: { provider: 'openai-api', configured: !!apiKey, base_url: baseUrl } }),
+		capabilities: () => ({
+			id: 'openai-api',
+			label: 'OpenAI API',
+			kind: 'api',
+			enabled: !!apiKey,
+			configured: !!apiKey,
+			ready: !!apiKey,
+			job_types: ['images'],
+			models: [OPENAI_SUNBURST_RELAY_MODEL, OPENAI_SUNBURST_26_RELAY_MODEL],
+			features: { images: true, image_edit: true, native_image_size: true },
+			requires: [keyRequirement],
+		}),
+		models: () => [
+			{ id: OPENAI_SUNBURST_RELAY_MODEL, type: 'image', backend: 'openai-api', job_types: ['images'], ready: !!apiKey, test_options: OPENAI_IMAGE_TEST_OPTIONS, image_capabilities: OPENAI_IMAGE_CAPABILITIES },
+			{ id: OPENAI_SUNBURST_26_RELAY_MODEL, type: 'image', backend: 'openai-api', job_types: ['images'], ready: !!apiKey, test_options: OPENAI_IMAGE_TEST_OPTIONS, image_capabilities: OPENAI_IMAGE_CAPABILITIES },
+		],
+		async images(payload = {}, session = {}) {
+			if (!apiKey) {
+				return fail('configuration', 'openai_api_key_missing', `OpenAI image generation requires ${keyRequirement}.`);
+			}
+			if (!fetchImpl) {
+				return fail('configuration', 'fetch_unavailable', 'This Node runtime does not provide fetch for API-backed drivers.');
+			}
+			const prompt = String(payload.prompt || '').trim();
+			if (!prompt) return invalid('openai_image_prompt_required', 'An image prompt is required.');
+			const isAuto = (value) => !value || /^auto$/i.test(value);
+			const sizeText = String(payload.size == null ? '' : payload.size).trim();
+			const size = isAuto(sizeText) ? '' : canonicalConstrainedImageSize(sizeText, SUNBURST_IMAGE_SIZE_CONSTRAINTS);
+			if (!isAuto(sizeText) && !size) return invalid('openai_image_size_invalid', 'The size must be WIDTHxHEIGHT with both edges a multiple of 16, a long edge up to 3840, an aspect ratio up to 3:1, and 655,360 to 8,294,400 pixels.');
+			const qualityText = String(payload.quality == null ? '' : payload.quality).trim().toLowerCase();
+			if (!isAuto(qualityText) && !OPENAI_IMAGE_QUALITIES.has(qualityText)) return invalid('openai_image_quality_invalid', 'The quality must be auto, low, medium, high, xhigh, or max.');
+			const backgroundText = String(payload.background == null ? '' : payload.background).trim().toLowerCase();
+			if (!isAuto(backgroundText) && !OPENAI_IMAGE_BACKGROUNDS.has(backgroundText)) return invalid('openai_image_background_invalid', 'The background must be auto, opaque, or transparent.');
+			const outputMime = normalizeImageOutputFormat(payload.output_format);
+			const outputFormat = OPENAI_IMAGE_FORMATS[outputMime];
+			if (!outputFormat) return invalid('openai_image_format_invalid', 'The output format must be PNG, JPEG, or WebP.');
+			if (backgroundText === 'transparent' && outputFormat === 'jpeg') return invalid('openai_image_background_invalid', 'Transparent backgrounds are only supported with PNG or WebP output.');
+			const requestedCount = payload.candidate_count !== undefined ? payload.candidate_count : payload.n;
+			if (requestedCount !== undefined && requestedCount !== null && requestedCount !== '' && Number(requestedCount) !== 1) return invalid('openai_image_count_invalid', 'OpenAI image generation returns exactly one image per request.');
+			const references = imageReferenceDataUris(payload, OPENAI_IMAGE_REFERENCE_LIMIT, {
+				invalid: 'OpenAI image references must be PNG, JPEG, or WebP data URLs or { b64_json, mime_type } objects smaller than 20 MB.',
+				tooMany: (limit) => `OpenAI image editing accepts at most ${limit} reference images.`,
+			});
+			if (references.error) return invalid('openai_image_reference_invalid', references.error);
+			const referenceParts = openAiImageReferenceParts(references.uris);
+			const edit = referenceParts.length > 0;
+			const requestedUpstreamModel = OPENAI_UPSTREAM_BY_RELAY_MODEL[String(payload.model || '').trim()] || OPENAI_SUNBURST_UPSTREAM_MODEL;
+			const fields = { model: requestedUpstreamModel, prompt, n: 1 };
+			if (size) fields.size = size;
+			if (!isAuto(qualityText)) fields.quality = qualityText;
+			if (!isAuto(backgroundText)) fields.background = backgroundText;
+			// `complexity` exists from gpt-image-2.6 on; omitted means the provider default (documented as high).
+			const complexityText = String(payload.complexity == null ? '' : payload.complexity).trim().toLowerCase();
+			if (!isAuto(complexityText) && !['low', 'medium', 'high'].includes(complexityText)) return invalid('openai_image_complexity_invalid', 'The complexity must be auto, low, medium, or high.');
+			if (!isAuto(complexityText) && requestedUpstreamModel !== OPENAI_SUNBURST_26_UPSTREAM_MODEL) return invalid('openai_image_complexity_invalid', 'The complexity option is only available for gpt-image-2.6-sunburst.');
+			if (!isAuto(complexityText)) fields.complexity = complexityText;
+			fields.output_format = outputFormat;
+			let request;
+			if (edit) {
+				if (typeof FormData === 'undefined' || typeof Blob === 'undefined') {
+					return fail('configuration', 'openai_image_runtime_unavailable', 'This Node runtime does not provide multipart upload support for OpenAI image edits.');
+				}
+				const form = new FormData();
+				for (const [key, value] of Object.entries(fields)) form.append(key, String(value));
+				referenceParts.forEach((part, index) => form.append('image[]', new Blob([part.bytes], { type: part.mime }), `reference-${index + 1}.${part.extension}`));
+				// The multipart boundary header is set by fetch; it must not be set here.
+				request = { method: 'POST', headers: { Authorization: `Bearer ${apiKey}` }, body: form };
+			} else {
+				request = { method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(fields) };
+			}
+			const imageRoute = edit ? 'edits' : 'generations';
+			if (typeof session.appendSessionOutput === 'function') session.appendSessionOutput('stdout', `Submitting OpenAI image ${imageRoute} request.\n`);
+			let response;
+			let text;
+			try {
+				const fetched = await fetchWithSession(fetchImpl, `${baseUrl}/images/${imageRoute}`, request, session);
+				if (fetched.error) return fetched.error;
+				response = fetched.response;
+				text = await readBoundedText(response, OPENAI_IMAGE_RESPONSE_MAX_BYTES);
+			} catch (error) {
+				if (session && session.signal && session.signal.aborted) return cancelledProviderResult();
+				if (error && (error.name === 'TimeoutError' || error.name === 'AbortError')) return fail('timeout', 'openai_image_timeout', 'OpenAI image request timed out; the request may still have been billed.', { retryable: false });
+				if (error && error.message === 'Provider download exceeds the maximum size.') return fail('api', 'openai_image_failed', 'OpenAI image response exceeded the maximum size.');
+				return fail('api', 'openai_image_request_failed', 'OpenAI image request could not be completed.', { retryable: true });
+			}
+			let parsed = null;
+			try { parsed = text ? JSON.parse(text) : null; } catch (parseError) {}
+			if (!response.ok) return httpFailure(response, parsed);
+			const items = parsed && Array.isArray(parsed.data) ? parsed.data : [];
+			const bytes = items.length === 1 && items[0] && items[0].b64_json ? decodeBoundedBase64(items[0].b64_json, OPENAI_IMAGE_MAX_DECODED_BYTES) : null;
+			if (!bytes || !openAiImageBytesAreRecognized(bytes)) {
+				return fail('api', 'openai_image_artifact_missing', 'OpenAI image generation did not return exactly one decodable image.', { details: { status: response.status, request_id: requestId(response) } });
+			}
+			const upstreamModel = parsed && typeof parsed.model === 'string' && parsed.model ? parsed.model : requestedUpstreamModel;
+			const usage = openAiImageUsage(parsed.usage);
+			const mimeType = mimeFromImageBytes(bytes);
+			const responseValue = (key) => (typeof parsed[key] === 'string' && parsed[key] ? parsed[key] : null);
+			return {
+				success: true,
+				response: {
+					data: [{ b64_json: bytes.toString('base64'), mime_type: mimeType }],
+					provider_details: {
+						provider: 'openai-api',
+						cloud: true,
+						raw_model: upstreamModel,
+						model: upstreamModel,
+						image_route: imageRoute,
+						reference_attachment_count: referenceParts.length,
+						requested_size: size || 'auto',
+						response_size: responseValue('size'),
+						requested_quality: isAuto(qualityText) ? 'auto' : qualityText,
+						response_quality: responseValue('quality'),
+						requested_output_format: outputFormat,
+						response_output_format: responseValue('output_format'),
+						requested_background: isAuto(backgroundText) ? 'auto' : backgroundText,
+						requested_complexity: isAuto(complexityText) ? 'auto' : complexityText,
+						response_complexity: responseValue('complexity'),
+						response_background: responseValue('background'),
+						image_bytes: bytes.length,
+						usage,
+						estimated_cost_usd: openAiImageCostUsd(usage, referenceParts.length),
+						request_id: requestId(response),
+					},
+				},
+			};
+		},
+	};
+}
+
 function createApiKeyChatDriver(options = {}) {
 	const fetchImpl = withFetchTimeout(options.fetch || globalThis.fetch, Number(options.fetchTimeoutMs || process.env.AI_MODEL_RELAY_PROVIDER_FETCH_TIMEOUT_MS || 60000));
 	const apiKey = options.apiKey || process.env.AI_MODEL_RELAY_CHAT_API_KEY || '';
@@ -2119,6 +2391,7 @@ function createBackendRegistry(options = {}) {
 		createLocalImageDriver(options.image || {}),
 		createMusicAnalysisDriver(options.musicAnalysis),
 		createXaiApiDriver({ fetchTimeoutMs, ...(options.xai || {}) }),
+		createOpenAiApiDriver(options.openai || {}),
 		createAnthropicApiDriver({ fetchTimeoutMs, ...(options.anthropic || {}) }),
 		createCliProcessDriver(configuredCliOptions(options.cli, 'cli-process')),
 		createApiKeyChatDriver({ fetchTimeoutMs, ...(options.apiKeyChat || {}) }),
@@ -2140,6 +2413,8 @@ function createBackendRegistry(options = {}) {
 		image: 'local-image',
 		'music-analysis': 'music-analysis',
 		xai: 'xai-api',
+		openai: 'openai-api',
+		'openai-api': 'openai-api',
 		anthropic: 'anthropic-api',
 		claude: 'anthropic-api',
 		'anthropic-api': 'anthropic-api',
@@ -2261,6 +2536,7 @@ module.exports = {
 	createLocalUpscaleDriver,
 	createLocalImageDriver,
 	createMusicAnalysisDriver,
+	createOpenAiApiDriver,
 	createXaiApiDriver,
 	GROK_MEDIA_TIMEOUT_MS,
 	providerFromPayload,

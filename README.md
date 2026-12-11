@@ -16,7 +16,7 @@ AI Model Relay is the layer in between:
 
 - **One contract for all providers.** Your app always sends the same job envelope to the same routes (`/v1/relay/jobs/chat`, `/images`, `/videos`, `/transcribe`, `/media/analyze`, ...) and always gets the same response shape back. Adding or switching a provider needs no code change in the app.
 - **Use the subscriptions you already pay for.** ChatGPT (through Codex CLI), Grok, Cursor, and Google Antigravity subscriptions come with command-line tools but no API that a web page can call. The Relay runs those CLIs on your machine, so a browser app can use them.
-- **Bring your own API keys.** Claude API (Anthropic), Grok / xAI API, and any OpenAI-compatible `/chat/completions` endpoint can be added with a key on the status page.
+- **Bring your own API keys.** Claude API (Anthropic), Grok / xAI API, OpenAI image generation (`gpt-image-2.5-sunburst`), and any OpenAI-compatible `/chat/completions` endpoint can be added with a key on the status page.
 - **Run models locally.** Speech recognition (Whisper, Qwen3 ASR), image generation (Qwen-Image, FLUX.2, NVIDIA Sana, Ideogram), CUDA upscaling, and music analysis run on your own hardware; that data never leaves the computer.
 - **Pick the default per job type.** The **Routing** card sets which model handles chat, images, videos, transcription, and analysis. A request can still name a provider or model explicitly.
 - **Predictable behavior.** The Relay never silently falls back to another provider. If the chosen one is not installed, not signed in, or cannot do the job, the request fails with a clear error naming it.
@@ -31,7 +31,7 @@ flowchart LR
     App["Web app in the browser<br/>(WordPress Gateway, BuchWerk, your app)"]
     Relay["AI Model Relay<br/>127.0.0.1:8765"]
     CLI["Subscription CLIs<br/>Codex · Grok · Cursor · Antigravity · any CLI"]
-    API["API-key providers<br/>Claude · xAI · OpenAI-compatible"]
+    API["API-key providers<br/>Claude · xAI · OpenAI Images · OpenAI-compatible chat"]
     Local["Local engines<br/>ASR · Image · Upscale · Music"]
 
     App -- "one job format<br/>(paired origin + token)" --> Relay
@@ -57,6 +57,7 @@ flowchart LR
 | **CLI Process** | Any command-line tool, prompt on stdin | ✓ | | | | |
 | **Claude API (Anthropic)** | API key | ✓ (with images) | | | | |
 | **Grok / xAI API** | API key | ✓ | ✓ Imagine | ✓ Imagine | | ✓ Speech-to-Text |
+| **OpenAI API** | API key (billed per image) | | ✓ gpt-image-2.5-sunburst, native size up to 3840 px | | | |
 | **API Key Chat** | Any OpenAI-compatible `/chat/completions` endpoint | ✓ | | | | |
 | **Local ASR** | Local Python: faster-whisper, Qwen3 ASR with word timestamps | | | | | ✓ |
 | **Local Image** | Local GPU: Qwen-Image, FLUX.2-dev, NVIDIA Sana, Ideogram 4.0 GGUF | | ✓ | | | |

@@ -190,6 +190,58 @@ try {
 	const keptGenerations = relaySettings.saveSettings({ defaults: { chat: 'model-relay:codex:auto' } });
 	assert.strictEqual(keptGenerations.codex_image_tool, 'generations');
 
+	const openAiEnvNames = ['OPENAI_API_KEY', 'AI_MODEL_RELAY_OPENAI_API_KEY', 'OPENAI_BASE_URL', 'AI_MODEL_RELAY_OPENAI_BASE_URL', 'AI_MODEL_RELAY_OPENAI_IMAGE_TIMEOUT_MS'];
+	const previousOpenAiEnv = {};
+	for (const name of openAiEnvNames) {
+		previousOpenAiEnv[name] = process.env[name];
+		delete process.env[name];
+	}
+	const stateBeforeOpenAi = state;
+	try {
+		state = {};
+		assert.deepStrictEqual(relaySettings.publicSettings().providers.openai, { api_key: { configured: false, suffix: '' }, base_url: '' });
+		assert.strictEqual(relaySettings.resolved().providers.openai.api_key, '');
+		assert.strictEqual(relaySettings.resolved().providers.openai.base_url, 'https://api.openai.com/v1');
+		assert.strictEqual(relaySettings.driverOptions().openai.imageTimeoutMs, 900000);
+		const openAiSecret = 'sk-openai-FULLKEYVALUE-7777';
+		relaySettings.saveSettings({ providers: { openai: { api_key: openAiSecret, base_url: ' https://openai.example.test/v1 ' } } });
+		assert.strictEqual(relaySettings.settings().providers.openai.api_key, openAiSecret);
+		const openAiPublic = relaySettings.publicSettings();
+		assert.deepStrictEqual(openAiPublic.providers.openai.api_key, { configured: true, suffix: '7777' });
+		assert.strictEqual(openAiPublic.providers.openai.base_url, 'https://openai.example.test/v1');
+		assert.ok(!JSON.stringify(openAiPublic).includes(openAiSecret), 'the full key is never published');
+		const openAiDriver = relaySettings.driverOptions().openai;
+		assert.strictEqual(openAiDriver.apiKey, openAiSecret);
+		assert.strictEqual(openAiDriver.baseUrl, 'https://openai.example.test/v1');
+		relaySettings.saveSettings({ providers: { openai: { api_key: '' } } });
+		assert.strictEqual(relaySettings.settings().providers.openai.api_key, openAiSecret, 'a blank key keeps the stored key');
+		relaySettings.saveSettings({ providers: { anthropic: { models: 'claude-opus-5-5' } } });
+		assert.strictEqual(relaySettings.settings().providers.openai.api_key, openAiSecret, 'unrelated provider saves keep the key');
+		relaySettings.saveSettings({ providers: { openai: { clear_api_key: true } } });
+		assert.strictEqual(relaySettings.settings().providers.openai.api_key, '');
+		assert.deepStrictEqual(relaySettings.publicSettings().providers.openai.api_key, { configured: false, suffix: '' });
+		process.env.AI_MODEL_RELAY_OPENAI_API_KEY = 'sk-openai-env-ALT-1111';
+		assert.strictEqual(relaySettings.resolved().providers.openai.api_key, 'sk-openai-env-ALT-1111');
+		process.env.OPENAI_API_KEY = 'sk-openai-env-MAIN-2222';
+		assert.strictEqual(relaySettings.resolved().providers.openai.api_key, 'sk-openai-env-MAIN-2222', 'OPENAI_API_KEY wins over the Relay-specific name');
+		assert.deepStrictEqual(relaySettings.publicSettings().providers.openai.api_key, { configured: false, suffix: '' }, 'environment keys are not reported as saved keys');
+		relaySettings.saveSettings({ providers: { openai: { base_url: '' } } });
+		process.env.OPENAI_BASE_URL = 'https://env.example.test/v1';
+		assert.strictEqual(relaySettings.driverOptions().openai.baseUrl, 'https://env.example.test/v1');
+		relaySettings.saveSettings({ providers: { openai: { api_key: openAiSecret } } });
+		assert.strictEqual(relaySettings.resolved().providers.openai.api_key, openAiSecret, 'a stored key wins over the environment');
+		process.env.AI_MODEL_RELAY_OPENAI_IMAGE_TIMEOUT_MS = '123000';
+		assert.strictEqual(relaySettings.driverOptions().openai.imageTimeoutMs, 123000);
+		relaySettings.saveSettings({ runtime: { timeouts: { openai_image_ms: '456000' } } });
+		assert.strictEqual(relaySettings.driverOptions().openai.imageTimeoutMs, 456000, 'a saved timeout wins over the environment');
+	} finally {
+		state = stateBeforeOpenAi;
+		for (const name of openAiEnvNames) {
+			if (previousOpenAiEnv[name] === undefined) delete process.env[name];
+			else process.env[name] = previousOpenAiEnv[name];
+		}
+	}
+
 	const anthropicEnvNames = ['ANTHROPIC_API_KEY', 'AI_MODEL_RELAY_ANTHROPIC_API_KEY', 'ANTHROPIC_ADMIN_KEY', 'AI_MODEL_RELAY_ANTHROPIC_ADMIN_KEY', 'ANTHROPIC_BASE_URL', 'AI_MODEL_RELAY_ANTHROPIC_BASE_URL', 'AI_MODEL_RELAY_ANTHROPIC_MODELS', 'AI_MODEL_RELAY_ANTHROPIC_CHAT_TIMEOUT_MS'];
 	const previousAnthropicEnv = {};
 	for (const name of anthropicEnvNames) {

@@ -715,7 +715,7 @@ function loadProviderTestApi(deps = {}) {
 	const attrs = () => Array.from(markup.matchAll(/data-provider-id="([^"]*)"/g)).map((match) => match[1]);
 
 	// One card per backend (in a stable order), plus a card for every provider that owns settings fields even when unreported.
-	assert.deepStrictEqual(attrs(), ['codex-cli', 'anthropic-api', 'xai-api', 'grok-cli', 'cursor-cli', 'antigravity-cli', 'api-key-chat', 'cli-process', 'local-asr', 'local-upscale', 'mystery'], 'spec order, synthetic cards for unreported settings providers, unknown backends last');
+	assert.deepStrictEqual(attrs(), ['codex-cli', 'anthropic-api', 'xai-api', 'openai-api', 'grok-cli', 'cursor-cli', 'antigravity-cli', 'api-key-chat', 'cli-process', 'local-asr', 'local-upscale', 'mystery'], 'spec order, synthetic cards for unreported settings providers, unknown backends last');
 	assert.ok(!attrs().includes('local-image') && !attrs().includes('music-analysis'), 'engines are listed only when reported');
 	const ids = Array.from(markup.matchAll(/ id="([^"]+)"/g)).map((match) => match[1]);
 	assert.strictEqual(new Set(ids).size, ids.length, 'element ids are unique');
@@ -727,7 +727,7 @@ function loadProviderTestApi(deps = {}) {
 	const cardMarkup = (id) => { const start = markup.indexOf('<article class="card provider-card" data-provider-id="' + id + '"'); assert.ok(start >= 0, id); const end = markup.indexOf('</article>', start); return markup.slice(start, end); };
 	const grok = cardMarkup('grok-cli');
 	assert.ok(grok.includes('<span class="pill warn"><span class="dot"></span><span>Not authenticated</span></span>') && grok.includes('data-provider-diag>Run grok login.</span>'));
-	assert.ok(/<button type="button" class="provider-card-toggle" data-provider-toggle aria-expanded="true" aria-controls="providerCardBody-3">/.test(grok) && grok.includes('id="providerCardBody-3" data-provider-body>'), 'a card that needs attention starts expanded, with aria-controls pointing at its body');
+	assert.ok(/<button type="button" class="provider-card-toggle" data-provider-toggle aria-expanded="true" aria-controls="providerCardBody-4">/.test(grok) && grok.includes('id="providerCardBody-4" data-provider-body>'), 'a card that needs attention starts expanded, with aria-controls pointing at its body');
 	const codex = cardMarkup('codex-cli');
 	assert.ok(/aria-expanded="false" aria-controls="providerCardBody-0"/.test(codex) && /id="providerCardBody-0" data-provider-body hidden>/.test(codex), 'a ready card starts collapsed');
 	assert.ok(cardMarkup('xai-api').includes('aria-expanded="false"') && cardMarkup('mystery').includes('aria-expanded="true"'), 'unknown/disabled collapse, error expands');
@@ -742,6 +742,12 @@ function loadProviderTestApi(deps = {}) {
 	assert.ok(claude.includes('data-claude-card-usage') && claude.includes('data-nav-hash="overview"'), 'compact usage summary links to the Overview panel');
 	assert.ok(cardMarkup('xai-api').includes('id="relayXaiApiKey"') && cardMarkup('xai-api').includes('id="relayXaiBaseUrl"') && cardMarkup('xai-api').includes('id="relayXaiModels"'));
 	assert.ok(!markup.includes('openai-videos') && !markup.includes('relayOpenai'), 'the removed OpenAI Videos provider has no card or fields');
+	const openAiCard = cardMarkup('openai-api');
+	assert.ok(openAiCard.includes('id="relayOpenAiApiKey"') && openAiCard.includes('id="relayOpenAiBaseUrl"') && openAiCard.includes('OPENAI_API_KEY'), 'the OpenAI Images API card has a key and base URL field');
+	assert.ok(openAiCard.includes('billed per use against your OpenAI account') && openAiCard.includes('uploaded to OpenAI'), 'the card states the per-image billing and the upload');
+	assert.ok(html.includes("{ key: 'openai_image_ms', label: 'OpenAI image timeout (ms)', placeholder: '900000' }"));
+	assert.ok(html.includes("openai: {") && html.includes("document.getElementById('relayOpenAiApiKey')") && html.includes("document.getElementById('relayOpenAiApiKeyClear')"), 'the settings payload carries the OpenAI provider');
+	assert.ok(html.includes('billed per image against your OpenAI account'), 'the image test card states the billing');
 	assert.ok(cardMarkup('api-key-chat').includes('id="relayApiKeyChatKey"') && cardMarkup('api-key-chat').includes('id="relayApiKeyChatProviderId"') && cardMarkup('api-key-chat').includes('id="relayApiKeyChatModel"') && cardMarkup('api-key-chat').includes('id="relayApiKeyChatBaseUrl"'));
 	assert.ok(cardMarkup('cli-process').includes('data-relay-cli-path="cli-process"') && cardMarkup('cli-process').includes('id="relayCliProcessArgs"'));
 	assert.ok(cardMarkup('grok-cli').includes('id="relayGrokImagineSkill"') && cardMarkup('grok-cli').includes('data-relay-cli-path="grok-cli"'));

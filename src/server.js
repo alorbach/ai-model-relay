@@ -831,6 +831,7 @@ function workflowForJob(jobType, provider) {
 		'xai-api:transcribe': 'xAI Speech-to-Text API',
 		'xai-api:images': 'xAI Imagine images',
 		'xai-api:videos': 'xAI Imagine video',
+		'openai-api:images': 'OpenAI Images API',
 		'api-key-chat:chat': 'Chat Completions API',
 	};
 	return workflows[key] || '';
@@ -1864,6 +1865,7 @@ function createServer(options = {}) {
 			cursor: { ...(driverOpts.cursor || {}), ...(options.cursor || {}) },
 			antigravity: { ...(driverOpts.antigravity || {}), ...(options.antigravity || {}) },
 			xai: { ...(driverOpts.xai || {}), ...(options.xai || {}) },
+			openai: { ...(driverOpts.openai || {}), ...(options.openai || {}) },
 			anthropic: { ...(driverOpts.anthropic || {}), ...(options.anthropic || {}) },
 			cli: { ...(driverOpts.cli || {}), ...(options.cli || {}) },
 			apiKeyChat: { ...(driverOpts.apiKeyChat || {}), ...(options.apiKeyChat || {}) },

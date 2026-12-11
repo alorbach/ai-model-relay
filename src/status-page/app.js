@@ -774,6 +774,11 @@
 						base_url: (document.getElementById('relayXaiBaseUrl') || {}).value || '',
 						models: (document.getElementById('relayXaiModels') || {}).value || '',
 					},
+					openai: {
+						api_key: (document.getElementById('relayOpenAiApiKey') || {}).value || '',
+						clear_api_key: !!(document.getElementById('relayOpenAiApiKeyClear') && document.getElementById('relayOpenAiApiKeyClear').checked),
+						base_url: (document.getElementById('relayOpenAiBaseUrl') || {}).value || '',
+					},
 					api_key_chat: {
 						api_key: (document.getElementById('relayApiKeyChatKey') || {}).value || '',
 						clear_api_key: !!(document.getElementById('relayApiKeyChatKeyClear') && document.getElementById('relayApiKeyChatKeyClear').checked),
@@ -864,6 +869,7 @@
 			});
 			const providers = preserved.providers || {};
 			const xai = providers.xai || {};
+			const openai = providers.openai || {};
 			const apiKeyChat = providers.api_key_chat || {};
 			const setValue = (id, value) => {
 				const el = document.getElementById(id);
@@ -887,6 +893,9 @@
 			setChecked('relayXaiApiKeyClear', xai.clear_api_key);
 			setValue('relayXaiBaseUrl', xai.base_url);
 			setValue('relayXaiModels', xai.models);
+			setValue('relayOpenAiApiKey', openai.api_key);
+			setChecked('relayOpenAiApiKeyClear', openai.clear_api_key);
+			setValue('relayOpenAiBaseUrl', openai.base_url);
 			setValue('relayApiKeyChatKey', apiKeyChat.api_key);
 			setChecked('relayApiKeyChatKeyClear', apiKeyChat.clear_api_key);
 			setValue('relayApiKeyChatBaseUrl', apiKeyChat.base_url);
@@ -2175,6 +2184,7 @@
 				'codex-cli': { label: 'Codex CLI', kind: 'cli', cliPath: { label: 'Codex CLI executable', placeholder: 'codex or C:\\Tools\\codex.exe' }, fields: ['codexImageTool'] },
 				'anthropic-api': { label: 'Claude API', kind: 'api', fields: ['anthropic'] },
 				'xai-api': { label: 'Grok / xAI API', kind: 'api', fields: ['xai'] },
+				'openai-api': { label: 'OpenAI API', kind: 'api', fields: ['openai'] },
 				'grok-cli': { label: 'Grok CLI', kind: 'cli', cliPath: { label: 'Grok CLI executable', placeholder: 'grok or C:\\Tools\\grok.exe' }, fields: ['grokImagineSkill'] },
 				'cursor-cli': { label: 'Cursor Agent', kind: 'cli', cliPath: { label: 'Cursor Agent executable', placeholder: 'cursor-agent or C:\\Tools\\cursor-agent.exe' }, fields: [] },
 				'antigravity-cli': { label: 'Antigravity CLI', kind: 'cli', cliPath: { label: 'Antigravity CLI executable', placeholder: 'agy or C:\\Tools\\agy.exe', hint: 'Windows auto-detects %LOCALAPPDATA%\\agy\\bin\\agy.exe; enter another path here to override it.' }, fields: ['antigravityStateDir'] },
@@ -2324,6 +2334,7 @@
 			const providers = settings.providers || {};
 			const anthropic = providers.anthropic || {};
 			const xai = providers.xai || {};
+			const openai = providers.openai || {};
 			const apiKeyChat = providers.api_key_chat || {};
 			const savedAt = anthropic.credit_balance_as_of && formatLocalDateTime(anthropic.credit_balance_as_of);
 			if (key === 'codexImageTool') return providerCodexImageToolField(settings);
@@ -2344,6 +2355,13 @@
 					providerSecretField('relayXaiApiKey', 'xAI API key', xai.api_key, 'XAI_API_KEY'),
 					providerInputField({ id: 'relayXaiBaseUrl', label: 'xAI base URL', value: xai.base_url, placeholder: 'https://api.x.ai/v1' }),
 					providerInputField({ id: 'relayXaiModels', label: 'xAI chat models', value: xai.models, placeholder: 'grok-4.6,grok-4.5,grok-4.3,latest', hint: 'Comma-separated native model IDs.' }),
+				].join('');
+			}
+			if (key === 'openai') {
+				return [
+					providerSecretField('relayOpenAiApiKey', 'OpenAI API key', openai.api_key, 'OPENAI_API_KEY'),
+					providerInputField({ id: 'relayOpenAiBaseUrl', label: 'OpenAI base URL', value: openai.base_url, placeholder: 'https://api.openai.com/v1' }),
+					'<small class="muted">Serves gpt-image-2.5-sunburst with a native pixel size, quality, and up to 16 reference images. Each image is billed per use against your OpenAI account, and the prompt and reference images are uploaded to OpenAI.</small>',
 				].join('');
 			}
 			if (key === 'apiKeyChat') {
@@ -2770,6 +2788,7 @@
 				{ key: 'cli_probe_ms', label: 'CLI probe timeout (ms)', placeholder: '10000' },
 				{ key: 'provider_fetch_ms', label: 'HTTP provider fetch timeout (ms, not Claude chat)', placeholder: '60000' },
 				{ key: 'anthropic_chat_ms', label: 'Claude API chat timeout (ms)', placeholder: '600000' },
+				{ key: 'openai_image_ms', label: 'OpenAI image timeout (ms)', placeholder: '900000' },
 				{ key: 'xai_poll_timeout_ms', label: 'xAI video poll timeout (ms)', placeholder: '600000' },
 				{ key: 'xai_poll_interval_ms', label: 'xAI video poll interval (ms)', placeholder: '3000' },
 			];
@@ -2998,6 +3017,7 @@
                                         providerTestControls(model, jobType) +
                                         (isMediaAnalysis && model.backend === 'antigravity-cli' ? '<small class="muted">The selected video is sent to your authenticated Antigravity CLI; it is not a local-only analysis path.</small>' : '') +
                                         ((jobType === 'images' || jobType === 'videos') && model.backend === 'xai-api' ? '<small class="muted">This request is sent to the xAI Imagine API; usage charges may apply.</small>' : '') +
+                                        (jobType === 'images' && model.backend === 'openai-api' ? '<small class="muted">This request is sent to the OpenAI Images API and billed per image against your OpenAI account.</small>' : '') +
 					'<button type="button" data-provider-test="' + jobType + '" data-model="' + escapeHtml(model.id) + '">Run ' + testLabel + ' test</button>' +
                                         '<div class="provider-test-status"><small class="muted" data-test-message>Ready to test ' + escapeHtml(model.id) + '.</small><small class="provider-test-progress" data-test-progress aria-live="polite">Idle</small></div>' +
                                         '<div class="provider-test-activity" data-test-progress-bar role="progressbar" aria-label="Provider test activity" aria-valuetext="Idle" hidden><span></span></div>' +

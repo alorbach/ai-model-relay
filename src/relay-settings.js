@@ -34,6 +34,7 @@ const TIMEOUT_SPECS = {
 	cli_probe_ms: { env: 'AI_MODEL_RELAY_CLI_PROBE_TIMEOUT_MS', fallback: 10000 },
 	provider_fetch_ms: { env: 'AI_MODEL_RELAY_PROVIDER_FETCH_TIMEOUT_MS', fallback: 60000 },
 	anthropic_chat_ms: { env: 'AI_MODEL_RELAY_ANTHROPIC_CHAT_TIMEOUT_MS', fallback: 600000 },
+	openai_image_ms: { env: 'AI_MODEL_RELAY_OPENAI_IMAGE_TIMEOUT_MS', fallback: 900000 },
 	xai_poll_timeout_ms: { env: 'ALORBACH_VIDEO_POLL_TIMEOUT_MS', fallback: 600000 },
 	xai_poll_interval_ms: { env: 'ALORBACH_VIDEO_POLL_INTERVAL_MS', fallback: 3000 },
 };
@@ -290,6 +291,8 @@ function normalizeProviders(value = {}, previous = {}) {
 	const prior = previous && typeof previous === 'object' ? previous : {};
 	const xai = source.xai && typeof source.xai === 'object' ? source.xai : {};
 	const priorXai = prior.xai && typeof prior.xai === 'object' ? prior.xai : {};
+	const openai = source.openai && typeof source.openai === 'object' ? source.openai : {};
+	const priorOpenai = prior.openai && typeof prior.openai === 'object' ? prior.openai : {};
 	const apiKeyChat = source.api_key_chat && typeof source.api_key_chat === 'object' ? source.api_key_chat : {};
 	const priorApiKeyChat = prior.api_key_chat && typeof prior.api_key_chat === 'object' ? prior.api_key_chat : {};
 	const cliProcess = source.cli_process && typeof source.cli_process === 'object' ? source.cli_process : {};
@@ -306,6 +309,10 @@ function normalizeProviders(value = {}, previous = {}) {
 			api_key: nextSecret(xai, priorXai),
 			base_url: optionalString(xai.base_url, priorXai.base_url),
 			models: optionalString(xai.models, priorXai.models),
+		},
+		openai: {
+			api_key: nextSecret(openai, priorOpenai),
+			base_url: optionalString(openai.base_url, priorOpenai.base_url),
 		},
 		api_key_chat: {
 			api_key: nextSecret(apiKeyChat, priorApiKeyChat),
@@ -375,6 +382,10 @@ function publicProviders(providers) {
 			api_key: maskSecret(source.xai && source.xai.api_key),
 			base_url: source.xai && source.xai.base_url || '',
 			models: source.xai && source.xai.models || '',
+		},
+		openai: {
+			api_key: maskSecret(source.openai && source.openai.api_key),
+			base_url: source.openai && source.openai.base_url || '',
 		},
 		api_key_chat: {
 			api_key: maskSecret(source.api_key_chat && source.api_key_chat.api_key),
@@ -477,6 +488,10 @@ function resolved() {
 				base_url: resolvedString(stored.providers.xai.base_url, ['XAI_BASE_URL', 'AI_MODEL_RELAY_XAI_BASE_URL'], 'https://api.x.ai/v1'),
 				models: resolvedString(stored.providers.xai.models, ['AI_MODEL_RELAY_XAI_MODELS']),
 			},
+			openai: {
+				api_key: resolvedString(stored.providers.openai.api_key, ['OPENAI_API_KEY', 'AI_MODEL_RELAY_OPENAI_API_KEY']),
+				base_url: resolvedString(stored.providers.openai.base_url, ['OPENAI_BASE_URL', 'AI_MODEL_RELAY_OPENAI_BASE_URL'], 'https://api.openai.com/v1'),
+			},
 			api_key_chat: {
 				api_key: resolvedString(stored.providers.api_key_chat.api_key, ['AI_MODEL_RELAY_CHAT_API_KEY']),
 				base_url: resolvedString(stored.providers.api_key_chat.base_url, ['AI_MODEL_RELAY_CHAT_BASE_URL']),
@@ -526,6 +541,11 @@ function driverOptions() {
 			pollTimeoutMs: timeouts.xai_poll_timeout_ms,
 			pollIntervalMs: timeouts.xai_poll_interval_ms,
 			fetchTimeoutMs: timeouts.provider_fetch_ms,
+		},
+		openai: {
+			apiKey: values.providers.openai.api_key,
+			baseUrl: values.providers.openai.base_url,
+			imageTimeoutMs: timeouts.openai_image_ms,
 		},
 		anthropic: {
 			apiKey: values.providers.anthropic.api_key,

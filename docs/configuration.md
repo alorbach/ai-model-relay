@@ -55,6 +55,9 @@ The listen port and the state directory are read only when the process starts an
 | `XAI_BASE_URL`, `AI_MODEL_RELAY_XAI_BASE_URL` | xAI-compatible base URL. | `https://api.x.ai/v1` |
 | `AI_MODEL_RELAY_XAI_MODEL` | Default Grok chat model. | `grok-4.6` |
 | `AI_MODEL_RELAY_XAI_MODELS` | Comma-separated Grok chat models exposed as `model-relay:xai:*`. | `grok-4.6,grok-4.5,grok-4.3,latest` |
+| `OPENAI_API_KEY`, `AI_MODEL_RELAY_OPENAI_API_KEY` | Enables the OpenAI Images API driver (`model-relay:openai:gpt-image-2.5-sunburst`) with native pixel size, quality, and reference images. Billed per image against the OpenAI account; prompt and references are uploaded to OpenAI. Also settable as `providers.openai.api_key` on the status page. | not set |
+| `OPENAI_BASE_URL`, `AI_MODEL_RELAY_OPENAI_BASE_URL` | OpenAI-compatible base URL for the Images API driver (`providers.openai.base_url`). | `https://api.openai.com/v1` |
+| `AI_MODEL_RELAY_OPENAI_IMAGE_TIMEOUT_MS` | OpenAI image request timeout (`runtime.timeouts.openai_image_ms`); max quality at large sizes takes minutes. | `900000` |
 | `AI_MODEL_RELAY_CHAT_API_KEY`, `AI_MODEL_RELAY_CHAT_BASE_URL`, `AI_MODEL_RELAY_CHAT_MODEL` | **API Key Chat**: any OpenAI-compatible `/chat/completions` endpoint. | not set |
 | `AI_MODEL_RELAY_CHAT_PROVIDER_ID` | Provider label reported for API Key Chat. | `api-key-chat` |
 | `ALORBACH_VIDEO_POLL_TIMEOUT_MS`, `ALORBACH_VIDEO_POLL_INTERVAL_MS` | xAI Imagine video polling. | `600000`, `3000` |
