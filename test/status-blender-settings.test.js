@@ -17,6 +17,20 @@ const lastRelaySettingsPayload = { settings: { blender_bounds: BLENDER_BOUNDS } 
 const validate = new Function('lastRelaySettingsPayload', extract('relayFieldProblems') + '\nreturn relayFieldProblems;')(lastRelaySettingsPayload);
 const limits = Object.fromEntries(Object.entries(BLENDER_PROFILES.balanced.limits).map(([key, value]) => [key, String(value)]));
 const errors = (value) => validate({ blender: { profile: 'custom', limits: value } }, 'runtime').errors;
+const performancePresets = {
+	quiet: { limits: { cpu_threads: 1, cpu_limit: 1, gpu_frame_pause_ms: 500 } },
+	balanced: { limits: { cpu_threads: 2, cpu_limit: 2, gpu_frame_pause_ms: 100 } },
+	fast: { limits: { cpu_threads: 4, cpu_limit: 4, gpu_frame_pause_ms: 0 } },
+	maximum: { limits: { cpu_threads: 8, cpu_limit: 8, gpu_frame_pause_ms: 0 } },
+};
+const selection = new Function(extract('blenderPerformanceSelection') + '\nreturn blenderPerformanceSelection;')();
+assert.strictEqual(selection({ ...performancePresets.fast.limits, max_frames: 500 }, performancePresets), 'fast');
+assert.strictEqual(selection({ ...performancePresets.fast.limits, cpu_limit: '' }, performancePresets), 'custom');
+assert.strictEqual(selection({ ...performancePresets.fast.limits, cpu_threads: 3 }, performancePresets), 'custom');
+const speedMarkup = new Function('blenderPerformanceSelection', 'optionAttr', extract('blenderPerformanceMarkup') + '\nreturn blenderPerformanceMarkup;')(selection, (a, b) => a === b ? ' selected' : '');
+assert.match(speedMarkup({ limits: performancePresets.maximum.limits }, performancePresets), /value="maximum" selected/);
+assert.match(speedMarkup({ limits: {} }, performancePresets), /value="custom" disabled selected/);
+assert.match(speedMarkup({ limits: {} }, performancePresets), /quality settings such as samples and resolution are unchanged/);
 assert.deepStrictEqual(errors(limits), {});
 assert.ok(errors({ ...limits, cpu_limit: '0.3' })['blender:cpu_limit']);
 assert.ok(errors({ ...limits, max_frames: '3601' })['blender:max_frames']);
@@ -75,6 +89,23 @@ assert.ok(storageErrors({ max_total_bytes: 1024 ** 3, retention_ms: 721 * 360000
 	restore('runtime', { blender: { limits: { max_frames: '250', max_input_bytes: String(256 * 1048576) } } });
 	assert.strictEqual(frames.value, 250);
 	assert.strictEqual(scene.value, 256);
+}
+
+// Speed presets change only performance fields and manual edits update the selection.
+{
+	const values = { cpu_threads: '2', cpu_limit: '2', gpu_frame_pause_ms: '100', max_input_bytes: '2048', max_frames: '600' };
+	const inputs = Object.keys(values).map((key) => ({ value: values[key], getAttribute: (name) => name === 'data-blender-limit' ? key : null }));
+	const speed = { id: 'blenderPerformance', value: 'maximum', getAttribute: () => null };
+	const profile = { value: 'balanced' };
+	const document = { getElementById: (id) => id === 'blenderProfile' ? profile : id === 'blenderPerformance' ? speed : null };
+	const fields = { relayRuntimeSettings: { querySelectorAll: () => inputs }, relayRuntimeMessage: {} };
+	const onEdit = new Function('document', 'fields', 'lastRelaySettingsPayload', 'blenderPerformanceSelection', 'validateRelaySection', 'setSaveBarText', 'updateSettingsDirtyState', extract('onRelaySettingsEdited') + '\nreturn onRelaySettingsEdited;')(document, fields, { settings: { blender_performance_presets: performancePresets } }, selection, () => ({ errors: {} }), () => {}, () => {});
+	onEdit({ target: speed }, 'runtime', 'change');
+	assert.deepStrictEqual(inputs.map((input) => input.value), [8, 8, 0, '2048', '600']);
+	assert.strictEqual(profile.value, 'custom');
+	inputs[0].value = '3';
+	onEdit({ target: inputs[0] }, 'runtime', 'input');
+	assert.strictEqual(speed.value, 'custom');
 }
 
 // Switching from an invalid custom value to a preset clears field errors and the save-bar message.

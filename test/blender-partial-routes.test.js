@@ -105,6 +105,7 @@ async function scenario(mode, format = 'png_zip') {
     if (['timeout', 'download-fault'].includes(mode) && format === 'png_zip') {
       assert.strictEqual(job.status, 'failed'); assert.strictEqual(job.code, 'blender_timeout');
       assert.strictEqual(job.partial, true); assert.strictEqual(job.frame_count, 1); assert.strictEqual(job.expected_frame_count, 2);
+      assert.strictEqual(job.worker_backend, 'cuda');
       assert.strictEqual(job.termination_confirmed, true); assert.strictEqual(job.artifacts.length, 1);
       const replay = await call(prefix, 'POST', { request_id: mode, payload });
       assert.strictEqual(replay.body.job.id, job.id); assert.strictEqual(replay.body.job.partial, true);
@@ -203,6 +204,7 @@ async function scenario(mode, format = 'png_zip') {
       }
     } else {
       assert.notStrictEqual(job.partial, true, `${mode}/${format}`); assert.deepStrictEqual(job.artifacts, []);
+      assert.strictEqual(job.worker_backend, undefined, `${mode}/${format}`);
       if (mode === 'unconfirmed') { assert.strictEqual(job.status, 'quarantined'); assert.strictEqual(job.termination_confirmed, false); }
       else assert(['failed', 'cancelled'].includes(job.status), JSON.stringify(job));
       if (mode === 'quota') assert.strictEqual(job.code, 'blender_output_limit');

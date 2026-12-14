@@ -2,11 +2,28 @@
 const assert = require('assert');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
+const { readFileSync } = require('fs');
 const { Readable, PassThrough } = require('stream');
 const { createBlenderSandbox } = require('../src/render-blender-sandbox');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 (async () => {
-  for (const mode of ['cancel', 'timeout', 'unconfirmed', 'success']) {
+  const cudaImage = 'sha256:' + 'a'.repeat(64), optixImage = 'sha256:' + 'b'.repeat(64);
+  const workerDigest = crypto.createHash('sha256').update(readFileSync(require.resolve('../sandbox/blender/stream-bootstrap.py'))).digest('hex');
+  const workerPreflight = `printf '%s\\n' '${workerDigest}  /opt/relay/stream-bootstrap.py' | /usr/bin/sha256sum --check --status - || exit 1; `;
+  const settingsFor = backend => ({ upload_id: crypto.randomUUID(), input_type: 'python', frame_start: 10, frame_end: 13, frame_step: 2, width: 1080, height: 1920, backend });
+  for (const options of [{}, { optixImageId: optixImage }, { optixVerified: true }, { optixImageId: 'candidate:latest', optixVerified: true }, { optixImageId: optixImage, optixVerified: 'true' }]) {
+    let spawned = false;
+    const runner = createBlenderSandbox({ labTrustedPythonOnly: true, dockerExecutable: process.execPath, imageId: cudaImage, spawn: () => { spawned = true; throw new Error('Backend would have run'); }, ...options });
+    const input = Readable.from(['pass']), output = new PassThrough();
+    assert.strictEqual(runner.availability().optix, 'unavailable');
+    assert.strictEqual((await runner.runStream(settingsFor('optix'), {}, input, output)).code, 'blender_optix_unavailable');
+    assert.strictEqual(spawned, false);
+    input.destroy(); output.destroy();
+  }
+  for (const mode of ['cancel', 'timeout', 'unconfirmed', 'success', 'optix-success', 'optix-unverified-worker', 'optix-missing-marker', 'optix-timeout', 'optix-confirmed-timeout']) {
+    const optix = mode.startsWith('optix-');
+    const complete = ['success', 'optix-success', 'optix-missing-marker'].includes(mode);
+    const success = ['success', 'optix-success'].includes(mode);
     const controller = new AbortController();
     const progress = [];
     let started = false, removed = false, removalPending = false;
@@ -18,10 +35,25 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       child.kill = () => { child.stdout.destroy(); child.stdin.destroy(); return true; }; // Simulate a CLI which never closes after kill.
       setImmediate(() => {
         const finish = bytes => { child.stdout.end(bytes); child.emit('close', 0); };
-        if (args[1] === 'create') finish('a'.repeat(64));
+        if (args[1] === 'create') {
+          assert.strictEqual(args[args.indexOf('--entrypoint') + 2], optix ? optixImage : cudaImage);
+          const command = args.at(-1);
+          assert.ok(command.startsWith(optix ? workerPreflight + 'exec 3>&1; ' : 'exec 3>&1; '), command);
+          const settingsArg = args.find(arg => arg.startsWith('RELAY_STREAM_SETTINGS='));
+          assert.strictEqual(JSON.parse(settingsArg.slice('RELAY_STREAM_SETTINGS='.length)).backend, optix ? 'optix' : 'cuda');
+          finish('a'.repeat(64));
+        }
         else if (args[1] === 'start') {
           started = true;
-          if (mode === 'success') {
+          if (mode === 'optix-unverified-worker') {
+            child.stdout.end(); child.emit('close', 1);
+            return;
+          }
+          if (['optix-success', 'optix-confirmed-timeout'].includes(mode)) {
+            child.stderr.write('relay-blender-render-v1 backend op');
+            child.stderr.write('tix\r\n');
+          }
+          if (complete) {
             child.stderr.write('Blender log: relay-blender-render-v1 start\nrelay-blender-render-v1 frame 1 5 5\nrelay-blender-re');
             child.stderr.write('nder-v1 start\r\nrelay-blender-render-v1 frame 2 6 6\n');
             child.stderr.write('x'.repeat(65) + 'relay-blender-render-v1 frame 1 5 5\n');
@@ -38,9 +70,10 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       });
       return child;
     };
-    const runner = createBlenderSandbox({ labTrustedPythonOnly: true, dockerExecutable: process.execPath, imageId: 'sha256:' + 'a'.repeat(64), streamTimeoutMs: mode === 'cancel' ? 500 : 30, spawn });
+    const runner = createBlenderSandbox({ labTrustedPythonOnly: true, dockerExecutable: process.execPath, imageId: cudaImage, optixImageId: optixImage, optixVerified: true, streamTimeoutMs: complete || mode === 'cancel' ? 500 : 30, spawn });
+    assert.strictEqual(runner.availability().optix, 'operator_verified');
     const output = new PassThrough(); output.on('data', () => {}); output.on('error', () => {});
-    const settings = { upload_id: crypto.randomUUID(), input_type: 'python', frame_start: 10, frame_end: 13, frame_step: 2, width: 1080, height: 1920 };
+    const settings = settingsFor(optix ? 'optix' : undefined);
     let settled = false;
     const pending = runner.runStream(settings, { signal: controller.signal }, Readable.from([Buffer.alloc(8), Buffer.from('pass')]), output,
       mode === 'timeout' ? { timeout_ms: 1800000 } : {}, (frames, stats) => progress.push({ frames, ...stats })).then(result => { settled = true; return result; });
@@ -49,10 +82,10 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     while (!removalPending) await wait(1);
     assert.strictEqual(settled, false, 'Runner must hold its GPU reservation during daemon removal');
     const result = await pending;
-    assert.strictEqual(result.success, mode === 'success', mode);
+    assert.strictEqual(result.success, success, mode);
     assert.strictEqual(result.termination_confirmed, mode !== 'unconfirmed', mode);
     assert.strictEqual(removed, mode !== 'unconfirmed');
-    if (mode === 'success') {
+    if (success) {
       const { started_at } = progress[0];
       assert.strictEqual(new Date(started_at).toISOString(), started_at);
       assert.deepStrictEqual(progress, [
@@ -63,8 +96,18 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     }
     if (mode === 'cancel') assert.strictEqual(result.code, 'blender_cancelled');
     if (mode === 'timeout') assert.strictEqual(result.code, 'blender_timeout');
+    if (mode === 'optix-unverified-worker') {
+      assert.strictEqual(result.code, 'blender_render_failed');
+      assert.deepStrictEqual(progress, []);
+    }
+    if (mode === 'optix-confirmed-timeout') assert.strictEqual(result.code, 'blender_timeout');
+    if (['optix-missing-marker', 'optix-timeout'].includes(mode)) {
+      assert.strictEqual(result.code, 'blender_optix_unconfirmed');
+      assert.deepStrictEqual(progress, []);
+    }
     if (mode === 'unconfirmed') {
       assert.strictEqual(runner.availability().quarantined, true);
+      assert.strictEqual(runner.availability().optix, 'unavailable');
       assert.strictEqual((await runner.runStream(settings, {}, Readable.from(['pass']), new PassThrough())).termination_confirmed, false);
     }
     output.destroy();
@@ -115,5 +158,5 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const result = await runner.verifyVideo({ frame_start: 1, frame_end: 1, frame_step: 1, width: 64, height: 64, fps: 30 }, Readable.from(['mock video']));
     assert.strictEqual(verifierCreated, true); assert.strictEqual(result.success, true); assert.strictEqual(result.termination_confirmed, true);
   }
-  console.log('Streaming sandbox cancellation/timeout, nonclosing attach CLI, daemon-removal barrier, success and quarantine passed.');
+  console.log('Streaming sandbox OptiX worker preflight, cancellation, timeout, daemon removal, success and quarantine passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

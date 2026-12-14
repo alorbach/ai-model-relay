@@ -49,10 +49,7 @@ This path does not guarantee every third-party add-on's custom references are
 discoverable. Add-ons are not installed from the project. The existing local
 operator opt-in and shared-GPU resource caveat still apply.
 
-CUDA remains the only accepted backend. OptiX requires suitable GPU/driver/image
-support and a separately validated device path; Eevee requires a validated
-headless graphics context and graphics-driver path. Neither is enabled or
-advertised as operational by this change. No CPU/backend fallback is introduced.
+CUDA is the default. See [optional OptiX](render-blender-sandbox.md#optional-optix-for-uploaded-scenes) for verified installations. Eevee remains unavailable. There is no automatic CPU or backend fallback.
 
 Run `node test/blender-project-archive.test.js` for request validation and Python
 archive adversarial tests. These tests do not prove a GPU render or verify a

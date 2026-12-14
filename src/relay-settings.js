@@ -64,6 +64,14 @@ const BLENDER_PROFILES = {
 	balanced: { label: 'Ausgewogen', limits: { timeout_ms: 1800000, max_frames: 300, cpu_threads: 2, cpu_limit: 2, cpu_shares: 128, nice: 10, gpu_frame_pause_ms: 100 } },
 	large: { label: 'Lange Laufzeit', limits: { timeout_ms: 86400000, max_frames: 300, cpu_threads: 2, cpu_limit: 2, cpu_shares: 128, nice: 10, gpu_frame_pause_ms: 100 } },
 };
+// Speed presets are independent of the existing resource profiles and change only
+// these three limits; in particular, CPU scheduling priority remains unchanged.
+const BLENDER_PERFORMANCE_PRESETS = {
+	quiet: { label: 'Quiet', limits: { cpu_threads: 1, cpu_limit: 1, gpu_frame_pause_ms: 500 } },
+	balanced: { label: 'Balanced', limits: { cpu_threads: 2, cpu_limit: 2, gpu_frame_pause_ms: 100 } },
+	fast: { label: 'Fast', limits: { cpu_threads: 4, cpu_limit: 4, gpu_frame_pause_ms: 0 } },
+	maximum: { label: 'Maximum', limits: { cpu_threads: 8, cpu_limit: 8, gpu_frame_pause_ms: 0 } },
+};
 for (const profile of Object.values(BLENDER_PROFILES)) Object.assign(profile.limits, {
 	max_input_bytes: 256 * 1024 ** 2, max_output_bytes: 3 * 1024 ** 3, memory_bytes: 5 * 1024 ** 3,
 });
@@ -416,6 +424,7 @@ function publicSettings() {
 		blender_effective: blenderEffectiveTimeout(stored.blender.limits.timeout_ms,
 			process.env.AI_MODEL_RELAY_BLENDER_STREAM_TIMEOUT_MS === undefined ? undefined : Number(process.env.AI_MODEL_RELAY_BLENDER_STREAM_TIMEOUT_MS)),
 		blender_profiles: JSON.parse(JSON.stringify(BLENDER_PROFILES)),
+		blender_performance_presets: JSON.parse(JSON.stringify(BLENDER_PERFORMANCE_PRESETS)),
 		blender_bounds: JSON.parse(JSON.stringify(BLENDER_BOUNDS)),
 		blender_storage_bounds: JSON.parse(JSON.stringify(BLENDER_STORAGE_BOUNDS)),
 		blender_technical_limits: { ...BLENDER_TECHNICAL_LIMITS },
@@ -617,6 +626,7 @@ module.exports = {
 	BLENDER_STORAGE_DEFAULTS,
 	BLENDER_STORAGE_BOUNDS,
 	BLENDER_PROFILES,
+	BLENDER_PERFORMANCE_PRESETS,
 	BLENDER_TECHNICAL_LIMITS,
 	normalizeBlender,
 	blenderEffectiveTimeout,

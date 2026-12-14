@@ -21,6 +21,7 @@ function blenderConfigFromEnv(env = process.env) {
   return { enabled: env.AI_MODEL_RELAY_BLENDER_SANDBOX_ENABLED === '1',
     labTrustedPythonOnly: env.AI_MODEL_RELAY_BLENDER_ALLOW_PYTHON === '1',
     dockerExecutable: env.AI_MODEL_RELAY_BLENDER_DOCKER || '', imageId: env.AI_MODEL_RELAY_BLENDER_IMAGE || '',
+    optixImageId: env.AI_MODEL_RELAY_BLENDER_OPTIX_IMAGE || '', optixVerified: env.AI_MODEL_RELAY_BLENDER_OPTIX_VERIFIED === '1',
     timeoutMs: env.AI_MODEL_RELAY_BLENDER_TIMEOUT_MS === undefined ? 60000 : Number(env.AI_MODEL_RELAY_BLENDER_TIMEOUT_MS),
     streamTimeoutMs: env.AI_MODEL_RELAY_BLENDER_STREAM_TIMEOUT_MS === undefined ? undefined : Number(env.AI_MODEL_RELAY_BLENDER_STREAM_TIMEOUT_MS),
     artifactRoot: env.AI_MODEL_RELAY_BLENDER_ARTIFACT_ROOT,
@@ -68,7 +69,7 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
   function artifactStore() {
     if (closing) throw new Error('Artifact storage unavailable during shutdown');
     if (!config.artifactRoot || config.artifactPrivateRootConfirmed !== true) throw new Error('Private artifact root required');
-    if (!artifactStorePromise) artifactStorePromise = RenderArtifactStore.open({ root: config.artifactRoot, privateRootConfirmed: true, storageBudget, getTtlMs: () => currentSettings().storage.retention_ms, maxTotalBytes: relaySettings.BLENDER_TECHNICAL_LIMITS.artifact_store_max_total_bytes, maxOwnerBytes: relaySettings.BLENDER_TECHNICAL_LIMITS.artifact_store_max_owner_bytes, maxWorkspaceBytes: 40 * 1024 ** 3 + MAX_BODY, artifactTtlMs: TTL, workspaceTtlMs: TTL }).then(store => {
+    if (!artifactStorePromise) artifactStorePromise = RenderArtifactStore.open({ root: config.artifactRoot, privateRootConfirmed: true, storageBudget, getTtlMs: () => currentSettings().storage.retention_ms, maxTotalBytes: relaySettings.BLENDER_TECHNICAL_LIMITS.artifact_store_max_total_bytes, maxOwnerBytes: relaySettings.BLENDER_TECHNICAL_LIMITS.artifact_store_max_owner_bytes, maxWorkspaceBytes: 40 * 1024 ** 3 + MAX_BODY, maxWorkspaces: 512, maxOwnerWorkspaces: 128, artifactTtlMs: TTL, workspaceTtlMs: TTL }).then(store => {
       if (closing) return store;
       cleanupTimer = setInterval(() => {
         if (closing || cleanupPending) return;
@@ -94,6 +95,9 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
       ...(job.code ? { code: job.code } : {}),
       ...(job.terminationConfirmed !== undefined ? { termination_confirmed: job.terminationConfirmed } : {}),
       ...(job.limits ? { limits: job.limits } : {}),
+      ...(job.requestedBackend ? { requested_backend: job.requestedBackend } : {}),
+      // The worker configuration is independent of how a trusted Python scene produced its output.
+      ...(job.requestedBackend && job.artifact && (job.status === 'completed' || job.partial) ? { worker_backend: job.requestedBackend } : {}),
       ...(job.progress ? { progress: { ...job.progress } } : {}),
       ...(job.renderStats ? { render_stats: { ...job.renderStats } } : {}),
       ...(job.partial === true ? { partial: true, frame_count: job.frameCount, expected_frame_count: job.expectedFrameCount } : {}),
@@ -199,6 +203,7 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
       if (payload?.upload_id !== undefined) {
         const normalized = validateStreamSettings(payload, { max_frames: relaySettings.BLENDER_TECHNICAL_LIMITS.max_frames });
         if (!normalized) throw new Error('invalid');
+        if (normalized.backend === 'optix' && sandbox.availability().optix === 'unavailable') { fail(503, 'blender_optix_unavailable'); return true; }
         if (!uploads?.pin || !config.artifactRoot || config.artifactPrivateRootConfirmed !== true) { fail(503, 'blender_stream_storage_unavailable'); return true; }
         const hash = crypto.createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
         const key = `${ownerKey}\n${body.request_id}`;
@@ -221,7 +226,7 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
         let preparationDone;
         const totalFrames = Math.floor((normalized.frame_end - normalized.frame_start) / normalized.frame_step) + 1;
         const pngOnly = normalized.output_format === 'png_zip';
-        const job = { id, ownerKey, ownerHash, key, hash, limits, retentionMs, requestId: body.request_id, status: 'preparing', progress: { frames_rendered: pngOnly ? 0 : null, total_frames: totalFrames, percent: pngOnly ? 0 : null }, prepared: new Promise(resolve => { preparationDone = resolve; }) };
+        const job = { id, ownerKey, ownerHash, key, hash, limits, retentionMs, requestId: body.request_id, requestedBackend: normalized.backend, status: 'preparing', progress: { frames_rendered: pngOnly ? 0 : null, total_frames: totalFrames, percent: pngOnly ? 0 : null }, prepared: new Promise(resolve => { preparationDone = resolve; }) };
         jobs.set(id, job); keys.set(key, id);
         let lease, store, request;
         try {
@@ -234,7 +239,7 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
           const control = Buffer.from(JSON.stringify(normalized));
           if (closing || storageFault) { job.admissionFailure = { status: 503, code: 'blender_sandbox_unavailable' }; fail(503, 'blender_sandbox_unavailable'); return true; }
           const pinned = lease;
-          const admitted = jobManager.enqueue({ requestId: id, type: 'render', model: 'blender-cuda-sandbox', provider: 'local-blender', resource: 'gpu', origin, ownerHash }, async session => {
+          const admitted = jobManager.enqueue({ requestId: id, type: 'render', model: `blender-${normalized.backend}-sandbox`, provider: 'local-blender', resource: 'gpu', origin, ownerHash }, async session => {
             let worker, source, input, mayHaveContainer = false, terminationConfirmed = true;
             const reportProgress = frames => {
               if (session.signal?.aborted || (job.progress.frames_rendered !== null && frames <= job.progress.frames_rendered)) return;
@@ -420,13 +425,18 @@ function createBlenderRoutes({ config = {}, jobManager, security, requirePairing
     }
     return closePromise;
   }
-  return { handle, close, initializeStorage: () => config.artifactRoot && config.artifactPrivateRootConfirmed === true ? artifactStore() : Promise.resolve(), availability: () => ({ enabled: config.enabled === true, ...sandbox.availability(), process_local_only: true,
-    settings: currentSettings(), technical_limits: { ...relaySettings.BLENDER_TECHNICAL_LIMITS, upload_and_artifact_quotas_shared: !!storageBudget },
-    ...(storageBudget ? { storage: { ...storageBudget.snapshot(), retention_ms: currentSettings().storage.retention_ms } } : {}),
-    streaming: { configured: !!uploads?.pin && !!config.artifactRoot && config.artifactPrivateRootConfirmed === true,
-      ...currentSettings().limits,
-      max_dimension: 3840, max_pixels: 8294400,
-      container_tmpfs_output_bytes: 768 * 1024 ** 2 } }) };
+  function availability() {
+    const enabled = config.enabled === true;
+    const configured = !!uploads?.pin && !!config.artifactRoot && config.artifactPrivateRootConfirmed === true;
+    const sandboxAvailability = sandbox.availability();
+    const settings = currentSettings();
+    return { enabled, ...sandboxAvailability, process_local_only: true,
+      optix: enabled && configured && !storageFault && !closing && settings.effective.timeout_cap_valid ? sandboxAvailability.optix : 'unavailable',
+      settings, technical_limits: { ...relaySettings.BLENDER_TECHNICAL_LIMITS, upload_and_artifact_quotas_shared: !!storageBudget },
+      ...(storageBudget ? { storage: { ...storageBudget.snapshot(), retention_ms: settings.storage.retention_ms } } : {}),
+      streaming: { configured, ...settings.limits, max_dimension: 3840, max_pixels: 8294400, container_tmpfs_output_bytes: 768 * 1024 ** 2 } };
+  }
+  return { handle, close, availability, initializeStorage: () => config.artifactRoot && config.artifactPrivateRootConfirmed === true ? artifactStore() : Promise.resolve() };
 }
 module.exports = { createBlenderRoutes, blenderConfigFromEnv };
 function hashOwner(ownerKey) { return crypto.createHash('sha256').update(ownerKey).digest('hex'); }

@@ -39,6 +39,8 @@ async function collect(stream) {
   async function close(store) { await store.close(); stores.delete(store); }
   try {
     const store = await open('basic');
+    assert.equal(store.limits.maxUploads, 512);
+    assert.equal(store.limits.maxPrincipalUploads, 128);
     await rejects(RenderUploadStore.open({ root: store.root }), 'STORE_LOCKED');
     const bytes = Buffer.from('abcdefg');
     const entry = await create(store, bytes);
@@ -93,6 +95,12 @@ async function collect(stream) {
     await limits.remove(request(limited));
     await create(limits, Buffer.alloc(2));
     await close(limits);
+
+    const defaultCounts = await open('default-counts');
+    for (let i = 0; i < 128; i++) await create(defaultCounts, Buffer.from('x'));
+    await rejects(create(defaultCounts, Buffer.from('x')), 'LIMIT_EXCEEDED');
+    await create(defaultCounts, Buffer.from('x'), 3, { principal: 'user-2' });
+    await close(defaultCounts);
 
     const large = await open('large');
     const multiGb = await large.create({ ...owner, totalBytes: 3 * 1024 ** 3, sha256: hash('not-uploaded') });

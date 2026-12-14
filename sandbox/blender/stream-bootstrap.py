@@ -18,6 +18,10 @@ def report_progress(event):
 
 
 settings = json.loads(os.environ['RELAY_STREAM_SETTINGS'])
+backend = settings.get('backend', 'cuda')
+if backend not in ('cuda', 'optix'):
+    raise RuntimeError('Unsupported Cycles backend')
+device_type = backend.upper()
 length = int.from_bytes(sys.stdin.buffer.read(8), 'big')
 if not 1 <= length <= int(os.environ.get('RELAY_MAX_INPUT_BYTES', str(256 * 1024 * 1024))):
     raise RuntimeError('Input limit')
@@ -40,12 +44,12 @@ else:
     with open(filename, 'rb') as source:
         exec(compile(source.read(), '<operator-scene>', 'exec'), {'__name__': '__main__'})
 prefs = bpy.context.preferences.addons['cycles'].preferences
-prefs.compute_device_type = 'CUDA'
+prefs.compute_device_type = device_type
 prefs.get_devices()
-if not any(device.type == 'CUDA' for device in prefs.devices):
-    raise RuntimeError('CUDA required; CPU fallback disabled')
+if prefs.compute_device_type != device_type or not any(device.type == device_type for device in prefs.devices):
+    raise RuntimeError(f'{device_type} required; fallback disabled')
 for device in prefs.devices:
-    device.use = device.type == 'CUDA'
+    device.use = device.type == device_type
 scene = bpy.context.scene
 scene.render.threads_mode = 'FIXED'
 scene.render.threads = int(os.environ.get('RELAY_CPU_THREADS', '2'))
@@ -64,6 +68,8 @@ scene.render.image_settings.color_depth = '8'
 scene.render.use_file_extension = True
 scene.render.use_compositing = False
 scene.render.use_sequencer = False
+if backend == 'optix':
+    report_progress('backend optix')
 format = settings['output_format']
 archive = zipfile.ZipFile(wire, 'w', compression=zipfile.ZIP_STORED, allowZip64=True) if format != 'mp4' else None
 encoder = None

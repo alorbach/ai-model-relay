@@ -835,6 +835,8 @@
 						input.value = value === '' ? '' : Number(value) / Number(input.getAttribute('data-blender-scale') || 1);
 					}
 				});
+				const performance = document.getElementById('blenderPerformance');
+				if (performance && blender.limits) performance.value = blenderPerformanceSelection(blender.limits, (lastRelaySettingsPayload && lastRelaySettingsPayload.settings && lastRelaySettingsPayload.settings.blender_performance_presets) || {});
 				(fields.relayRuntimeSettings ? fields.relayRuntimeSettings.querySelectorAll('[data-blender-storage]') : []).forEach((input) => {
 					const key = input.getAttribute('data-blender-storage');
 					if (blender.storage && Object.prototype.hasOwnProperty.call(blender.storage, key)) {
@@ -2719,6 +2721,23 @@
 			if (target) target.textContent = message || 'Unsaved changes';
 		}
 
+		function blenderPerformanceSelection(limits, presets) {
+			return Object.keys(presets || {}).find((key) => {
+				const values = presets[key] && presets[key].limits;
+				return values && Object.keys(values).length > 0 && Object.keys(values).every((field) => limits && limits[field] !== '' && Number(limits[field]) === Number(values[field]));
+			}) || 'custom';
+		}
+
+		function blenderPerformanceMarkup(blender, presets) {
+			if (!presets || !Object.keys(presets).length) return '';
+			const selected = blenderPerformanceSelection(blender.limits, presets);
+			const labels = { quiet: 'Quiet', balanced: 'Balanced', fast: 'Fast', maximum: 'Maximum' };
+			return '<label class="field"><span>Render speed</span><select id="blenderPerformance" aria-describedby="blenderPerformanceHint">' +
+				['quiet', 'balanced', 'fast', 'maximum'].filter((key) => presets[key]).map((key) => '<option value="' + key + '"' + optionAttr(key, selected) + '>' + labels[key] + '</option>').join('') +
+				'<option value="custom" disabled' + optionAttr('custom', selected) + '>Custom</option></select></label>' +
+				'<p class="muted" id="blenderPerformanceHint">Adjusts CPU threads, CPU limit and the pause between frames. Higher speed can increase system load. Render quality settings such as samples and resolution are unchanged; actual speed depends on the scene and hardware.</p>';
+		}
+
 		function blenderEffectiveMarkup(effective) {
 			if (!effective) return '';
 			if (effective.timeout_cap_valid === false) return '<p class="muted">Streaming renders are unavailable: the configured AI_MODEL_RELAY_BLENDER_STREAM_TIMEOUT_MS is invalid. Correct it and restart the Relay.</p>';
@@ -2808,6 +2827,7 @@
 				const storageFields = blender && blender.storage ? [['max_total_bytes', 'Combined storage budget (GiB)', 1024 ** 3, 4096], ['retention_ms', 'Storage retention (hours)', 3600000, 720]].map(([key, label, scale, max]) => '<label class="field"><span>' + label + '</span><input type="number" min="1" max="' + max + '" step="1" inputmode="numeric" data-blender-storage="' + key + '" data-blender-scale="' + scale + '" data-field-key="blender-storage:' + key + '" aria-describedby="fieldError-blender-storage:' + key + '" value="' + escapeHtml(blender.storage[key] / scale) + '"><small class="muted">Range 1–' + max + '.</small>' + fieldErrorSlot('blender-storage:' + key) + '</label>').join('') : '';
 				const blenderMarkup = blender && blender.limits ? [
 					'<div class="blender-settings"><h3>Blender rendering</h3><p class="muted">Settings apply to new jobs; running and queued jobs keep their original settings. Some features require an updated sandbox image as noted below.</p>' +
+					blenderPerformanceMarkup(blender, settings.blender_performance_presets) +
 					'<label class="field"><span>Render profile</span><select id="blenderProfile">' + ['balanced', 'quiet', 'large', 'custom'].map((key) => '<option value="' + key + '"' + optionAttr(key, blender.profile) + '>' + profileLabels[key] + '</option>').join('') + '</select></label>' +
 					storageFields +
 					'<p class="muted">CPU limits and priority reduce contention. CPU shares affect competition with other workloads on Linux or WSL2. Extra waiting between frames can reduce average GPU load for animations; a single frame can still fully load the GPU. The pause cannot interrupt an active frame or limit or reserve VRAM or GPU time, and requires an updated sandbox image. No disk throttling is applied.</p>' +
@@ -5576,7 +5596,17 @@
 			const target = event && event.target;
 			let presetApplied = false;
 			if (section === 'runtime' && target) {
-				if (target.id === 'blenderProfile' && type === 'change' && target.value !== 'custom') {
+				if (target.id === 'blenderPerformance' && type === 'change' && target.value !== 'custom') {
+					const presets = lastRelaySettingsPayload && lastRelaySettingsPayload.settings && lastRelaySettingsPayload.settings.blender_performance_presets || {};
+					const limits = presets[target.value] && presets[target.value].limits || {};
+					fields.relayRuntimeSettings.querySelectorAll('[data-blender-limit]').forEach((input) => {
+						const key = input.getAttribute('data-blender-limit');
+						if (Object.prototype.hasOwnProperty.call(limits, key)) input.value = limits[key] / Number(input.getAttribute('data-blender-scale') || 1);
+					});
+					const profile = document.getElementById('blenderProfile');
+					if (profile) profile.value = 'custom';
+					presetApplied = true;
+				} else if (target.id === 'blenderProfile' && type === 'change' && target.value !== 'custom') {
 					const profiles = lastRelaySettingsPayload && lastRelaySettingsPayload.settings && lastRelaySettingsPayload.settings.blender_profiles || {};
 					const limits = profiles[target.value] && profiles[target.value].limits || {};
 					fields.relayRuntimeSettings.querySelectorAll('[data-blender-limit]').forEach((input) => {
@@ -5589,12 +5619,23 @@
 					if (profile) profile.value = 'custom';
 				}
 			}
+			if (section === 'runtime' && target && (target.id === 'blenderProfile' || (target.getAttribute && target.getAttribute('data-blender-limit')))) {
+				const performance = document.getElementById('blenderPerformance');
+				if (performance) {
+					const limits = {};
+					fields.relayRuntimeSettings.querySelectorAll('[data-blender-limit]').forEach((input) => {
+						const value = String(input.value).trim();
+						limits[input.getAttribute('data-blender-limit')] = value === '' ? '' : Number(value) * Number(input.getAttribute('data-blender-scale') || 1);
+					});
+					performance.value = blenderPerformanceSelection(limits, (lastRelaySettingsPayload && lastRelaySettingsPayload.settings && lastRelaySettingsPayload.settings.blender_performance_presets) || {});
+				}
+			}
 			const validated = !!(target && target.getAttribute && target.getAttribute('data-field-key'));
 			if (presetApplied || (validated && (type === 'change' || target.getAttribute('aria-invalid') === 'true'))) {
 				const result = validateRelaySection(section);
 				const firstError = Object.keys(result.errors)[0];
 				setSaveBarText(section, firstError ? result.errors[firstError] : undefined);
-				if (section === 'runtime' && fields.relayRuntimeMessage) fields.relayRuntimeMessage.textContent = firstError ? result.errors[firstError] : (presetApplied ? 'Render profile selected' : 'Runtime settings edited');
+				if (section === 'runtime' && fields.relayRuntimeMessage) fields.relayRuntimeMessage.textContent = firstError ? result.errors[firstError] : (presetApplied ? (target.id === 'blenderPerformance' ? 'Render speed selected' : 'Render profile selected') : 'Runtime settings edited');
 			} else if (type === 'input') {
 				setSaveBarText(section);
 			}

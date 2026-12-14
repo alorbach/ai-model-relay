@@ -9,6 +9,8 @@ const { pipeline } = require('stream/promises');
 const { Transform, Writable } = require('stream');
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const IMAGE = /^sha256:[a-f0-9]{64}$/;
+const STREAM_BOOTSTRAP = '/opt/relay/stream-bootstrap.py';
+const OPTIX_BOOTSTRAP_SHA256 = '13e4ee6650a4d45e5acfaa06dae1d9797aff7ea0df7b06da45a0e537fb4ce327';
 const OUTPUT_LIMIT = 8 * 1024 * 1024;
 const INPUT_LIMIT = 256 * 1024;
 function failed(code, confirmed = true) { return { success: false, code, termination_confirmed: confirmed }; }
@@ -85,7 +87,7 @@ function validateStreamSettings(payload, limits) {
 		const file = payload.project_file;
 		if (typeof file !== 'string' || !file.toLowerCase().endsWith('.blend') || Buffer.byteLength(file) > 1024 || file.normalize('NFC') !== file || /[\\:\x00-\x1f\x7f]/.test(file) || file.split('/').length > 32 || file.split('/').some(p => !p || p === '.' || p === '..' || /[ .]$/.test(p))) return null;
 	} else if (payload.project_file !== undefined) return null;
-	if (!UUID.test(upload_id || '') || !['blend', 'python', 'project_zip'].includes(input_type) || backend !== 'cuda' || !['png_zip', 'mp4', 'both'].includes(output_format) || !integer(frame_start, 1, 1000000) || !integer(frame_end, frame_start, 1000000) || !integer(frame_step, 1, 1000000) || Math.floor((frame_end - frame_start) / frame_step) + 1 > (limits?.max_frames ?? 300) || !integer(width, 64, 3840) || !integer(height, 64, 3840) || width * height > 8294400 || !integer(fps, 1, 60) || !integer(samples, 1, 128) || (output_format !== 'png_zip' && (width % 2 || height % 2))) return null;
+	if (!UUID.test(upload_id || '') || !['blend', 'python', 'project_zip'].includes(input_type) || !['cuda', 'optix'].includes(backend) || !['png_zip', 'mp4', 'both'].includes(output_format) || !integer(frame_start, 1, 1000000) || !integer(frame_end, frame_start, 1000000) || !integer(frame_step, 1, 1000000) || Math.floor((frame_end - frame_start) / frame_step) + 1 > (limits?.max_frames ?? 300) || !integer(width, 64, 3840) || !integer(height, 64, 3840) || width * height > 8294400 || !integer(fps, 1, 60) || !integer(samples, 1, 128) || (output_format !== 'png_zip' && (width % 2 || height % 2))) return null;
 	return { upload_id, input_type, ...(input_type === 'project_zip' ? { project_file: payload.project_file } : {}), frame_start, frame_end, frame_step, width, height, fps, samples, backend, output_format };
 }
 async function readScene(openScene, id, signal) {
@@ -138,10 +140,14 @@ function pngFrames(stdout, settings, maxOutputBytes) {
 	if (frames.size !== settings.frames) throw new Error('missing-frame');
 	return [...frames].sort((a, b) => a[0] - b[0]).map(([index, data]) => ({ index, mime_type: 'image/png', data }));
 }
-function observeRenderProgress(totalFrames, timeoutMs, report) {
+function observeRenderProgress(totalFrames, timeoutMs, report, onOptixSelected) {
 	const marker = /^relay-blender-render-v1 (start|frame ([1-9]\d{0,3}) (0|[1-9]\d{0,7}) (0|[1-9]\d{0,7}))\r?$/;
 	let line = '', overlong = false, startedAt, frames = 0, elapsedMs = 0, renderMs = 0;
 	function readLine() {
+		if (/^relay-blender-render-v1 backend optix\r?$/.test(line)) {
+			if (startedAt === undefined) onOptixSelected?.();
+			return;
+		}
 		const match = marker.exec(line);
 		if (!match) return;
 		if (match[1] === 'start') {
@@ -180,11 +186,14 @@ function createBlenderSandbox(options = {}) {
 	const labTrustedPythonOnly = options.labTrustedPythonOnly === true;
 	const executable = options.dockerExecutable || '';
 	const image = options.imageId || '';
+	const optixImage = options.optixImageId || '';
 	const timeout = options.timeoutMs ?? 60000;
 	const streamTimeout = options.streamTimeoutMs ?? 1800000;
 	// An explicitly configured operator timeout is a hard ceiling. With no
 	// override, persisted profiles may use the full 24-hour supported range.
 	const streamTimeoutCap = options.streamTimeoutMs === undefined ? 86400000 : options.streamTimeoutMs;
+	const streamTimeoutCapValid = Number.isSafeInteger(streamTimeoutCap) && streamTimeoutCap >= 1 && streamTimeoutCap <= 86400000;
+	const optixVerified = options.optixVerified === true && IMAGE.test(optixImage) && streamTimeoutCapValid;
 	const platform = options.platform || process.platform;
 	const spawnProcess = options.spawn || spawn;
 	let occupied = false;
@@ -244,7 +253,10 @@ function createBlenderSandbox(options = {}) {
 		return inventory.ok && inventory.stdout.toString().trim() === '';
 	}
 	return {
-		availability() { return { operational: labTrustedPythonOnly && ['linux', 'win32'].includes(platform) && path.isAbsolute(executable) && IMAGE.test(image) && Number.isSafeInteger(timeout) && timeout >= 1 && timeout <= 3600000 && !quarantined, gpu_memory_isolated: false, cuda: 'operator_opt_in', optix: 'unavailable', eevee: 'unvalidated', host_mounts: false, quarantined }; },
+		availability() {
+			const operational = labTrustedPythonOnly && ['linux', 'win32'].includes(platform) && path.isAbsolute(executable) && IMAGE.test(image) && Number.isSafeInteger(timeout) && timeout >= 1 && timeout <= 3600000 && !quarantined;
+			return { operational, gpu_memory_isolated: false, cuda: 'operator_opt_in', optix: operational && optixVerified ? 'operator_verified' : 'unavailable', eevee: 'unvalidated', host_mounts: false, quarantined };
+		},
 		async verifyVideo(settings, input, signal, limits = {}) {
 			let resources; try { resources = sandboxLimits(limits); } catch { input.destroy?.(); return failed('blender_operator_configuration_required'); }
 			const frameCount = Math.floor((settings.frame_end - settings.frame_start) / settings.frame_step) + 1;
@@ -273,7 +285,9 @@ function createBlenderSandbox(options = {}) {
 			const settings = validateStreamSettings(payload, resources);
 			const jobTimeout = Math.min(resources.timeout_ms ?? streamTimeout, streamTimeoutCap);
 			if (!settings) return failed('blender_payload_invalid');
-			if (!this.availability().operational || !Number.isSafeInteger(streamTimeoutCap) || streamTimeoutCap < 1 || streamTimeoutCap > 86400000 || !Number.isSafeInteger(jobTimeout) || jobTimeout < 1 || jobTimeout > 86400000) return failed('blender_operator_configuration_required', !quarantined);
+			if (!this.availability().operational || !streamTimeoutCapValid || !Number.isSafeInteger(jobTimeout) || jobTimeout < 1 || jobTimeout > 86400000) return failed('blender_operator_configuration_required', !quarantined);
+			const usesOptix = settings.backend === 'optix';
+			if (usesOptix && !optixVerified) return failed('blender_optix_unavailable');
 			if (occupied) return failed('blender_busy');
 			if (session.signal?.aborted) return failed('blender_cancelled');
 			occupied = true;
@@ -281,16 +295,25 @@ function createBlenderSandbox(options = {}) {
 			let attempted = false, result = failed('blender_sandbox_failed');
 			try {
 				attempted = true;
-				const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', String(resources.cpu_limit), '--cpu-shares', String(resources.cpu_shares), '--memory', String(resources.memory_bytes), '--memory-swap', String(resources.memory_bytes), '--pids-limit', '128', '--shm-size', '64m', '--ulimit', 'core=0', '--ulimit', `fsize=${Math.max(536870912, resources.max_input_bytes)}:${Math.max(536870912, resources.max_input_bytes)}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', `/tmp:rw,nosuid,nodev,noexec,size=${resources.max_input_bytes + 512 * 1024 ** 2},mode=1777`, '--tmpfs', '/output:rw,nosuid,nodev,noexec,size=768m,mode=1777', '--env', `RELAY_STREAM_SETTINGS=${JSON.stringify(settings)}`, '--env', `RELAY_MAX_INPUT_BYTES=${settings.input_type === 'python' ? Math.min(resources.max_input_bytes, 256 * 1024 ** 2) : resources.max_input_bytes}`, '--env', `RELAY_CPU_THREADS=${resources.cpu_threads}`, '--env', `RELAY_GPU_FRAME_PAUSE_MS=${resources.gpu_frame_pause_ms}`, '--entrypoint', '/bin/sh', image, '-c', `exec 3>&1; exec /usr/bin/nice -n ${resources.nice} /opt/blender/blender --threads ${resources.cpu_threads} --background --factory-startup --disable-autoexec --python-exit-code 1 --python /opt/relay/stream-bootstrap.py 1>&2`]);
+				// Check the worker on the read-only image before Blender reads any uploaded scene.
+				const preflight = usesOptix ? `printf '%s\\n' '${OPTIX_BOOTSTRAP_SHA256}  ${STREAM_BOOTSTRAP}' | /usr/bin/sha256sum --check --status - || exit 1; ` : '';
+				const command = `${preflight}exec 3>&1; exec /usr/bin/nice -n ${resources.nice} /opt/blender/blender --threads ${resources.cpu_threads} --background --factory-startup --disable-autoexec --python-exit-code 1 --python ${STREAM_BOOTSTRAP} 1>&2`;
+				const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--gpus', 'device=0', '--cpus', String(resources.cpu_limit), '--cpu-shares', String(resources.cpu_shares), '--memory', String(resources.memory_bytes), '--memory-swap', String(resources.memory_bytes), '--pids-limit', '128', '--shm-size', '64m', '--ulimit', 'core=0', '--ulimit', `fsize=${Math.max(536870912, resources.max_input_bytes)}:${Math.max(536870912, resources.max_input_bytes)}`, '--stop-timeout', '1', '--log-driver', 'none', '--tmpfs', `/tmp:rw,nosuid,nodev,noexec,size=${resources.max_input_bytes + 512 * 1024 ** 2},mode=1777`, '--tmpfs', '/output:rw,nosuid,nodev,noexec,size=768m,mode=1777', '--env', `RELAY_STREAM_SETTINGS=${JSON.stringify(settings)}`, '--env', `RELAY_MAX_INPUT_BYTES=${settings.input_type === 'python' ? Math.min(resources.max_input_bytes, 256 * 1024 ** 2) : resources.max_input_bytes}`, '--env', `RELAY_CPU_THREADS=${resources.cpu_threads}`, '--env', `RELAY_GPU_FRAME_PAUSE_MS=${resources.gpu_frame_pause_ms}`, '--entrypoint', '/bin/sh', usesOptix ? optixImage : image, '-c', command]);
 				if (!created.ok || !/^[a-f0-9]{64}\s*$/.test(created.stdout.toString())) throw new Error('create-failed');
 				const totalFrames = Math.floor((settings.frame_end - settings.frame_start) / settings.frame_step) + 1;
-				const onStderr = onRenderProgress && observeRenderProgress(totalFrames, jobTimeout, onRenderProgress);
+				let sawOptixSelection = false;
+				const onStderr = onRenderProgress || usesOptix ? observeRenderProgress(totalFrames, jobTimeout, (frames, stats) => {
+					if (!usesOptix || sawOptixSelection) onRenderProgress?.(frames, stats);
+				}, () => { sawOptixSelection = true; }) : undefined;
 				const execution = await cli(['container', 'start', '--attach', '--interactive', name], { signal: session.signal, input, output, preserveOutputOnTimeout: settings.output_format === 'png_zip', limit: resources.max_output_bytes, duration: jobTimeout, onStderr });
-				if (!execution.ok) result = failed(`blender_${execution.reason || 'render_failed'}`);
+				// A missing selection marker can expose misconfiguration. Trusted scene Python can
+				// write to stderr and generate artifacts, so this marker cannot attest to rendering.
+				if (usesOptix && !sawOptixSelection && (execution.ok || execution.reason === 'timeout')) result = failed('blender_optix_unconfirmed');
+				else if (!execution.ok) result = failed(`blender_${execution.reason || 'render_failed'}`);
 				else {
 					const inspected = await cli(['container', 'inspect', '--format', '{{json .State}}', name]);
 					let state; try { state = JSON.parse(inspected.stdout.toString()); } catch {}
-					result = inspected.ok && state?.Running === false && state.Status === 'exited' && state.ExitCode === 0 && state.OOMKilled === false ? { success: true, backend: 'cuda', termination_confirmed: true } : failed('blender_exit_unconfirmed');
+					result = inspected.ok && state?.Running === false && state.Status === 'exited' && state.ExitCode === 0 && state.OOMKilled === false ? { success: true, termination_confirmed: true } : failed('blender_exit_unconfirmed');
 				}
 			} catch { result = failed('blender_sandbox_failed'); }
 			finally {

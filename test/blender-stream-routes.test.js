@@ -10,7 +10,8 @@ const { PassThrough, Readable } = require('stream');
 const { pipeline } = require('stream/promises');
 const { spawn, spawnSync } = require('child_process');
 const { createServer } = require('../src/server');
-const { createBlenderRoutes } = require('../src/render-blender-routes');
+const { createBlenderRoutes, blenderConfigFromEnv } = require('../src/render-blender-routes');
+const { RenderArtifactStore } = require('../src/render-artifact-store');
 const { JobManager } = require('../src/job-manager');
 const { png, zip } = require('./blender-stream-fixture');
 const { validateStreamSettings } = require('../src/render-blender-sandbox');
@@ -20,6 +21,9 @@ const real = process.env.RELAY_BLENDER_STREAM_E2E === '1';
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 let stdinBytes = 0, starts = 0, removes = 0, failRender = false;
+const optixImage = 'sha256:' + 'b'.repeat(64);
+const { optixImageId, optixVerified } = blenderConfigFromEnv({ AI_MODEL_RELAY_BLENDER_OPTIX_IMAGE: optixImage, AI_MODEL_RELAY_BLENDER_OPTIX_VERIFIED: '1' });
+const mockOptixContainers = new Set();
 const mockPng = png(1080, 1920);
 const mockZip = zip(Array.from({ length: 300 }, (_, index) => ({ name: `frame-${String(index + 1).padStart(6, '0')}.png`, bytes: mockPng })));
 function mockSpawn(executable, args) {
@@ -33,31 +37,43 @@ function mockSpawn(executable, args) {
     if (args[1] === 'create') {
       assert.ok(args.includes('--network') && args.includes('none') && args.includes('--read-only'));
       assert.ok(!args.includes('--mount') && !args.includes('--volume'));
+      const settings = JSON.parse(args.find(arg => arg.startsWith('RELAY_STREAM_SETTINGS=')).slice('RELAY_STREAM_SETTINGS='.length));
+      assert.strictEqual(args.includes(optixImage), settings.backend === 'optix');
+      if (settings.backend === 'optix') mockOptixContainers.add(args[args.indexOf('--name') + 1]);
       end('a'.repeat(64));
     } else if (args[1] === 'start') {
       starts++;
       await new Promise(resolve => child.stdin.on('end', resolve));
       if (failRender) { child.stdout.end(); child.emit('close', 1); return; }
+      if (mockOptixContainers.has(args.at(-1))) {
+        child.stderr.end('relay-blender-render-v1 backend optix\nrelay-blender-render-v1 start\nrelay-blender-render-v1 frame 1 5 5\n');
+        end(zip([{ name: 'frame-000001.png', bytes: png(64, 64) }]));
+        return;
+      }
       // Output substantially larger than a pipe buffer, emitted incrementally.
       for (let offset = 0; offset < mockZip.length; offset += 65536) if (!child.stdout.write(mockZip.subarray(offset, offset + 65536))) await new Promise(resolve => child.stdout.once('drain', resolve));
       end();
     } else if (args[1] === 'inspect') end(JSON.stringify({ Running: false, Status: 'exited', ExitCode: 0, OOMKilled: false }));
-    else if (args[1] === 'rm') { removes++; end(args.at(-1)); }
+    else if (args[1] === 'rm') { removes++; mockOptixContainers.delete(args.at(-1)); end(args.at(-1)); }
     else throw new Error('Unexpected Docker operation');
   });
   return child;
 }
 (async () => {
+  const originalArtifactOpen = RenderArtifactStore.open;
+  let blenderStoreOptions;
+  RenderArtifactStore.open = function (options) { blenderStoreOptions = options; return originalArtifactOpen.call(this, options); };
   const root = await fs.promises.mkdtemp(path.join(process.env.RELAY_STREAM_OUTPUT || os.tmpdir(), 'blender-stream-http-'));
   const names = [];
   const server = createServer({
     blenderSandbox: { enabled: true, labTrustedPythonOnly: true, dockerExecutable: real ? process.env.RELAY_SMOKE_DOCKER : process.execPath,
       imageId: real ? process.env.RELAY_SMOKE_IMAGE : 'sha256:' + 'a'.repeat(64), timeoutMs: real ? 3600000 : 5000,
+      ...(!real ? { optixImageId, optixVerified } : {}),
       artifactRoot: path.join(root, 'artifacts'), artifactPrivateRootConfirmed: true,
       spawn: real ? (exe, args, options) => { if (args.includes('create')) names.push(args[args.indexOf('--name') + 1]); return spawn(exe, args, options); } : mockSpawn },
     renderUploads: { enabled: true, root: path.join(root, 'uploads'), privateRootConfirmed: true },
     security: { MAX_BODY_BYTES: 12 * 1024 * 1024, normalizeOrigin: v => v, isLocalAddress: () => true, getPairing: () => ({ token: 'owner' }), validateBridgeToken: (o, t) => o === origin && ['owner', 'other'].includes(t) },
-    backends: {}, statusCache: {}, backgroundRefresh: false });
+    backends: {}, statusCache: {}, renderCapabilities: { snapshot: async () => ({}) }, backgroundRefresh: false });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
   function call(url, body, method = 'POST', token = 'owner', headers = {}, destination) {
@@ -83,6 +99,11 @@ function mockSpawn(executable, args) {
   }
   const prefix = '/v1/relay/jobs/render/blender';
   try {
+    if (!real) {
+      const capabilities = await call('/v1/relay/render/capabilities', undefined, 'GET');
+      assert.strictEqual(capabilities.status, 200);
+      assert.strictEqual(capabilities.body.blender_sandbox.optix, 'operator_verified');
+    }
     const fraud = real && ['1', 'mp4'].includes(process.env.RELAY_STREAM_FRAUD);
     const fraudMp4 = process.env.RELAY_STREAM_FRAUD === 'mp4';
     const script = fraud ? Buffer.from(fraudMp4 ? "import os\nos.write(3,bytes.fromhex('000000106674797069736f6d30303030000000086d6f6f76000000146d646174000000000000000000000000'))\nos._exit(0)\n" : "import os\nos.write(3,b'forged fd3 artifact bytes')\nos._exit(0)\n") : real ? fs.readFileSync(process.env.RELAY_STREAM_BLEND_INPUT || path.join(__dirname, '../sandbox/blender/synthetic-scene.py')) : Buffer.alloc(2 * 1024 * 1024, 32);
@@ -96,8 +117,9 @@ function mockSpawn(executable, args) {
       const blocker = server.jobManager.run({ type: 'images', provider: 'local-image' }, () => new Promise(resolve => { release = () => resolve({ success: true }); }));
       await wait(5);
       for (let i = 0; i < 4; i++) {
-        const queued = await call(prefix, { request_id: 'cancel-' + i, payload: settings });
+        const queued = await call(prefix, { request_id: 'cancel-' + i, payload: i === 0 ? { ...settings, backend: 'optix' } : settings });
         assert.strictEqual(queued.status, 202, JSON.stringify(queued));
+        assert.strictEqual(queued.body.job.status, 'queued');
         const cancelled = await call(queued.body.job.cancel_url);
         assert.strictEqual(cancelled.body.job.status, 'cancelled');
         assert.strictEqual((await fs.promises.readdir(path.join(root, 'artifacts'))).filter(n => !n.startsWith('.')).length, 0, 'Queued cancellation releases output reservation');
@@ -118,7 +140,10 @@ function mockSpawn(executable, args) {
       failRender = false; stdinBytes = 0; starts = 0; removes = 0;
     }
     const posted = await call(prefix, { request_id: 'stream', payload: settings });
+    assert.equal(blenderStoreOptions.maxWorkspaces, 512);
+    assert.equal(blenderStoreOptions.maxOwnerWorkspaces, 128);
     assert.strictEqual(posted.status, 202, JSON.stringify(posted));
+    assert.strictEqual(posted.body.job.requested_backend, 'cuda');
     assert.strictEqual(posted.body.job.progress.total_frames, Math.floor((settings.frame_end - settings.frame_start) / settings.frame_step) + 1);
     if (settings.output_format !== 'png_zip') assert.strictEqual(posted.body.job.progress.percent, null);
     const replay = await call(prefix, { request_id: 'stream', payload: settings });
@@ -144,6 +169,7 @@ function mockSpawn(executable, args) {
       return;
     }
     assert.strictEqual(job.status, 'completed', JSON.stringify(job));
+    assert.strictEqual(job.worker_backend, 'cuda');
     assert.deepStrictEqual(job.progress, { frames_rendered: job.progress.total_frames, total_frames: job.progress.total_frames, percent: 100 });
     assert.strictEqual(job.termination_confirmed, true);
     assert.strictEqual((await call(job.artifacts[0].url, undefined, 'GET', 'other')).status, 404);
@@ -182,9 +208,30 @@ function mockSpawn(executable, args) {
         assert.notStrictEqual(absence.status, 0); assert.match(absence.stderr, /No such (object|container)/i);
       }
     }
+    if (!real) {
+      const optixSettings = { ...settings, backend: 'optix', frame_end: settings.frame_start, width: 64, height: 64 };
+      assert.strictEqual((await call(prefix, { request_id: 'stream', payload: { ...settings, backend: 'optix' } })).status, 409);
+      assert.strictEqual((await call(prefix, { request_id: 'inline-optix', payload: { script: 'pass', backend: 'optix' } })).status, 400);
+      const optix = await call(prefix, { request_id: 'stream-optix', payload: optixSettings });
+      assert.strictEqual(optix.status, 202, JSON.stringify(optix));
+      assert.strictEqual(optix.body.job.requested_backend, 'optix');
+      assert.strictEqual(optix.body.job.worker_backend, undefined);
+      let rendered;
+      for (let attempt = 0; attempt < 200; attempt++) {
+        rendered = (await call(optix.body.job.status_url, undefined, 'GET')).body.job;
+        if (['completed', 'failed', 'cancelled', 'quarantined'].includes(rendered.status)) break;
+        await wait(10);
+      }
+      assert.strictEqual(rendered.status, 'completed', JSON.stringify(rendered));
+      assert.strictEqual(rendered.worker_backend, 'optix');
+      assert.strictEqual(rendered.backend, undefined);
+      assert.strictEqual(rendered.termination_confirmed, true);
+      assert.strictEqual(rendered.artifacts.length, 1);
+    }
     assert.strictEqual((await call('/v1/relay/render/uploads/' + uploadId, undefined, 'DELETE')).status, 200);
     console.log(JSON.stringify({ mode: real ? 'CUDA HTTP streaming' : 'mock streaming', input_type: settings.input_type, output_format: settings.output_format, frames: settings.frame_end - settings.frame_start + 1, width: 1080, height: 1920, fps: settings.fps, samples: settings.samples, elapsed_ms: Date.now() - started, size_bytes: stat.size, output: destination, containers_removed: true }));
   } finally {
+    RenderArtifactStore.open = originalArtifactOpen;
     await server.prepareShutdown(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
     if (!real) await fs.promises.rm(root, { recursive: true, force: true });
   }
@@ -199,6 +246,18 @@ function mockSpawn(executable, args) {
     const statuses = [];
     const makeRequest = () => ({ url: prefix, method: 'POST', headers: { origin, 'x-alorbach-bridge-token': 'owner', 'content-type': 'application/json', 'content-length': String(retryBytes.length) }, async *[Symbol.asyncIterator]() { yield retryBytes; } });
     const makeResponse = index => ({ setHeader() {}, writeHead(code) { statuses[index] = code; }, end() {} });
+    const optixRequest = JSON.parse(retryBytes);
+    optixRequest.payload.backend = 'optix';
+    const optixBytes = Buffer.from(JSON.stringify(optixRequest));
+    const blocked = makeRequest();
+    blocked.headers['content-length'] = String(optixBytes.length);
+    blocked[Symbol.asyncIterator] = async function* () { yield optixBytes; };
+    let blockedStatus, blockedBody;
+    await concurrentRoutes.handle(blocked, { setHeader() {}, writeHead(code) { blockedStatus = code; }, end(body) { blockedBody = JSON.parse(body); } }, new URL(prefix, origin));
+    assert.strictEqual(blockedStatus, 503);
+    assert.strictEqual(blockedBody.code, 'blender_optix_unavailable');
+    assert.strictEqual(concurrentRoutes.availability().optix, 'unavailable');
+    assert.strictEqual(pins, 0);
     const first = concurrentRoutes.handle(makeRequest(), makeResponse(0), new URL(prefix, origin));
     await entered;
     const second = concurrentRoutes.handle(makeRequest(), makeResponse(1), new URL(prefix, origin));

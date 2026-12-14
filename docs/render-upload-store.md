@@ -93,7 +93,7 @@ The standalone store's default limits are configurable when opening it. HTTP ser
 | --- | --- |
 | Payload per upload / per principal | 32 GiB / 32 GiB |
 | Reserved payload across the root | 64 GiB |
-| Upload count across the root / per principal | 32 / 8 |
+| Upload count across the root / per principal | 512 / 128 |
 | Chunk size | At most 32 MiB |
 | Chunks per upload | 65,536 |
 | TTL from creation | 24 hours |

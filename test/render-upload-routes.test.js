@@ -77,6 +77,8 @@ async function chunk(server, entry, index, bytes, extra = {}) {
       assert.throws(() => renderUploadConfigFromEnv({ ...environment, [`${envPrefix}MAX_CONCURRENT_REQUESTS`]: value }));
     }
     assert.equal(renderUploadConfigFromEnv({ ...environment, [`${envPrefix}MAX_TOTAL_BYTES`]: '1048576' }).maxTotalBytes, 1048576);
+    assert.equal(renderUploadConfigFromEnv({ ...environment, [`${envPrefix}MAX_PRINCIPAL_UPLOADS`]: '9' }).maxPrincipalUploads, 9);
+    assert.equal(renderUploadConfigFromEnv({ ...environment, [`${envPrefix}MAX_UPLOADS`]: '20' }).maxUploads, 20);
     const disabled = await start();
     assert.equal((await post(disabled, {})).status, 404);
     await stop(disabled);
@@ -85,6 +87,7 @@ async function chunk(server, entry, index, bytes, extra = {}) {
     const server = await start({ enabled: true, root, privateRootConfirmed: true });
     const bytes = Buffer.from('abcdefg');
     const entry = await make(server, bytes);
+    for (let i = 0; i < 8; i++) await make(server, Buffer.from('x'));
     const item = `${prefix}/${entry.id}`;
     assert.equal((await request(server, 'GET', item, '', { 'X-Alorbach-Bridge-Token': 'invalid' }).response).status, 403);
     const unauthorizedSlow = request(server, 'PUT', `${item}/chunks/0`, '', { 'X-Alorbach-Bridge-Token': 'invalid', 'Content-Length': 3, 'Content-Type': 'application/octet-stream', 'X-Upload-SHA256': sha('abc') }, true);

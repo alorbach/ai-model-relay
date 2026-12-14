@@ -47,6 +47,27 @@ try {
   assert.strictEqual(publicValue.blender_technical_limits.artifact_store_max_total_bytes, 50 * 1024 ** 3);
   assert.strictEqual(publicValue.blender_technical_limits.artifact_store_max_owner_bytes, 50 * 1024 ** 3);
   assert.strictEqual(publicValue.blender_technical_limits.upload_and_artifact_quotas_shared, true);
+  assert.deepStrictEqual(Object.keys(publicValue.blender_performance_presets), ['quiet', 'balanced', 'fast', 'maximum']);
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(publicValue.blender_performance_presets).map(([name, preset]) => [name, preset.limits])), {
+    quiet: { cpu_threads: 1, cpu_limit: 1, gpu_frame_pause_ms: 500 },
+    balanced: { cpu_threads: 2, cpu_limit: 2, gpu_frame_pause_ms: 100 },
+    fast: { cpu_threads: 4, cpu_limit: 4, gpu_frame_pause_ms: 0 },
+    maximum: { cpu_threads: 8, cpu_limit: 8, gpu_frame_pause_ms: 0 },
+  });
+  for (const [name, preset] of Object.entries(publicValue.blender_performance_presets)) {
+    assert.deepStrictEqual(Object.keys(preset.limits).sort(), ['cpu_limit', 'cpu_threads', 'gpu_frame_pause_ms']);
+    // Apply each preset to a large/custom configuration as the settings UI does.
+    const before = settings.saveSettings({ blender: { profile: 'large', limits: { nice: 17, cpu_shares: 43 } } }).blender;
+    const after = settings.saveSettings({ blender: { profile: before.profile, limits: { ...before.limits, ...preset.limits } } }).blender;
+    assert.deepStrictEqual(after.limits, { ...before.limits, ...preset.limits }, name);
+    assert.deepStrictEqual(settings.settings().blender, after, name + ' survives reload');
+    assert.strictEqual(after.limits.max_input_bytes, 8 * 1024 ** 3);
+    assert.strictEqual(after.limits.max_frames, 3600);
+    assert.strictEqual(after.limits.nice, 17);
+    assert.strictEqual(after.limits.cpu_shares, 43);
+  }
+  publicValue.blender_performance_presets.fast.limits.cpu_limit = 0.25;
+  assert.strictEqual(settings.publicSettings().blender_performance_presets.fast.limits.cpu_limit, 4);
   assert.deepStrictEqual(publicValue.blender.storage, { max_total_bytes: 50 * 1024 ** 3, retention_ms: 86400000 });
   settings.saveSettings({ blender: { storage: { max_total_bytes: 100 * 1024 ** 3, retention_ms: 3600000 } } });
   settings.saveSettings({ blender: { profile: 'quiet' } });
