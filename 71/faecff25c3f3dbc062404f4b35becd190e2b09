@@ -1,0 +1,110 @@
+src/render-gl-video-routes.js
+  s_a693de8e77e04c::t_746cfc262ae226 8-9,76,146,149,162,329
+  s_a693de8e77e04c::t_9e6833b0255f08 315
+  s_a693de8e77e04c::t_b89effdad35cd7 215-216
+examples/gl-video/README.md
+  s_a693de8e77e04c::t_8b179887a5113a 20-22,25-27
+  s_a693de8e77e04c::t_5faaf3ca9e1dff 23-24
+examples/gl-video/texture_v2.frag
+  s_a693de8e77e04c::t_9bf933519f2dad 1-5,15-16,21-24,33-34
+  s_a693de8e77e04c::t_8b179887a5113a 6-14,17-20,25-32
+native/gl-video/Program.cs
+  s_a693de8e77e04c::t_179da9cd7d802e 28-32,40,45,52-55,67-69,89-91,93-112,114-156,163-180
+  s_a693de8e77e04c::t_aee0fd8f102d98 11,92,113
+test/render-gl-video-sandbox.test.js
+  s_a693de8e77e04c::t_890be4acb14192 25,38-39,70-74,77-79,110-111,115,125,207-210,239-251,253-254,256-259,261,263,269-287,289-290,292
+  s_a693de8e77e04c::t_74a692cd6b71af 30,33-35
+  s_a693de8e77e04c::t_2cf643a6f74d36 75-76,252,255,260,262,264-268,291,294
+  s_a693de8e77e04c::t_f613eb26262e02 211-238
+  s_a693de8e77e04c::t_f49a14b0548a36 5-7,10-11,20-21,26,28,91,102,126,151,164-206,288,293,295-296,397-404
+  s_a693de8e77e04c::t_382b92f501135c 405
+native/gl-video/Gl.cs
+  s_a693de8e77e04c::t_7b0d6ceae91b67 73-76,94-95
+  s_a693de8e77e04c::t_62f8d1b89a16da 96
+src/gl-video-options.js
+  s_a693de8e77e04c::t_746cfc262ae226 1-4,6-14,16-30,38-42
+  s_a693de8e77e04c::t_b89effdad35cd7 5,15,31-37
+examples/gl-video/render_job_v2.py
+  s_a693de8e77e04c::t_b89effdad35cd7 48-49,111,117-119
+  s_a693de8e77e04c::t_9bf933519f2dad 1-6,8-28,44-47,50-110,112-116,120-131
+  s_a693de8e77e04c::t_60f61d7cd760ec 7,29-43
+src/gl-video-native.js
+  s_a693de8e77e04c::t_77fac0b86a2c45 18,68,215-217,228,245-246
+  s_a693de8e77e04c::t_10acf54b9115a0 19-20,31-32,43,45,47-48,50-52,57-67,69-114,116-143
+  s_a693de8e77e04c::t_4a5858ef9b8bf4 213-214,218-220,224-226,229,241-242,244,278-288,302-306,309-311,313,484
+  s_a693de8e77e04c::t_3fbeb0c58a2980 21,42,53,115,227,230-233,238-239,243,276-277,312,397,401-404,440-443
+  s_a693de8e77e04c::t_6376324dbdfb08 11,40-41,44,221-223
+  s_9fc29aa7b323f6::t_8607daa4428528 144
+native/gl-video/Renderer.cs
+  s_a693de8e77e04c::t_c4859800d804fe 58,84-92,129,131-133
+  s_a693de8e77e04c::t_d2cc13ef83e3fd 6-33,36-38,45,55-57,60,65,67-69,75-83,93,113,115-116,130,134,180,254,263,272-341,361-362
+sandbox/gl-video/bootstrap.py
+  s_a693de8e77e04c::t_9bf933519f2dad 28,34,85-92,103,108,175,216,323-324,339-376,578,597-600
+  s_a693de8e77e04c::t_40b9c9d18668b4 478-566,622-623
+native/gl-video/Isolation.cs
+  s_a693de8e77e04c::t_053c9c3cf45d9c 40,62,137,153-154
+sandbox/gl-video/test_bootstrap.py
+  s_a693de8e77e04c::t_45a29a5534e153 17-31
+  s_a693de8e77e04c::t_b5436503ab9d75 61-76,146-148,196-252
+  s_a693de8e77e04c::t_a5499fde472365 253
+test/gl-video-native.test.js
+  s_a693de8e77e04c::t_1941fd99898217 22,26-28,33,245-263
+  s_a693de8e77e04c::t_1a6e09e029c37a 298,300-322
+  s_a693de8e77e04c::t_ee648a8e49d9dd 23-25,29-32,34-43,92,148-170,173-237,240-244,264-270,272-297
+  s_a693de8e77e04c::t_9898a288932c07 171-172,238-239,271
+  s_a9661e844a1823::t_7dbbf0b77db83d 299
+test/render-gl-video-routes.test.js
+  s_a693de8e77e04c::t_9e6833b0255f08 148-151,153-157,164-170,174-182,198
+  s_a693de8e77e04c::t_45a29a5534e153 152,171-173
+src/render-gl-video-sandbox.js
+  s_a693de8e77e04c::t_f43157f8ded257 294,358,366-367,369,377,382-385
+  s_a693de8e77e04c::t_8ebe0950c1c027 342
+  s_a693de8e77e04c::t_d9b2adea785cce 4,9,12,15-17,23,38,172-173,211,214,217,325-335,337,394,405-410,412-414,416,419-420,427-429,433,435,442-446,448-451,466-468
+  s_a693de8e77e04c::t_bf2105ee4cc703 5,119,125-129,134-136,140-149,255-288,291,293,295,300,317-318,354-357,359-365,368,370-376,378-381,386-392,402-404,423,430-432,459
+  s_a693de8e77e04c::t_575beb199d6bec 154-155,165-171,393,396-401,447
+docs/render-gl-video.md
+  s_a693de8e77e04c::t_45a29a5534e153 84-95,187-189
+  s_a693de8e77e04c::t_3c1447b5e3a36b 23,52,60-61,63,66-74,79,81,102,105,108-112
+  s_a693de8e77e04c::t_5faaf3ca9e1dff 62,64-65,75-78,80,106-107,115-116
+  s_44fa3ee64388b6::t_958d8f3a58eea8 190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "71faecff25c3f3dbc062404f4b35becd190e2b09",
+  "prompts": {},
+  "sessions": {
+    "s_44fa3ee64388b6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f6d7eda0-26bb-48ad-b045-d0c1ab916ce0",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    },
+    "s_9fc29aa7b323f6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27f26-7d4a-7301-b298-577eb84e087f",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    },
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    },
+    "s_a9661e844a1823": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1620d-9476-7ab3-a5d7-f7585b4d94b2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
