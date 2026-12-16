@@ -3,7 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 const { fork } = require('child_process');
-const { app, clipboard, Menu, nativeImage, safeStorage, shell, Tray } = require('electron');
+const { app, BaseWindow, clipboard, dialog, Menu, nativeImage, safeStorage, shell, Tray } = require('electron');
+const { saveLoginGpuProfile, readLoginGpuProfile, selectSettings } = require('./login-gpu-profile');
 const packageInfo = require('../package.json');
 const codex = require('./codex');
 const { PRODUCT_NAME, SHORT_NAME, LEGACY_PRODUCT_NAME } = require('./brand');
@@ -24,6 +25,21 @@ try {
 }
 
 let tray = null;
+let sessionWindow = null;
+let loginGpuProfile = {};
+
+function setLaunchOnLogin(checked) {
+	if (checked && process.platform === 'win32') {
+		const directory = app.getPath('userData');
+		const explicit = selectSettings(process.env);
+		// Replace a supplied profile as a unit. Never inherit a private-root
+		// confirmation or a verified-image flag for a different configuration.
+		const profile = Object.keys(explicit).length ? explicit : readLoginGpuProfile(directory);
+		saveLoginGpuProfile(directory, profile);
+		loginGpuProfile = profile;
+	}
+	app.setLoginItemSettings({ openAtLogin: checked });
+}
 let serverProcess = null;
 let serverPort = Number(process.env.ALORBACH_CODEX_BRIDGE_PORT || 8765);
 let currentPairingCode = '';
@@ -219,6 +235,7 @@ function startBridge() {
 		try {
 			child = fork(serverScript, [`--port=${serverPort}`], {
 				env: {
+					...loginGpuProfile,
 					...process.env,
 					ELECTRON_RUN_AS_NODE: '1',
 				},
@@ -375,7 +392,15 @@ function buildMenu() {
 			fs.mkdirSync(security.stateDir, { recursive: true });
 			shell.openPath(security.stateDir);
 		},
-		setLaunchOnLogin: (checked) => app.setLoginItemSettings({ openAtLogin: checked }),
+		setLaunchOnLogin: (checked) => {
+			try {
+				setLaunchOnLogin(checked);
+			} catch (error) {
+				appendLog('main', 'Could not change login settings.', { error: safeError(error) });
+				dialog.showErrorBox(PRODUCT_NAME, 'Could not change Launch on login. Check the Relay log.');
+			}
+			refreshTray();
+		},
 		openCodexLoginHelp: () => shell.openExternal('https://help.openai.com/'),
 		unpairSite: (origin) => {
 			security.removePairing(origin);
@@ -429,7 +454,31 @@ function refreshTray() {
 
 async function boot() {
 	try {
+		if (process.platform === 'win32' && app.isPackaged && process.argv.includes('--enable-launch-on-login')) {
+			// Setup only. No second tray or bridge while the operator registers this installation.
+			try {
+				setLaunchOnLogin(true);
+				app.exit(app.getLoginItemSettings().openAtLogin ? 0 : 1);
+			} catch {
+				app.exit(1);
+			}
+			return;
+		}
 		tray = new Tray(trayIcon('idle'));
+		if (process.platform === 'win32') {
+			// A tray alone receives no session-end events. Start the regular
+			// bridge shutdown early without blocking or vetoing Windows logoff.
+			sessionWindow = new BaseWindow({ show: false, skipTaskbar: true });
+			sessionWindow.on('query-session-end', () => app.quit());
+		}
+		if (process.platform === 'win32' && app.getLoginItemSettings().openAtLogin &&
+			!Object.keys(selectSettings(process.env)).length) {
+			try {
+				loginGpuProfile = readLoginGpuProfile(app.getPath('userData'));
+			} catch (error) {
+				appendLog('main', 'Could not load the GPU login profile.', { error: safeError(error) });
+			}
+		}
 		configuredPersistentPairingCode = await loadPersistentPairingCode();
 		tray.on('double-click', () => openStatusPage());
 		refreshTray();

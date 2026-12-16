@@ -72,6 +72,8 @@ The Relay only uses what is installed and configured. CLIs are found on `PATH` o
 
 ## Quick start
 
+On Windows, right-click the tray icon and check **Launch on login** to start the Relay with your account. Enable it from a working GPU session to save its Blender, GL video and render upload settings. Windows starts the application directly. The profile in the app's user data folder contains only the supported render settings. Explicit render environment settings replace the saved profile for that session. To update the saved settings, toggle the option off and on from the newly configured session. Disabling login startup keeps the profile for reuse.
+
 1. Download the installer `.exe` or the portable `.zip` from the [latest release](https://github.com/alorbach/ai-model-relay/releases) and start **AI Model Relay**. It appears in the Windows tray.
 2. Sign in to the CLIs you want to use, under the same Windows account, for example:
 

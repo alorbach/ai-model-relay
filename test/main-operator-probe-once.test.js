@@ -18,14 +18,17 @@ const requireFromMain = createRequire(mainPath);
 async function launchTray(env, firstForkFailure, stopBridgeChild = async child => {
 	child.emit('exit', 0);
 	return { prepared: true };
-}) {
+}, login = {}) {
 	const forkEnvironments = [];
 	const children = [];
 	let menu;
+	let sessionWindow;
 	let appQuits = 0;
 	const app = Object.assign(new EventEmitter(), {
 		whenReady: () => Promise.resolve(),
-		getLoginItemSettings: () => ({}),
+		getPath: () => login.directory,
+		getLoginItemSettings: () => ({ openAtLogin: !!login.enabled }),
+		setLoginItemSettings: ({ openAtLogin }) => { login.enabled = openAtLogin; },
 		quit() {
 			let prevented = false;
 			app.emit('before-quit', { preventDefault: () => { prevented = true; } });
@@ -40,6 +43,13 @@ async function launchTray(env, firstForkFailure, stopBridgeChild = async child =
 	const replacements = new Map([
 		['electron', {
 			app,
+			BaseWindow: class extends EventEmitter {
+				constructor(options) {
+					super();
+					assert.equal(options.show, false);
+					sessionWindow = this;
+				}
+			},
 			Menu: { buildFromTemplate: (template) => template },
 			nativeImage: { createFromPath: () => ({ isEmpty: () => false, resize: () => ({}) }) },
 			Tray: FakeTray,
@@ -80,6 +90,8 @@ async function launchTray(env, firstForkFailure, stopBridgeChild = async child =
 		forkEnvironments,
 		children,
 		appQuits: () => appQuits,
+		logOff: () => sessionWindow.emit('query-session-end'),
+		setLogin: checked => menu.find(item => item.label === 'Launch on login').click({ checked }),
 		quit: () => app.quit(),
 		restart: () => menu.find((item) => item.label === 'Restart bridge').click(),
 	};
@@ -129,6 +141,46 @@ async function testWindowsRestart() {
 }
 
 async function run() {
+	const directory = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-login-'));
+	try {
+		const login = { directory };
+		const gpu = { AI_MODEL_RELAY_GL_VIDEO_BACKEND: 'wgl', AI_MODEL_RELAY_GL_VIDEO_SANDBOX_ENABLED: '1' };
+		const initial = await launchTray({ ...gpu, PRIVATE_TOKEN: 'never-persist' }, undefined, undefined, login);
+		initial.setLogin(true);
+		assert.equal(login.enabled, true);
+		const restored = await launchTray({}, undefined, undefined, login);
+		await restored.restart();
+		for (const env of restored.forkEnvironments) {
+			assert.equal(env.AI_MODEL_RELAY_GL_VIDEO_BACKEND, 'wgl');
+			assert.equal(env.PRIVATE_TOKEN, undefined);
+		}
+		const override = await launchTray({ AI_MODEL_RELAY_GL_VIDEO_BACKEND: 'egl' }, undefined, undefined, login);
+		assert.equal(override.forkEnvironments[0].AI_MODEL_RELAY_GL_VIDEO_SANDBOX_ENABLED, undefined);
+		restored.setLogin(false);
+		assert.equal(login.enabled, false);
+		const disabled = await launchTray({}, undefined, undefined, login);
+		assert.equal(disabled.forkEnvironments[0].AI_MODEL_RELAY_GL_VIDEO_BACKEND, undefined);
+		disabled.setLogin(true);
+		const again = await launchTray({}, undefined, undefined, login);
+		assert.equal(again.forkEnvironments[0].AI_MODEL_RELAY_GL_VIDEO_BACKEND, 'wgl');
+		again.logOff();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(again.appQuits(), 1);
+		let attempts = 0;
+		const retry = await launchTray({}, undefined, async child => {
+			if (++attempts === 1) throw new Error('shutdown delayed');
+			child.emit('exit', 0);
+			return { prepared: true };
+		}, login);
+		retry.logOff();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(retry.appQuits(), 0);
+		retry.logOff();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(retry.appQuits(), 1);
+	} finally {
+		fs.rmSync(directory, { recursive: true, force: true });
+	}
 	await testWindowsRestart();
 	for (const mode of ['1', 'd3d12', 'd3d12-surfaceless', 'd3d12-mesa25']) {
 		const enabled = { [probeFlag]: mode };
