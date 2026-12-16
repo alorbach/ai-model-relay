@@ -145,10 +145,39 @@ test('native WGL exposes only its supported format and rejects invalid jobs befo
   assert.equal(cap.shader, 'ambient-v1');
   assert.deepEqual(cap.streaming.output_formats, ['mp4']);
   assert.equal(cap.streaming.max_duration_sec, 600);
+  assert.equal(cap.streaming.max_input_bytes, 512 * 1024 ** 2);
+  assert.equal(cap.gl_video_plan_version, 2);
+  assert.equal(cap.audio_channels_max, 2);
+  assert.equal(cap.audio_bitrate_max, '512k');
+  assert.equal(cap.audio_copy, true);
+  assert.equal(cap.textures_max, 8);
+  assert.equal(cap.texture_size_max, 8192);
+  assert.equal(cap.texture_array_layers_max, 0);
+  assert.equal(cap.frame_data_floats, 16);
+  assert.equal(cap.color_tags, true);
   for (const patch of [{ duration_sec: 601 }, { duration_sec: 0.001 }, { output_format: 'segments_zip' }]) {
     assert.equal((await app.submit(randomUUID(), patch)).status, 400);
   }
   assert.equal(app.counts().pins, 0);
+});
+
+test('only WGL accepts v2 options and binds them to the request ID', async t => {
+  const app = await setup(t, { backend: 'wgl' });
+  const egl = await setup(t);
+  const options = { plan_version: 2, audio_bitrate: '320k', video_codec: 'hevc',
+    color_primaries: 'bt2020', color_trc: 'bt709', colorspace: 'bt2020nc', color_range: 'tv' };
+  assert.equal((await egl.submit('egl', options)).status, 400);
+  for (const patch of [{ plan_version: '2' }, { plan_version: 3 }, { audio_bitrate: '513k' },
+    { audio_bitrate: '63k' }, { video_codec: 'libx264' }, { color_range: 'unknown' },
+    { audio_copy: true }, { plan_version: 2, audio_copy: true, params: { audio_file: '../song.opus' } },
+    { plan_version: 2, audio_copy: true, audio_bitrate: '320k', params: { audio_file: 'song.m4a' } }]) {
+    assert.equal((await app.submit(randomUUID(), patch)).status, 400);
+  }
+  assert.equal(app.counts().pins, 0);
+  const response = await app.submit('v2', options);
+  assert.equal(response.status, 202);
+  assert.equal(response.json.job.plan_version, 2);
+  assert.equal((await app.submit('v2', { ...options, audio_bitrate: '256k' })).status, 409);
 });
 
 test('custom shaders require operator opt-in, a safe path and their own idempotency identity', async t => {
@@ -166,6 +195,7 @@ test('custom shaders require operator opt-in, a safe path and their own idempote
   const response = await app.submit('custom', shader);
   assert.equal(response.status, 202);
   assert.equal(response.json.job.shader, 'project');
+  assert.equal(response.json.job.plan_version, 1);
   assert.equal((await app.submit('custom', { fragment_shader: 'b.glsl' })).status, 409);
   assert.equal((await app.submit('custom', {})).status, 409);
   await app.waitForStatus(response.json.job, 'completed');

@@ -37,7 +37,7 @@ internal static unsafe class Isolation
     private const nuint ProcThreadAttributeSecurityCapabilities = 0x00020009;
     private const nuint ProcThreadAttributeJobList = 0x0002000d;
 
-    internal static int Launch(string[] args)
+    internal static int Launch(string[] args, bool v2)
     {
         if (args is not ["--probe"] && (args.Length != 4 || args.Any(argument =>
             argument.Length is 0 or > 6 || argument.Any(character => !char.IsAsciiDigit(character)))))
@@ -59,7 +59,7 @@ internal static unsafe class Isolation
             "CreateAppContainerProfile");
         try
         {
-            return LaunchInContainer(executable, args, sid, input, output, error);
+            return LaunchInContainer(executable, args, v2, sid, input, output, error);
         }
         finally
         {
@@ -134,7 +134,7 @@ internal static unsafe class Isolation
         return duplicate;
     }
 
-    private static int LaunchInContainer(string executable, string[] args, nint sid, SafeFileHandle input,
+    private static int LaunchInContainer(string executable, string[] args, bool v2, nint sid, SafeFileHandle input,
         SafeFileHandle output, SafeFileHandle error)
     {
         using SafeFileHandle job = CreateJobObject(0, null);
@@ -150,7 +150,8 @@ internal static unsafe class Isolation
             throw Win32Failure("SetInformationJobObject");
 
         string environment = BuildEnvironment(sid);
-        char[] commandLine = $"\"{executable}\" --isolated-child {string.Join(' ', args)}\0".ToCharArray();
+        string version = v2 ? "--v2 " : "";
+        char[] commandLine = $"\"{executable}\" --isolated-child {version}{string.Join(' ', args)}\0".ToCharArray();
         string directory = Path.GetDirectoryName(executable) ?? throw new InvalidOperationException("Renderer directory unavailable.");
 
         var capabilities = new SecurityCapabilities { AppContainerSid = sid };

@@ -5,7 +5,8 @@ const { statfs } = require('fs/promises');
 const { PassThrough, Readable } = require('stream');
 const { pipeline } = require('stream/promises');
 const { RenderArtifactStore } = require('./render-artifact-store');
-const { validateGlVideoPayload, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES } = require('./render-gl-video-sandbox');
+const { validateGlVideoPayload, MAX_INPUT_BYTES, WGL_MAX_INPUT_BYTES, MAX_OUTPUT_BYTES } = require('./render-gl-video-sandbox');
+const { WGL_CAPABILITIES } = require('./gl-video-options');
 
 const PREFIX = '/v1/relay/jobs/render/gl-video';
 const ITEM = new RegExp(`^${PREFIX}/([0-9a-f-]{36})(?:/(cancel|artifacts/result))?$`);
@@ -72,6 +73,7 @@ function failureLogTail(lines) {
 function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requirePairing, uploads, storageBudget }) {
   const enabled = config.enabled === true;
   const native = config.backend === 'wgl';
+  const maxInputBytes = native ? WGL_MAX_INPUT_BYTES : MAX_INPUT_BYTES;
   const storageConfigured = enabled && !!config.artifactRoot && config.artifactPrivateRootConfirmed === true;
   const configured = storageConfigured && !!uploads?.pin;
   const jobs = new Map();
@@ -141,10 +143,10 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
       quarantined: enabled && workerQuarantined,
       backend: native ? 'wgl' : 'egl',
       project_shaders: native && config.allowProjectShaders === true && state?.operational === true && configured && !closing && !storageFault && !workerQuarantined,
-      ...(native ? { shader: 'ambient-v1', input_protocol: 'wgl-plan' } : {}),
+      ...(native ? { shader: 'ambient-v1', input_protocol: 'wgl-plan', ...WGL_CAPABILITIES } : {}),
       process_local_only: true,
       streaming: { configured, max_width: 3840, max_height: 2160, max_fps: 60, max_duration_sec: native ? 600 : 7200,
-        max_timeout_sec: 7200, max_input_bytes: MAX_INPUT_BYTES, max_output_bytes: MAX_OUTPUT_BYTES,
+        max_timeout_sec: 7200, max_input_bytes: maxInputBytes, max_output_bytes: MAX_OUTPUT_BYTES,
         output_formats: native ? ['mp4'] : ['mp4', 'segments_zip'], retention_ms: RETENTION_MS,
         max_workspaces: MAX_WORKSPACES, max_owner_workspaces: MAX_OWNER_WORKSPACES },
       ...(storageBudget ? { storage: { ...storageBudget.snapshot(), retention_ms: RETENTION_MS } } : {}),
@@ -157,7 +159,7 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
     const elapsed = job.startedAt === undefined ? 0 : (job.stoppedAt ?? performance.now()) - job.startedAt;
     return {
       id: job.id, request_id: job.requestId, status: active?.status || job.status,
-      ...(native ? { shader: job.custom ? 'project' : 'ambient-v1' } : {}),
+      ...(native ? { shader: job.custom ? 'project' : 'ambient-v1', plan_version: job.planVersion } : {}),
       backend: native ? 'wgl' : 'egl',
       status_url: `${PREFIX}/${job.id}`, cancel_url: `${PREFIX}/${job.id}/cancel`,
       progress: job.progress, fps: job.fps, elapsed_seconds: Math.floor(elapsed) / 1000, gpu_renderer: job.gpuRenderer,
@@ -210,7 +212,8 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
       publishing.catch(error => output.destroy(error));
 
       terminationConfirmed = false;
-      result = await sandbox.runStream(payload, session, input, output, updateProgress);
+      result = await sandbox.runStream(payload, session, input, output, updateProgress,
+        payload.audio_copy ? { open: () => lease.open(), size: lease.sizeBytes } : undefined);
       terminationConfirmed = result?.termination_confirmed === true;
       if (result?.gpu_renderer) job.gpuRenderer = printable(result.gpu_renderer, 256) || job.gpuRenderer;
       if (!result?.success || !terminationConfirmed || session.signal.aborted) {
@@ -309,6 +312,7 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
     }
     let preparationDone;
     const job = { ...owner, key, hash, id: crypto.randomUUID(), requestId: body.request_id, status: 'preparing', custom: !!payload.fragment_shader,
+      planVersion: payload.plan_version ?? 1,
       progress: 0, fps: null, gpuRenderer: null, prepared: new Promise(resolve => { preparationDone = resolve; }) };
     jobs.set(job.id, job);
     idempotency.set(key, job);
@@ -322,7 +326,7 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
       if (!availability().operational) { job.admissionFailure = [503, 'gl_video_unavailable']; return; }
       lease = await uploads.pin({ id: payload.upload_id, origin: owner.origin, token });
       if (!availability().operational) { job.admissionFailure = [503, 'gl_video_unavailable']; return; }
-      if (!Number.isSafeInteger(lease.sizeBytes) || lease.sizeBytes < 1 || lease.sizeBytes > MAX_INPUT_BYTES) {
+      if (!Number.isSafeInteger(lease.sizeBytes) || lease.sizeBytes < 1 || lease.sizeBytes > maxInputBytes) {
         job.admissionFailure = [413, 'gl_video_input_limit'];
         return;
       }

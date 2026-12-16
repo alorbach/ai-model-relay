@@ -14,6 +14,21 @@ import bootstrap
 
 
 class WorkerTests(unittest.TestCase):
+    def test_copy_only_accepts_matching_stereo_tracks(self):
+        track = dict(codec_name='aac', profile='LC', sample_rate='48000', channels=2,
+                     start_time='0', duration='10')
+        with mock.patch.object(bootstrap.subprocess, 'run') as probe:
+            probe.return_value.returncode = 0
+            for patch in [{}, {'codec_name': 'opus'}, {'channels': 1}, {'duration': '9'},
+                          {'start_time': '0.1'}, {'profile': 'HE-AAC'}, {'sample_rate': '44100'}]:
+                probe.return_value.stdout = json.dumps({'streams': [track | patch]})
+                args = ('output.mp4', 'mov', {}, float('inf'), 10)
+                if not patch or 'codec_name' in patch:
+                    self.assertEqual(bootstrap.check_copy_audio(*args), patch.get('codec_name', 'aac'))
+                else:
+                    with self.assertRaises(bootstrap.WorkerError):
+                        bootstrap.check_copy_audio(*args)
+
     def test_header_leaves_archive_bytes_in_stream(self):
         header = {'width': 3840, 'height': 2160, 'fps': 60, 'entrypoint': 'src/main.py',
                   'params': {'theme': 'night'}, 'duration_sec': 0.5}
@@ -42,6 +57,22 @@ class WorkerTests(unittest.TestCase):
                      'shaders/./scene.frag', 'shaders//scene.frag', 'bad\0.frag', 'a' * 513 + '.frag'):
             with self.subTest(name=name), self.assertRaises(bootstrap.WorkerError):
                 settings_with(name, True)
+
+    def test_plan_version_is_wgl_only_and_defaults_to_v1(self):
+        header = {'width': 2, 'height': 2, 'fps': 60, 'entrypoint': 'main.py', 'duration_sec': 1}
+
+        def read(overrides, prepare_wgl):
+            payload = json.dumps(header | overrides).encode()
+            return bootstrap.read_settings(io.BytesIO(struct.pack('>Q', len(payload)) + payload), prepare_wgl)
+
+        self.assertEqual(read({}, True)['plan_version'], 1)
+        self.assertEqual(read({'plan_version': 2}, True)['plan_version'], 2)
+        self.assertNotIn('plan_version', read({}, False))
+        with self.assertRaisesRegex(bootstrap.WorkerError, 'requires WGL'):
+            read({'plan_version': 2}, False)
+        for value in (0, 3, True, 2.0, '2', None):
+            with self.subTest(value=value), self.assertRaisesRegex(bootstrap.WorkerError, 'invalid plan_version'):
+                read({'plan_version': value}, True)
 
     def test_extracts_regular_project_without_trusting_archive_modes(self):
         archive = io.BytesIO()
@@ -112,6 +143,9 @@ class WorkerTests(unittest.TestCase):
         prepare = bootstrap.worker_options(settings, prepare_wgl=True)['env']
         self.assertNotIn('RELAY_GL_VIDEO_MODE', standard)
         self.assertEqual(prepare['RELAY_GL_VIDEO_MODE'], 'wgl-plan')
+        self.assertEqual(prepare['RELAY_GL_VIDEO_PLAN_VERSION'], '1')
+        self.assertEqual(bootstrap.worker_options(settings | {'plan_version': 2}, True)['env']
+                         ['RELAY_GL_VIDEO_PLAN_VERSION'], '2')
         self.assertNotIn('NVIDIA_DRIVER_CAPABILITIES', prepare)
         self.assertEqual(prepare['RELAY_GL_VIDEO_DURATION_SEC'], '1')
         self.assertNotIn('shaders/scene.frag', prepare.values())
@@ -158,6 +192,64 @@ class WorkerTests(unittest.TestCase):
                         self.assertEqual(stream.getvalue(), b'')
             finally:
                 path.chmod(0o644)
+
+    def test_wgl_plan_v2_validates_header_descriptors_frames_and_size_before_streaming(self):
+        duration = 0.125
+        frames = 2
+        textures = [(1, 2, 0), (3, 1, 15)]
+        descriptors = b''.join(struct.pack('<III', *texture) for texture in textures)
+        bass = struct.pack('<2f', 0.0, 1.0)
+        data = struct.pack('<32f', *range(-16, 16))
+        rgba = bytes(range(20))
+        shader = b'#version 330 core\n'
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'plan.bin'
+            try:
+                for rate in (44100, 48000):
+                    with self.subTest(rate=rate):
+                        samples = 5513 if rate == 44100 else 6000
+                        pcm = struct.pack('<hh', -123, 123) * samples
+                        plan = struct.pack('<4sII', b'GLV2', rate, len(textures)) + descriptors + bass + data + rgba + pcm
+                        path.write_bytes(plan)
+                        path.chmod(0o444)
+                        stream = io.BytesIO()
+                        bootstrap.stream_wgl_plan_v2(path, frames, duration, stream, shader)
+                        self.assertEqual(stream.getvalue(), plan + struct.pack('<I', len(shader)) + shader)
+                        path.chmod(0o644)
+
+                for offset, replacement in ((0, b'GLV1'), (4, struct.pack('<I', 32000)),
+                                            (8, struct.pack('<I', 0)), (8, struct.pack('<I', 9)),
+                                            (12, struct.pack('<I', 0)), (16, struct.pack('<I', 8193)),
+                                            (20, struct.pack('<I', 16)), (36, struct.pack('<f', 1.1)),
+                                            (40, struct.pack('<f', float('nan'))), (44, struct.pack('<f', float('inf'))),
+                                            (len(plan) - 1, b''), (len(plan), b'\0')):
+                    with self.subTest(offset=offset, replacement=replacement):
+                        path.write_bytes(plan[:offset] + replacement + plan[offset + max(len(replacement), 1):])
+                        path.chmod(0o444)
+                        stream = io.BytesIO()
+                        with self.assertRaises(bootstrap.WorkerError):
+                            bootstrap.stream_wgl_plan_v2(path, frames, duration, stream)
+                        self.assertEqual(stream.getvalue(), b'')
+                        path.chmod(0o644)
+            finally:
+                path.chmod(0o644)
+
+    def test_wgl_plan_v2_maximum_texture_layout_uses_a_bounded_stream_copy(self):
+        header = struct.pack('<4sII', b'GLV2', 48000, 8)
+        descriptors = struct.pack('<III', 8192, 8192, 15) * 8
+        frames = bytes(4 * 17)
+        duration = 1
+        size = len(header) + len(descriptors) + len(frames) + 8 * 4 * 8192**2 + 4 * 48000
+        plan = mock.Mock()
+        plan.open.return_value = io.BytesIO(header + descriptors + frames)
+        output = io.BytesIO()
+        with mock.patch.object(bootstrap, 'regular_output', return_value=size), \
+                mock.patch.object(bootstrap.shutil, 'copyfileobj') as copy:
+            bootstrap.stream_wgl_plan_v2(plan, 1, duration, output)
+            source, destination, chunk_size = copy.call_args.args
+            self.assertIs(source, plan.open.return_value)
+            self.assertIs(destination, output)
+            self.assertEqual(chunk_size, bootstrap.BLOCK_SIZE)
 
     @unittest.skipUnless(os.name == 'posix', 'requires unprivileged symlink creation')
     def test_wgl_plan_rejects_nonregular_output(self):

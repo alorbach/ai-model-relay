@@ -8,12 +8,17 @@ const path = require('node:path');
 const { Readable, Transform, Writable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { StringDecoder } = require('node:string_decoder');
+const { normalizeWglOptions } = require('./gl-video-options');
 
 const MAX_OUTPUT_BYTES = 20 * 1024 ** 3;
 // FFmpeg can finish a packet and update the MP4 index beyond its -fs threshold.
 const ENCODER_FILE_LIMIT = MAX_OUTPUT_BYTES - 64 * 1024 ** 2;
 const MAX_LOG_BYTES = 8 * 1024 ** 2;
 const SAMPLE_RATE = 48000;
+const AAC_SAMPLES_PER_FRAME = 1024;
+const MAX_SHADER_BYTES = 128 * 1024;
+const PLAN_CHUNK_BYTES = 64 * 1024;
+const PLAN_V2_MAGIC = Buffer.from('GLV2');
 
 function localAbsolutePath(value) {
   return typeof value === 'string' && /^[a-z]:[\\/][^:\x00-\x1f]*$/i.test(value);
@@ -23,37 +28,118 @@ function cancellationCode(signal) {
   return ['timeout', 'stream_error'].includes(signal?.reason) ? signal.reason : 'cancelled';
 }
 
-function readPlan(settings, plan) {
-  if (!settings || !Buffer.isBuffer(plan)) return null;
+function readVideoSettings(settings) {
+  if (!settings) return null;
   const { width, height, fps, duration_sec: seconds } = settings;
   if (!Number.isInteger(width) || width < 2 || width > 3840 || width % 2 ||
       !Number.isInteger(height) || height < 2 || height > 2160 || height % 2 ||
       !Number.isInteger(fps) || fps < 1 || fps > 60 ||
       !Number.isFinite(seconds) || seconds <= 0 || seconds > 600) return null;
   const frames = Math.round(seconds * fps);
-  const pixels = width * height;
-  const textureEnd = frames * 4 + pixels * 4;
-  const pcmEnd = textureEnd + Math.round(seconds * SAMPLE_RATE) * 2;
   if (!frames) return null;
+  const options = { params: settings.params };
+  if (!normalizeWglOptions(settings, options, true)) return null;
+  const { plan_version: version = 1, video_codec: codec = 'h264', audio_bitrate: bitrate = '320k', audio_copy: audioCopy = false,
+    color_primaries: primaries = 'bt709', color_trc: transfer = 'bt709',
+    colorspace: matrix = 'bt709', color_range: range = 'tv' } = options;
+  const pixels = width * height;
   const custom = Object.hasOwn(settings, 'fragment_shader');
-  if (custom) {
-    const size = plan.length - pcmEnd - 4;
-    if (size < 1 || size > 65536 || plan.readUInt32LE(pcmEnd) !== size) return null;
-    for (const byte of plan.subarray(pcmEnd + 4)) {
-      if ((byte < 32 && byte !== 9 && byte !== 10 && byte !== 13) || byte > 126) return null;
-    }
-  } else if (plan.length !== pcmEnd) return null;
-  for (let offset = 0; offset < frames * 4; offset += 4) {
-    const bass = plan.readFloatLE(offset);
-    if (!Number.isFinite(bass) || bass < 0 || bass > 1) return null;
-  }
+  const color = version === 2 || ['color_primaries', 'color_trc', 'colorspace', 'color_range']
+    .some(field => Object.hasOwn(settings, field)) ? { primaries, transfer, matrix, range } : null;
   return {
-    args: [...(custom ? ['--isolated'] : []), ...[width, height, fps, frames].map(String)],
-    size: `${width}x${height}`, fps, frames, rawVideoBytes: frames * pixels * 3,
-    input: [plan.subarray(0, textureEnd), ...(custom ? [plan.subarray(pcmEnd)] : [])],
-    pcm: plan.subarray(textureEnd, pcmEnd),
-    profileId: custom ? randomUUID() : null,
+    args: [...(custom ? ['--isolated'] : []), ...(version === 2 ? ['--v2'] : []),
+      ...[width, height, fps, frames].map(String)],
+    version, custom, size: `${width}x${height}`, fps, frames, seconds, pixels, rawVideoBytes: frames * pixels * 3,
+    codec, bitrate, color, audioCopy,
   };
+}
+
+function validBass(buffer) {
+  for (let offset = 0; offset < buffer.length; offset += 4) {
+    const bass = buffer.readFloatLE(offset);
+    if (!Number.isFinite(bass) || bass < 0 || bass > 1) return false;
+  }
+  return true;
+}
+
+function validShader(buffer) {
+  if (buffer.readUInt32LE(0) !== buffer.length - 4) return false;
+  for (const byte of buffer.subarray(4)) {
+    if (byte === 92 || (byte < 32 && byte !== 9 && byte !== 10 && byte !== 13) || byte > 126) return false;
+  }
+  return true;
+}
+
+function validTrailerSize(video, size) {
+  return video.custom ? size >= 5 && size <= MAX_SHADER_BYTES + 4 : size === 0;
+}
+
+function readPlanV1(video, plan) {
+  if (!Buffer.isBuffer(plan)) return null;
+  const bassEnd = video.frames * 4;
+  const textureEnd = bassEnd + video.pixels * 4;
+  const pcmBytes = Math.round(video.seconds * SAMPLE_RATE) * 2;
+  const pcmEnd = textureEnd + pcmBytes;
+  const trailer = plan.subarray(pcmEnd);
+  if (!validTrailerSize(video, plan.length - pcmEnd) || !validBass(plan.subarray(0, bassEnd)) ||
+      (video.custom && !validShader(trailer))) return null;
+  return { pcmBytes, pcmRate: SAMPLE_RATE, channels: 1, pcm: plan.subarray(textureEnd, pcmEnd),
+    input: [plan.subarray(0, textureEnd), ...(video.custom ? [trailer] : [])] };
+}
+
+async function readPlanBytes(file, offset, length) {
+  const buffer = Buffer.allocUnsafe(length);
+  let filled = 0;
+  while (filled < length) {
+    const { bytesRead } = await file.read(buffer, filled, length - filled, offset + filled);
+    if (!bytesRead) throw new Error('Incomplete render plan');
+    filled += bytesRead;
+  }
+  return buffer;
+}
+
+async function* streamPlanRanges(file, ranges) {
+  for (const [start, end] of ranges) {
+    for (let offset = start; offset < end; offset += PLAN_CHUNK_BYTES) {
+      yield await readPlanBytes(file, offset, Math.min(end - offset, PLAN_CHUNK_BYTES));
+    }
+  }
+}
+
+async function readPlanV2(video, file, size) {
+  const info = await file.stat();
+  if (!info.isFile() || info.size !== size) return null;
+  const header = await readPlanBytes(file, 0, 12);
+  const pcmRate = header.readUInt32LE(4);
+  const textures = header.readUInt32LE(8);
+  if (!header.subarray(0, 4).equals(PLAN_V2_MAGIC) || ![44100, SAMPLE_RATE].includes(pcmRate) ||
+      textures < 1 || textures > 8) return null;
+
+  const descriptors = await readPlanBytes(file, header.length, textures * 12);
+  let textureBytes = 0;
+  for (let offset = 0; offset < descriptors.length; offset += 12) {
+    const width = descriptors.readUInt32LE(offset);
+    const height = descriptors.readUInt32LE(offset + 4);
+    const flags = descriptors.readUInt32LE(offset + 8);
+    if (width < 1 || width > 8192 || height < 1 || height > 8192 || flags > 15) return null;
+    textureBytes += width * height * 4;
+  }
+  const bassStart = header.length + descriptors.length;
+  const bassEnd = bassStart + video.frames * 4;
+  const dataEnd = bassEnd + video.frames * 16 * 4;
+  const textureEnd = dataEnd + textureBytes;
+  const pcmBytes = Math.round(video.seconds * pcmRate) * 4;
+  const pcmEnd = textureEnd + pcmBytes;
+  if (!validTrailerSize(video, size - pcmEnd)) return null;
+  if (!validBass(await readPlanBytes(file, bassStart, bassEnd - bassStart))) return null;
+  for await (const data of streamPlanRanges(file, [[bassEnd, dataEnd]])) {
+    for (let offset = 0; offset < data.length; offset += 4) {
+      if (!Number.isFinite(data.readFloatLE(offset))) return null;
+    }
+  }
+  if (video.custom && !validShader(await readPlanBytes(file, pcmEnd, size - pcmEnd))) return null;
+  return { pcmBytes, pcmRate, channels: 2, pcm: streamPlanRanges(file, [[textureEnd, pcmEnd]]),
+    input: streamPlanRanges(file, [[0, textureEnd], [pcmEnd, size]]) };
 }
 
 function observeDiagnostics(frames, onProgress) {
@@ -124,17 +210,40 @@ function observeDiagnostics(frames, onProgress) {
 }
 
 function encoderArgs(video, pcmFile, resultFile) {
+  const hevc = video.codec === 'hevc';
+  const duration = video.frames / video.fps;
+  const audioSamples = Math.round(duration * SAMPLE_RATE);
+  // Media Foundation can return only its priming packet for a clip no longer than one AAC frame.
+  const mediaFoundation = video.version === 2 && video.bitrate === '320k' && audioSamples > AAC_SAMPLES_PER_FRAME;
+  const colorArgs = [];
+  if (video.color) {
+    const { primaries, transfer, matrix, range } = video.color;
+    const scale = `scale=in_range=pc:out_range=${range}:out_color_matrix=${matrix === 'bt709' ? 'bt709' : 'bt2020'}`;
+    const setparams = `setparams=range=${range}:color_primaries=${primaries}:color_trc=${transfer}:colorspace=${matrix}`;
+    colorArgs.push('-vf', `${scale},format=yuv420p,${setparams}`,
+      '-color_primaries', primaries, '-color_trc', transfer, '-colorspace', matrix, '-color_range', range);
+  }
+  // Media Foundation emits complete AAC frames. Limit the final MP4 sample duration to the video timeline.
+  const audioCodecArgs = mediaFoundation ? ['-c:a', 'aac_mf', '-bsf:a',
+    `setts=duration='min(DURATION,max(1,${audioSamples}-PTS))'`]
+    : ['-c:a', 'aac', '-profile:a', 'aac_low'];
+  const audioInput = video.audioCopy ? [] : ['-protocol_whitelist', 'file', '-f', 's16le',
+    '-ar', String(video.pcmRate), '-ac', String(video.channels), '-i', pcmFile];
+  const audioOutput = video.audioCopy ? ['-an'] : ['-af', video.version === 2 ? 'aresample=48000,apad' : 'apad',
+    ...audioCodecArgs, '-b:a', video.bitrate, '-ar', String(SAMPLE_RATE), '-ac', '2'];
   return [
     '-hide_banner', '-loglevel', 'warning', '-nostdin', '-n',
     '-protocol_whitelist', 'pipe', '-f', 'rawvideo', '-pixel_format', 'rgb24', '-video_size', video.size,
     '-framerate', String(video.fps), '-i', 'pipe:0',
-    '-protocol_whitelist', 'file', '-f', 's16le', '-ar', String(SAMPLE_RATE), '-ac', '1', '-i', pcmFile,
-    '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'h264_nvenc', '-preset', 'p5',
+    ...audioInput, '-map', '0:v:0', ...(video.audioCopy ? [] : ['-map', '1:a:0']),
+    '-c:v', hevc ? 'hevc_nvenc' : 'h264_nvenc', '-preset', 'p5',
     '-tune', 'hq', '-rc', 'vbr', '-cq', '19', '-b:v', '45M', '-maxrate', '68M',
-    '-bufsize', '90M', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-g', '120', '-bf', '3',
-    '-af', 'apad', '-c:a', 'aac', '-b:a', '320k', '-ar', String(SAMPLE_RATE), '-ac', '2',
-    '-t', (video.frames / video.fps).toFixed(9), '-fs', String(ENCODER_FILE_LIMIT),
-    '-movflags', '+faststart', '-f', 'mp4', resultFile,
+    '-bufsize', '90M', '-profile:v', hevc ? 'main' : 'high', ...(hevc ? ['-tag:v', 'hvc1'] : []),
+    '-pix_fmt', 'yuv420p', '-g', '120', '-bf', '3', ...colorArgs,
+    ...audioOutput,
+    '-t', duration.toFixed(9), '-fs', String(ENCODER_FILE_LIMIT),
+    '-movflags', '+faststart', ...(video.version === 2 ? ['-movie_timescale', String(SAMPLE_RATE)] : []),
+    '-f', 'mp4', resultFile,
   ];
 }
 
@@ -164,8 +273,19 @@ function createNativeVideoRunner({
     return artifactSpace.bavail * artifactSpace.bsize >= outputBytes;
   }
 
-  return async function runNativeVideo({ settings, plan, rendererExecutable, ffmpegExecutable, artifactRoot, output, signal, onProgress } = {}) {
-    const video = readPlan(settings, plan);
+  return async function runNativeVideo({ settings, plan, rendererExecutable, ffmpegExecutable, artifactRoot, output,
+    signal, onProgress, muxAudio } = {}) {
+    const video = readVideoSettings(settings);
+    let planFile, input;
+    try {
+      if (video?.version === 2 && typeof plan?.path === 'string' && path.isAbsolute(plan.path) &&
+          Number.isSafeInteger(plan.size) && plan.size >= 12) {
+        planFile = await fs.open(plan.path, 'r');
+        input = await readPlanV2(video, planFile, plan.size);
+      } else if (video?.version === 1) {
+        input = readPlanV1(video, plan);
+      }
+    } catch { /* An incomplete or inaccessible plan cannot be handed to the native children. */ }
     let shaderWatch;
     const diagnostics = observeDiagnostics(video?.frames, report => {
       shaderWatch?.refresh();
@@ -179,12 +299,18 @@ function createNativeVideoRunner({
       gpu_renderer: diagnostics.gpuRenderer,
       benchmark: code === null ? diagnostics.benchmark : null,
     });
-    if (!video) return result('plan_invalid');
+    const reject = async code => {
+      await planFile?.close().catch(() => {});
+      return result(code);
+    };
+    if (!input) return reject('plan_invalid');
     if (platform !== 'win32' || !localAbsolutePath(systemRoot) || !tempRoot ||
         !localAbsolutePath(rendererExecutable) || path.win32.basename(rendererExecutable).toLowerCase() !== 'glvideo.exe' ||
-        !localAbsolutePath(ffmpegExecutable) || path.win32.extname(ffmpegExecutable).toLowerCase() !== '.exe') return result('native_unavailable');
-    if (!output?.write || !output.on || output.destroyed || output.writableEnded) return result('stream_invalid');
-    if (signal?.aborted) return result(cancellationCode(signal));
+        !localAbsolutePath(ffmpegExecutable) || path.win32.extname(ffmpegExecutable).toLowerCase() !== '.exe') return reject('native_unavailable');
+    if (!output?.write || !output.on || output.destroyed || output.writableEnded) return reject('stream_invalid');
+    if (signal?.aborted) return reject(cancellationCode(signal));
+    if (video.audioCopy && typeof muxAudio !== 'function') return reject('audio_copy_unavailable');
+    Object.assign(video, input, { profileId: video.custom ? randomUUID() : null });
 
     const lifetime = new AbortController();
     let notifyStop;
@@ -268,12 +394,14 @@ function createNativeVideoRunner({
     };
 
     try {
-      const room = await Promise.race([hasCapacity(artifactRoot, video.pcm.length).catch(() => false), stopped]);
+      const room = await Promise.race([hasCapacity(artifactRoot, video.audioCopy ? 0 : video.pcmBytes).catch(() => false), stopped]);
       if (!room || lifetime.signal.aborted) return result(lifetime.signal.reason ?? 'native_storage_unavailable');
       directory = await fs.mkdtemp(path.join(tempRoot, 'relay-gl-video-'));
-      pcmFile = path.join(directory, 'audio.s16le');
       resultFile = path.join(directory, 'result.mp4');
-      await fs.writeFile(pcmFile, video.pcm, { flag: 'wx', mode: 0o600, signal: lifetime.signal });
+      if (!video.audioCopy) {
+        pcmFile = path.join(directory, 'audio.s16le');
+        await fs.writeFile(pcmFile, video.pcm, { flag: 'wx', mode: 0o600, signal: lifetime.signal });
+      }
       if (!lifetime.signal.aborted) {
         if (video.profileId) shaderWatch = setTimeout(() => stop('shader_stalled'), shaderStallMs);
         const renderer = launch(rendererExecutable, video.args, true, directory);
@@ -309,6 +437,10 @@ function createNativeVideoRunner({
                 const stat = await file.stat();
                 if (!stat.isFile() || !stat.size) stop('output_empty');
                 else if (stat.size >= ENCODER_FILE_LIMIT) stop('output_limit');
+                else if (video.audioCopy) {
+                  try { await muxAudio(resultFile, options); }
+                  catch { stop('audio_copy_failed'); }
+                }
                 else {
                   let transferred = 0;
                   // Keep the caller's EOF gate while letting its write callbacks pace reads.
@@ -349,6 +481,7 @@ function createNativeVideoRunner({
         }
       }
       if (confirmed && !await clean()) stop('native_cleanup_failed');
+      await planFile?.close().catch(() => stop('native_cleanup_failed'));
       signal?.removeEventListener('abort', cancel);
       output.removeListener('error', outputFailure);
       output.removeListener('close', outputFailure);

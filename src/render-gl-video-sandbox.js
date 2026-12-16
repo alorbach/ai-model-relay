@@ -1,20 +1,26 @@
 'use strict';
 
 const path = require('path');
+const os = require('os');
+const { promises: fs, createReadStream, createWriteStream } = require('fs');
 const { randomUUID } = require('crypto');
 const { spawn } = require('child_process');
 const { Readable, Transform, Writable } = require('stream');
-const { pipeline } = require('stream/promises');
+const { finished, pipeline } = require('stream/promises');
 const { StringDecoder } = require('string_decoder');
 const { setTimeout: delay } = require('timers/promises');
+const { WGL_OPTION_KEYS, normalizeWglOptions } = require('./gl-video-options');
 
 const MAX_INPUT_BYTES = 256 * 1024 ** 2;
+const WGL_MAX_INPUT_BYTES = 512 * 1024 ** 2;
+const WGL_MAX_FRAGMENT_SHADER_BYTES = 128 * 1024;
+const WGL_MAX_TEXTURE_BYTES = 8 * 4 * 8192 ** 2;
 const MAX_OUTPUT_BYTES = 20 * 1024 ** 3;
 const MAX_HEADER_BYTES = 256 * 1024;
 const CONTROL_TIMEOUT_MS = 5000;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const IMAGE = /^sha256:[a-f0-9]{64}$/;
-const PAYLOAD_KEYS = new Set(['upload_id', 'entrypoint', 'fragment_shader', 'params', 'width', 'height', 'fps', 'duration_sec', 'output_format', 'timeout_sec']);
+const PAYLOAD_KEYS = new Set(['upload_id', 'entrypoint', 'fragment_shader', 'params', 'width', 'height', 'fps', 'duration_sec', 'output_format', 'timeout_sec', ...WGL_OPTION_KEYS]);
 
 function preparePayload(payload, native) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).some(key => !PAYLOAD_KEYS.has(key))) return null;
@@ -29,6 +35,7 @@ function preparePayload(payload, native) {
     !Number.isFinite(duration_sec) || duration_sec <= 0 || duration_sec > 7200 ||
     !['mp4', 'segments_zip'].includes(output_format) || !inRange(timeout_sec, 1, 7200)) return null;
   const settings = { upload_id, entrypoint, params, width, height, fps, duration_sec, output_format, timeout_sec };
+  if (!normalizeWglOptions(payload, settings, native)) return null;
   if (Object.hasOwn(payload, 'fragment_shader')) {
     const file = payload.fragment_shader;
     if (!native || typeof file !== 'string' || !/\.(frag|glsl)$/.test(file) || Buffer.byteLength(file) > 512 ||
@@ -109,25 +116,43 @@ function observeStderr(onProgress) {
   };
 }
 
-function inputWire(input, json) {
+function inputWire(input, json, maxBytes, mux) {
   return Readable.from((async function* () {
     const header = Buffer.alloc(8);
     header.writeBigUInt64BE(BigInt(json.length));
     yield header;
     yield json;
+    if (mux) {
+      const archiveLength = Buffer.alloc(8);
+      archiveLength.writeBigUInt64LE(BigInt(mux.archiveSize));
+      yield archiveLength;
+    }
     let bytes = 0;
     for await (const chunk of input) {
       const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       bytes += data.length;
-      if (bytes > MAX_INPUT_BYTES) throw Object.assign(new Error('GL Video upload exceeds the input limit'), { code: 'input_limit' });
+      if (bytes > maxBytes || (mux && bytes > mux.archiveSize)) {
+        throw Object.assign(new Error('GL Video upload exceeds the input limit'), { code: 'input_limit' });
+      }
       yield data;
     }
     if (!bytes) throw new Error('Empty GL Video upload');
+    if (mux) {
+      if (bytes !== mux.archiveSize) throw new Error('Incomplete GL Video upload');
+      let videoBytes = 0;
+      for await (const chunk of createReadStream(mux.videoFile, { signal: mux.signal })) {
+        videoBytes += chunk.length;
+        if (videoBytes > MAX_OUTPUT_BYTES) throw new Error('GL Video mux input exceeds the video limit');
+        yield chunk;
+      }
+      if (!videoBytes) throw new Error('Empty GL Video mux input');
+    }
   })(), { objectMode: false });
 }
 
 function createGlVideoSandbox({ enabled, imageId, dockerExecutable, platform = process.platform, spawn: spawnProcess = spawn,
-  backend = 'egl', rendererExecutable, ffmpegExecutable, artifactRoot, allowProjectShaders = false } = {}) {
+  backend = 'egl', rendererExecutable, ffmpegExecutable, artifactRoot, allowProjectShaders = false, tempRoot = os.tmpdir(),
+  statfs = fs.statfs } = {}) {
   const native = backend === 'wgl';
   const backendReady = backend === 'egl' || (native && platform === 'win32' &&
     [rendererExecutable, ffmpegExecutable].every(file => typeof file === 'string' && /^[a-z]:[\\/].+\.exe$/i.test(file)) &&
@@ -137,7 +162,15 @@ function createGlVideoSandbox({ enabled, imageId, dockerExecutable, platform = p
     typeof imageId === 'string' && IMAGE.test(imageId);
   let occupied = false, quarantined = false;
 
-  function cli(args, { lifetime, input, output, onStderr, timeout = CONTROL_TIMEOUT_MS } = {}) {
+  async function hasPlanCapacity(bytes) {
+    try {
+      const { bavail, bsize } = await statfs(tempRoot, { bigint: true });
+      return bavail >= 0n && bsize > 0n && bavail * bsize >= BigInt(bytes);
+    } catch { return false; }
+  }
+
+  function cli(args, { lifetime, input, output, closeOutput = false, outputLimit = MAX_OUTPUT_BYTES,
+    onStderr, timeout = CONTROL_TIMEOUT_MS } = {}) {
     return new Promise(resolve => {
       let child, timer, sink, settled = false, bytes = 0, stderrBytes = 0;
       const parts = [];
@@ -175,13 +208,13 @@ function createGlVideoSandbox({ enabled, imageId, dockerExecutable, platform = p
         if (output) {
           const limit = new Transform({ transform(chunk, encoding, done) {
             bytes += chunk.length;
-            done(bytes > MAX_OUTPUT_BYTES ? new Error('GL Video output exceeds the output limit') : null, chunk);
+            done(bytes > outputLimit ? new Error('GL Video output exceeds the output limit') : null, chunk);
           } });
           // A separate sink preserves the caller's EOF gate and its backpressure.
-          sink = new Writable({ write(chunk, encoding, done) {
+          sink = closeOutput ? output : new Writable({ write(chunk, encoding, done) {
             try { output.write(chunk, done); } catch (error) { done(error); }
           } });
-          transfer = pipeline(child.stdout, limit, sink).catch(() => stop(bytes > MAX_OUTPUT_BYTES ? 'output_limit' : 'stream_error'));
+          transfer = pipeline(child.stdout, limit, sink).catch(() => stop(bytes > outputLimit ? 'output_limit' : 'stream_error'));
         } else {
           child.stdout.once('error', () => stop('cli_error'));
           child.stdout.on('data', chunk => {
@@ -219,15 +252,52 @@ function createGlVideoSandbox({ enabled, imageId, dockerExecutable, platform = p
     return false;
   }
 
+  function createContainer(name, mode) {
+    // Let create finish before cancelling. A client kill cannot undo a daemon request.
+    return cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never',
+      '--read-only', '--network', 'none', '--ipc', 'none', '--user', '0:0', '--cap-drop', 'ALL',
+      '--cap-add', 'SETUID', '--cap-add', 'SETGID', '--cap-add', 'KILL', '--security-opt', 'no-new-privileges=true',
+      ...(native ? ['--env', 'NVIDIA_VISIBLE_DEVICES=void'] :
+        ['--gpus', 'all', '--env', 'NVIDIA_DRIVER_CAPABILITIES=graphics,video,compute,utility']),
+      '--cpus', '4', '--cpu-shares', '128', '--memory', '32g', '--memory-swap', '32g', '--pids-limit', '128',
+      '--env', 'OMP_NUM_THREADS=4', '--env', 'OPENBLAS_NUM_THREADS=1',
+      '--ulimit', 'core=0', '--ulimit', `fsize=${MAX_OUTPUT_BYTES}:${MAX_OUTPUT_BYTES}`,
+      '--stop-timeout', '1', '--log-driver', 'none',
+      '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=20g,mode=1777',
+      '--tmpfs', '/output:rw,nosuid,nodev,noexec,size=20g,mode=1777',
+      '--entrypoint', '/usr/bin/nice', imageId, '-n', '10', '/usr/local/bin/python', '-I', '-u', '/opt/gl-video/bootstrap.py',
+      ...(mode ? [mode] : [])]);
+  }
+
+  function createConfirmed(created) {
+    return created.ok && /^[a-f0-9]{64}$/.test(created.stdout.toString().trim());
+  }
+
+  function createInterrupted(created) {
+    return created.started && (!Number.isInteger(created.code) || Boolean(created.reason));
+  }
+
+  async function exitedSuccessfully(name, lifetime) {
+    const inspected = await cli(['container', 'inspect', '--format', '{{json .State}}', name], { lifetime });
+    if (!inspected.ok) return false;
+    try {
+      const state = JSON.parse(inspected.stdout.toString());
+      return state?.Running === false && state.Status === 'exited' && state.ExitCode === 0 && state.OOMKilled === false;
+    } catch { return false; }
+  }
+
   return {
     availability() { return { operational: configured && !quarantined, quarantined }; },
-    async runStream(payload, session = {}, input, output, onProgress) {
+    async runStream(payload, session = {}, input, output, onProgress, reopenUpload) {
       const diagnostics = observeStderr(onProgress);
+      const muxDiagnostics = observeStderr();
+      const muxLog = [];
+      const logTail = (nativeLog = []) => [...diagnostics.logTail, ...nativeLog, ...muxDiagnostics.logTail, ...muxLog].slice(-200);
       const result = (code, terminationConfirmed = true) => ({
         success: code === null,
         code: code === null ? null : `gl_video_${code}`,
         termination_confirmed: terminationConfirmed,
-        log_tail: diagnostics.logTail,
+        log_tail: logTail(),
         // A rejected probe is useful diagnostics, never authorization to publish.
         gpu_renderer: diagnostics.gpuRenderer ?? (code !== null
           ? diagnostics.logTail.find(line => line.startsWith('ERROR NVIDIA EGL OpenGL 3.3 core required, renderer='))
@@ -244,24 +314,32 @@ function createGlVideoSandbox({ enabled, imageId, dockerExecutable, platform = p
       else if (occupied) unavailable = 'busy';
       else if (session.signal?.aborted) unavailable = 'cancelled';
       else if (!input?.[Symbol.asyncIterator] || !input.destroy || !input.on || !output?.write || !output.on || output.destroyed || output.writableEnded) unavailable = 'stream_invalid';
+      else if (prepared.settings.audio_copy && (typeof reopenUpload?.open !== 'function' ||
+        !Number.isSafeInteger(reopenUpload.size) || reopenUpload.size < 1 || reopenUpload.size > WGL_MAX_INPUT_BYTES)) unavailable = 'stream_invalid';
       if (unavailable) {
         input?.destroy?.();
         return result(unavailable, !quarantined);
       }
 
       const { settings, json } = prepared;
-      // Only fixed-size data crosses from the project into the native renderer.
-      // The largest permitted plan is under 87 MiB, independent of MP4 size.
-      const baseBytes = 4 * (settings.width * settings.height + Math.round(settings.duration_sec * settings.fps))
-        + 2 * Math.round(settings.duration_sec * 48000);
-      const plan = native ? Buffer.alloc(baseBytes + (settings.fragment_shader ? 4 + 65536 : 0)) : null;
+      const planV2 = native && settings.plan_version === 2;
+      const frameBytes = 4 * Math.round(settings.duration_sec * settings.fps);
+      const samples48k = Math.round(settings.duration_sec * 48000);
+      const shaderBytes = settings.fragment_shader ? 4 + WGL_MAX_FRAGMENT_SHADER_BYTES : 0;
+      const baseBytes = 4 * settings.width * settings.height + frameBytes + 2 * samples48k;
+      const maxPlanBytes = planV2
+        ? 12 + 8 * 12 + 17 * frameBytes + WGL_MAX_TEXTURE_BYTES + 4 * samples48k + shaderBytes
+        : baseBytes + shaderBytes;
+      const minPlanV2Bytes = 12 + 12 + 17 * frameBytes + 4 + 4 * Math.round(settings.duration_sec * 44100)
+        + (shaderBytes ? 5 : 0);
+      const plan = native && !planV2 ? Buffer.alloc(maxPlanBytes) : null;
       let received = 0;
-      const destination = native ? new Writable({ write(chunk, encoding, done) {
+      let destination = plan ? new Writable({ write(chunk, encoding, done) {
         if (received + chunk.length > plan.length) return done(new Error('Invalid WGL plan length'));
         received += chunk.copy(plan, received);
         done();
       } }) : output;
-      if (native) destination.on('error', () => {});
+      if (plan) destination.on('error', () => {});
       occupied = true;
       const name = `relay-gl-video-${randomUUID()}`;
       const lifetime = new AbortController();
@@ -273,60 +351,104 @@ function createGlVideoSandbox({ enabled, imageId, dockerExecutable, platform = p
       output.on('error', outputFailure);
       output.on('close', outputFailure);
       const timer = setTimeout(() => lifetime.abort('timeout'), settings.timeout_sec * 1000);
-      let code = 'sandbox_failed', interruptedCreate = false, cleaned = false;
+      const muxAudio = async (videoFile, { signal = lifetime.signal } = {}) => {
+        if (signal.aborted) throw new Error('GL Video audio mux cancelled');
+        const muxName = `relay-gl-video-${randomUUID()}`;
+        const muxLifetime = { signal };
+        let archive, wire, interrupted = false, muxFailure;
+        try {
+          const created = await createContainer(muxName, '--mux-audio');
+          interrupted = createInterrupted(created);
+          if (!createConfirmed(created) || signal.aborted) {
+            muxFailure = signal.aborted ? 'cancelled' : 'create_failed';
+          } else {
+            archive = await reopenUpload.open();
+            archive.on('error', () => {});
+            wire = inputWire(archive, json, WGL_MAX_INPUT_BYTES, { archiveSize: reopenUpload.size, videoFile, signal });
+            const execution = await cli(['container', 'start', '--attach', '--interactive', muxName], {
+              lifetime: muxLifetime, input: wire, output, onStderr: muxDiagnostics.write, timeout: settings.timeout_sec * 1000,
+            });
+            if (!execution.ok) muxFailure = execution.reason || 'mux_failed';
+            else if (!execution.bytes) muxFailure = 'output_empty';
+            else if (!await exitedSuccessfully(muxName, muxLifetime)) muxFailure = 'exit_unconfirmed';
+          }
+        } catch { muxFailure = 'mux_failed'; }
+        finally {
+          archive?.destroy?.();
+          muxDiagnostics.end();
+          if (!await removeContainer(muxName, interrupted)) {
+            quarantined = true;
+            muxFailure = 'termination_unconfirmed';
+          }
+          if (wire) {
+            wire.destroy();
+            await finished(wire, { cleanup: true }).catch(() => {});
+          }
+        }
+        if (muxFailure) {
+          muxLog.push(`Audio mux failed (${muxFailure})`);
+          throw new Error('GL Video audio mux failed');
+        }
+      };
+      let code = 'sandbox_failed', createAttempted = false, interruptedCreate = false, cleaned = false;
+      let planDirectory, planPath, planStream, rendered;
       try {
-        // Allow create to finish before cancelling. A client kill cannot undo a daemon request.
-        const created = await cli(['container', 'create', '--interactive', '--name', name, '--pull', 'never',
-          '--read-only', '--network', 'none', '--ipc', 'none', '--user', '0:0', '--cap-drop', 'ALL',
-          '--cap-add', 'SETUID', '--cap-add', 'SETGID', '--cap-add', 'KILL', '--security-opt', 'no-new-privileges=true',
-          ...(native ? ['--env', 'NVIDIA_VISIBLE_DEVICES=void'] :
-            ['--gpus', 'all', '--env', 'NVIDIA_DRIVER_CAPABILITIES=graphics,video,compute,utility']),
-          '--cpus', '4', '--cpu-shares', '128', '--memory', '32g', '--memory-swap', '32g', '--pids-limit', '128',
-          '--env', 'OMP_NUM_THREADS=4', '--env', 'OPENBLAS_NUM_THREADS=1',
-          '--ulimit', 'core=0', '--ulimit', `fsize=${MAX_OUTPUT_BYTES}:${MAX_OUTPUT_BYTES}`,
-          '--stop-timeout', '1', '--log-driver', 'none',
-          '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=20g,mode=1777',
-          '--tmpfs', '/output:rw,nosuid,nodev,noexec,size=20g,mode=1777',
-          '--entrypoint', '/usr/bin/nice', imageId, '-n', '10', '/usr/local/bin/python', '-I', '-u', '/opt/gl-video/bootstrap.py',
-          ...(native ? ['--prepare-wgl'] : [])]);
-        interruptedCreate = created.started && (!Number.isInteger(created.code) || Boolean(created.reason));
-        if (created.ok && /^[a-f0-9]{64}$/.test(created.stdout.toString().trim()) && !lifetime.signal.aborted) {
+        if (planV2) {
+          const room = await hasPlanCapacity(maxPlanBytes);
+          if (lifetime.signal.aborted) return result(lifetime.signal.reason);
+          if (!room) return result('insufficient_capacity');
+        }
+        createAttempted = true;
+        const created = await createContainer(name, native ? '--prepare-wgl' : undefined);
+        interruptedCreate = createInterrupted(created);
+        if (createConfirmed(created) && !lifetime.signal.aborted) {
+          if (planV2) {
+            planDirectory = await fs.mkdtemp(path.join(tempRoot, 'relay-gl-video-plan-'));
+            planPath = path.join(planDirectory, 'plan.bin');
+            destination = planStream = createWriteStream(planPath, { flags: 'wx', mode: 0o600 });
+            planStream.on('error', () => {});
+          }
           const execution = await cli(['container', 'start', '--attach', '--interactive', name], {
-            lifetime, input: inputWire(input, json), output: destination, onStderr: diagnostics.write, timeout: settings.timeout_sec * 1000,
+            lifetime, input: inputWire(input, json, native ? WGL_MAX_INPUT_BYTES : MAX_INPUT_BYTES),
+            output: destination, closeOutput: planV2, outputLimit: planV2 ? maxPlanBytes : MAX_OUTPUT_BYTES,
+            onStderr: diagnostics.write, timeout: settings.timeout_sec * 1000,
           });
+          if (planV2) received = execution.bytes;
           diagnostics.end();
           if (!execution.ok) code = execution.reason || 'render_failed';
-          else if (native && (settings.fragment_shader ? received <= baseBytes + 4 : received !== baseBytes)) code = 'invalid_plan';
+          else if (native && (planV2 ? received < minPlanV2Bytes
+            : shaderBytes ? received <= baseBytes + 4 : received !== baseBytes)) code = 'invalid_plan';
           else if (!native && !diagnostics.gpuRenderer) code = 'gpu_unconfirmed';
           else if (!execution.bytes) code = 'output_empty';
-          else {
-            const inspected = await cli(['container', 'inspect', '--format', '{{json .State}}', name], { lifetime });
-            let state;
-            try { state = JSON.parse(inspected.stdout.toString()); } catch { /* An unreadable state is unconfirmed. */ }
-            code = inspected.ok && state?.Running === false && state.Status === 'exited' && state.ExitCode === 0 && state.OOMKilled === false
-              ? null : 'exit_unconfirmed';
-          }
+          else code = await exitedSuccessfully(name, lifetime) ? null : 'exit_unconfirmed';
         }
         if (native && code === null) {
           cleaned = await removeContainer(name, interruptedCreate);
-          if (!cleaned) {
-            quarantined = true;
-            return result('termination_unconfirmed', false);
+          if (cleaned && !lifetime.signal.aborted) {
+            const { runNativeVideo } = require('./gl-video-native');
+            rendered = await runNativeVideo({ settings, plan: planV2 ? { path: planPath, size: received } : plan.subarray(0, received),
+              rendererExecutable, ffmpegExecutable, artifactRoot, output, signal: lifetime.signal, onProgress,
+              ...(settings.audio_copy ? { muxAudio } : {}) });
+            if (settings.audio_copy) rendered = { ...rendered, log_tail: logTail(rendered.log_tail) };
+            if (rendered.termination_confirmed !== true) quarantined = true;
           }
-          if (lifetime.signal.aborted) return result(lifetime.signal.reason);
-          const { runNativeVideo } = require('./gl-video-native');
-          const rendered = await runNativeVideo({ settings, plan: plan.subarray(0, received), rendererExecutable, ffmpegExecutable, artifactRoot, output,
-            signal: lifetime.signal, onProgress });
-          if (rendered.termination_confirmed !== true) quarantined = true;
-          return rendered;
+          if (!cleaned) quarantined = true;
         }
       } catch {
         if (native && cleaned) quarantined = true;
         code = 'sandbox_failed';
       } finally {
         input.destroy();
-        if (native) destination.destroy();
-        if (!cleaned && !quarantined && !await removeContainer(name, interruptedCreate)) quarantined = true;
+        if (plan) destination.destroy();
+        if (planStream) {
+          planStream.destroy();
+          await finished(planStream, { cleanup: true }).catch(() => {});
+        }
+        if (createAttempted && !cleaned && !quarantined && !await removeContainer(name, interruptedCreate)) quarantined = true;
+        if (planDirectory) {
+          try { await fs.rm(planDirectory, { recursive: true, force: true, maxRetries: 3 }); }
+          catch { code = 'plan_cleanup_failed'; rendered = undefined; }
+        }
         clearTimeout(timer);
         session.signal?.removeEventListener('abort', cancel);
         input.removeListener('error', inputFailure);
@@ -334,10 +456,13 @@ function createGlVideoSandbox({ enabled, imageId, dockerExecutable, platform = p
         output.removeListener('close', outputFailure);
         occupied = quarantined;
       }
+      if (rendered && (!quarantined || !rendered.termination_confirmed)) return rendered;
       if (quarantined) return result('termination_unconfirmed', false);
       return result(lifetime.signal.aborted ? lifetime.signal.reason : code);
     },
   };
 }
 
-module.exports = { createGlVideoSandbox, validateGlVideoPayload, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES };
+module.exports = {
+  createGlVideoSandbox, validateGlVideoPayload, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, WGL_MAX_INPUT_BYTES, WGL_MAX_FRAGMENT_SHADER_BYTES,
+};

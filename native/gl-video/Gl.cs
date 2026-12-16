@@ -70,6 +70,10 @@ internal sealed unsafe class Gl
         (delegate* unmanaged[Stdcall]<uint, uint, uint, uint, void>)WglContext.Resolve("glFramebufferRenderbuffer");
     internal readonly delegate* unmanaged[Stdcall]<uint, uint> CheckFramebufferStatus =
         (delegate* unmanaged[Stdcall]<uint, uint>)WglContext.Resolve("glCheckFramebufferStatus");
+    internal readonly delegate* unmanaged[Stdcall]<uint, void> ActiveTexture =
+        (delegate* unmanaged[Stdcall]<uint, void>)WglContext.Resolve("glActiveTexture");
+    internal readonly delegate* unmanaged[Stdcall]<uint, void> GenerateMipmap =
+        (delegate* unmanaged[Stdcall]<uint, void>)WglContext.Resolve("glGenerateMipmap");
 
     [DllImport("opengl32.dll", ExactSpelling = true)]
     internal static extern nint glGetString(uint name);
@@ -86,6 +90,9 @@ internal sealed unsafe class Gl
     [DllImport("opengl32.dll", ExactSpelling = true)]
     internal static extern void glTexImage2D(uint target, int level, int internalFormat, int width, int height,
         int border, uint format, uint type, void* data);
+    [DllImport("opengl32.dll", ExactSpelling = true)]
+    internal static extern void glTexSubImage2D(uint target, int level, int x, int y, int width, int height,
+        uint format, uint type, void* data);
     [DllImport("opengl32.dll", ExactSpelling = true)]
     internal static extern void glPixelStorei(uint parameter, int value);
     [DllImport("opengl32.dll", ExactSpelling = true)]

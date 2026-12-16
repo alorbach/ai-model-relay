@@ -19,6 +19,28 @@ PLAN.writeFloatLE(0.25, 0);
 PLAN.writeFloatLE(0.75, 4);
 const ARTIFACT = Buffer.from('mock MP4 artifact');
 
+function makeV2Plan({ rate = 44100, shader, frames = 2, seconds = 1 } = {}) {
+  const header = Buffer.alloc(36);
+  header.write('GLV2');
+  for (const [index, value] of [rate, 2, 1, 1, 0, 2, 3, 15].entries()) header.writeUInt32LE(value, 4 + index * 4);
+  const bass = Buffer.alloc(frames * 4);
+  for (let offset = 0; offset < bass.length; offset += 4) bass.writeFloatLE(0.25, offset);
+  const data = Buffer.alloc(frames * 16 * 4);
+  data.writeFloatLE(-20.5, 0);
+  data.writeFloatLE(42.25, data.length - 4);
+  const textures = Buffer.concat([Buffer.alloc(4, 0x43), Buffer.alloc(24, 0xd1)]);
+  const rendererInput = Buffer.concat([header, bass, data, textures]);
+  const pcm = Buffer.alloc(Math.round(rate * seconds) * 4, 0xec);
+  pcm.writeInt16LE(23, 0);
+  pcm.writeInt16LE(-79, 2);
+  const trailer = Buffer.alloc(shader ? shader.length + 4 : 0);
+  if (shader) {
+    trailer.writeUInt32LE(shader.length);
+    shader.copy(trailer, 4);
+  }
+  return { bytes: Buffer.concat([rendererInput, pcm, trailer]), rendererInput: Buffer.concat([rendererInput, trailer]), pcm };
+}
+
 async function fixture(t, { rendererLogs, encoderLogs, rendererBytes = 24, hold = false, unconfirmed = false,
   stat, statfs = async () => ({ bsize: 1n, bavail: MAX_BYTES * 3n }) } = {}) {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'relay-native-test-'));
@@ -67,7 +89,7 @@ async function fixture(t, { rendererLogs, encoderLogs, rendererBytes = 24, hold 
       } else {
         try {
           if (encoderLogs) child.stderr.write(encoderLogs);
-          call.pcm = await fs.readFile(args[args.lastIndexOf('-i') + 1]);
+          if (!args.includes('-an')) call.pcm = await fs.readFile(args[args.lastIndexOf('-i') + 1]);
           await fs.writeFile(args.at(-1), ARTIFACT);
           close(0);
         } catch { close(1); }
@@ -121,6 +143,181 @@ test('only the isolated renderer receives the length-prefixed project shader', a
   assert.equal(encoder.options.env.GL_VIDEO_PROFILE_ID, undefined);
   assert.deepEqual(Buffer.concat(renderer.input), Buffer.concat([PLAN.subarray(0, 24), header, shader]));
   assert.deepEqual(encoder.pcm, PLAN.subarray(24));
+});
+
+test('streams v2 metadata and textures separately from 44.1 kHz stereo PCM and supports extended isolated shaders', async t => {
+  const job = await fixture(t);
+  const shader = Buffer.alloc(128 * 1024, 0x20);
+  const { bytes, rendererInput, pcm } = makeV2Plan({ shader });
+  const planPath = path.join(job.tempRoot, 'plan');
+  await fs.writeFile(planPath, bytes);
+  try {
+    const settings = { ...SETTINGS, plan_version: 2, fragment_shader: 'shader.frag',
+      video_codec: 'hevc', audio_bitrate: '192k',
+      color_primaries: 'bt2020', color_trc: 'iec61966-2-1', colorspace: 'bt2020nc', color_range: 'pc' };
+    const result = await job.run({ ...job.request, settings, plan: { path: planPath, size: bytes.length } });
+    assert.equal(result.success, true);
+    const [renderer, encoder] = job.calls;
+    assert.deepEqual(renderer.args, ['--isolated', '--v2', '2', '2', '2', '2']);
+    assert.match(renderer.options.env.GL_VIDEO_PROFILE_ID, /^[a-f0-9-]{36}$/);
+    assert.deepEqual(Buffer.concat(renderer.input), rendererInput);
+    assert.deepEqual(encoder.pcm, pcm);
+    assert.deepEqual(encoder.args.slice(17, 26),
+      ['-protocol_whitelist', 'file', '-f', 's16le', '-ar', '44100', '-ac', '2', '-i']);
+    const arg = name => encoder.args[encoder.args.lastIndexOf(name) + 1];
+    assert.equal(arg('-c:v'), 'hevc_nvenc');
+    assert.equal(arg('-profile:v'), 'main');
+    assert.equal(arg('-tag:v'), 'hvc1');
+    assert.equal(arg('-vf'), 'scale=in_range=pc:out_range=pc:out_color_matrix=bt2020,format=yuv420p,' +
+      'setparams=range=pc:color_primaries=bt2020:color_trc=iec61966-2-1:colorspace=bt2020nc');
+    assert.equal(arg('-color_primaries'), 'bt2020');
+    assert.equal(arg('-color_trc'), 'iec61966-2-1');
+    assert.equal(arg('-colorspace'), 'bt2020nc');
+    assert.equal(arg('-color_range'), 'pc');
+    assert.equal(arg('-af'), 'aresample=48000,apad');
+    assert.equal(arg('-c:a'), 'aac');
+    assert.equal(arg('-profile:a'), 'aac_low');
+    assert.equal(arg('-ar'), '48000');
+    assert.equal(arg('-ac'), '2');
+    assert.equal(arg('-b:a'), '192k');
+    assert.equal(arg('-t'), '1.000000000');
+    assert.deepEqual(await fs.readFile(planPath), bytes);
+    assert.deepEqual(await fs.readdir(job.tempRoot), ['plan']);
+  } finally { await fs.unlink(planPath); }
+});
+
+test('rejects malformed v2 file plans and encoder settings before spawning', async t => {
+  const job = await fixture(t);
+  const { bytes } = makeV2Plan();
+  const planPath = path.join(job.tempRoot, 'plan');
+  const settings = { ...SETTINGS, plan_version: 2 };
+  const request = { ...job.request, settings, plan: { path: planPath, size: bytes.length } };
+  const variants = [
+    altered => { altered[0] |= 0x80; },
+    altered => altered.writeUInt32LE(32000, 4),
+    altered => altered.writeUInt32LE(0, 8),
+    altered => altered.writeUInt32LE(9, 8),
+    altered => altered.writeUInt32LE(0, 12),
+    altered => altered.writeUInt32LE(8193, 16),
+    altered => altered.writeUInt32LE(16, 20),
+    altered => altered.writeFloatLE(-1, 36),
+    altered => altered.writeFloatLE(Infinity, 44),
+  ];
+  try {
+    for (const mutate of variants) {
+      const altered = Buffer.from(bytes);
+      mutate(altered);
+      await fs.writeFile(planPath, altered);
+      assert.equal((await job.run(request)).code, 'gl_video_plan_invalid');
+    }
+    await fs.writeFile(planPath, bytes.subarray(0, -1));
+    assert.equal((await job.run(request)).code, 'gl_video_plan_invalid');
+    await fs.writeFile(planPath, bytes);
+    for (const invalid of [{ audio_bitrate: '63k' }, { audio_bitrate: '513k' },
+      { color_range: 'full' }, { video_codec: 'av1' }, { fragment_shader: 'missing.frag' }]) {
+      assert.equal((await job.run({ ...request, settings: { ...settings, ...invalid } })).code, 'gl_video_plan_invalid');
+    }
+    assert.deepEqual(job.calls, []);
+  } finally { await fs.unlink(planPath); }
+});
+
+test('defaults v2 to tagged BT.709 TV range with H.264 and 320k stereo AAC', async t => {
+  const job = await fixture(t);
+  const { bytes, rendererInput, pcm } = makeV2Plan({ rate: 48000 });
+  const planPath = path.join(job.tempRoot, 'plan');
+  await fs.writeFile(planPath, bytes);
+  try {
+    const settings = { ...SETTINGS, plan_version: 2 };
+    assert.equal((await job.run({ ...job.request, settings, plan: { path: planPath, size: bytes.length } })).success, true);
+    const [renderer, encoder] = job.calls;
+    const arg = name => encoder.args[encoder.args.lastIndexOf(name) + 1];
+    assert.deepEqual(renderer.args, ['--v2', '2', '2', '2', '2']);
+    assert.deepEqual(Buffer.concat(renderer.input), rendererInput);
+    assert.deepEqual(encoder.pcm, pcm);
+    assert.equal(arg('-c:v'), 'h264_nvenc');
+    assert.equal(arg('-vf'), 'scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p,' +
+      'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709');
+    for (const name of ['-color_primaries', '-color_trc', '-colorspace']) assert.equal(arg(name), 'bt709');
+    assert.equal(arg('-color_range'), 'tv');
+    assert.equal(arg('-c:a'), 'aac_mf');
+    assert.equal(arg('-b:a'), '320k');
+    assert.equal(arg('-bsf:a'), "setts=duration='min(DURATION,max(1,48000-PTS))'");
+  } finally { await fs.unlink(planPath); }
+});
+
+test('keeps AAC audio on v2 renders shorter than one AAC frame', async t => {
+  const job = await fixture(t, { rendererLogs: ['GPU_RENDERER NVIDIA Fake GPU\nPROGRESS 1/1\nBENCHMARK render_ms=1 total_ms=2\n'],
+    rendererBytes: 12 });
+  const settings = { ...SETTINGS, fps: 60, duration_sec: 1 / 60, plan_version: 2 };
+  const { bytes } = makeV2Plan({ frames: 1, seconds: settings.duration_sec });
+  const planPath = path.join(job.tempRoot, 'plan');
+  await fs.writeFile(planPath, bytes);
+  try {
+    assert.equal((await job.run({ ...job.request, settings, plan: { path: planPath, size: bytes.length } })).success, true);
+    const [, encoder] = job.calls;
+    const arg = name => encoder.args[encoder.args.lastIndexOf(name) + 1];
+    assert.equal(arg('-c:a'), 'aac');
+    assert.equal(arg('-profile:a'), 'aac_low');
+    assert.equal(arg('-b:a'), '320k');
+    assert.equal(arg('-movie_timescale'), '48000');
+    assert.equal(arg('-t'), '0.016666667');
+  } finally { await fs.unlink(planPath); }
+});
+
+test('hands video-only output to the audio-copy muxer and preserves the file until cancellation is confirmed', async t => {
+  const job = await fixture(t);
+  const { bytes, rendererInput } = makeV2Plan();
+  const planPath = path.join(job.tempRoot, 'plan');
+  const settings = { ...SETTINGS, plan_version: 2, audio_copy: true, params: { audio_file: 'test.m4a' } };
+  await fs.writeFile(planPath, bytes);
+  try {
+    const request = { ...job.request, settings, plan: { path: planPath, size: bytes.length } };
+    assert.equal((await job.run(request)).code, 'gl_video_audio_copy_unavailable');
+    const ready = once(job.events, 'mux_ready');
+    const running = job.run({ ...request, muxAudio: async (file, { signal }) => {
+      const cancelled = new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+      assert.deepEqual(await fs.readFile(file), ARTIFACT);
+      job.events.emit('mux_ready');
+      await cancelled;
+      assert.deepEqual(await fs.readFile(file), ARTIFACT);
+      throw new Error('test cancellation');
+    } });
+    await ready;
+    assert.equal(job.calls.length, 2);
+    const [renderer, encoder] = job.calls;
+    assert.deepEqual(Buffer.concat(renderer.input), rendererInput);
+    assert.equal(encoder.args.includes('-an'), true);
+    assert.equal(encoder.args.includes('-c:a'), false);
+    assert.equal(encoder.args.filter(arg => arg === '-i').length, 1);
+    assert.deepEqual(job.chunks, []);
+    job.signal.abort('timeout');
+    const result = await running;
+    assert.equal(result.code, 'gl_video_timeout');
+    assert.deepEqual(await fs.readdir(job.tempRoot), ['plan']);
+  } finally { await fs.unlink(planPath); }
+});
+
+test('publishes the delegated mux result and bounds errors from a failed mux', async t => {
+  const job = await fixture(t);
+  const { bytes } = makeV2Plan();
+  const planPath = path.join(job.tempRoot, 'plan');
+  const settings = { ...SETTINGS, plan_version: 2, audio_copy: true, params: { audio_file: 'test.m4a' } };
+  await fs.writeFile(planPath, bytes);
+  try {
+    const request = { ...job.request, settings, plan: { path: planPath, size: bytes.length } };
+    const failed = await job.run({ ...request, muxAudio: async () => { throw new Error('test internal path'); } });
+    assert.equal(failed.code, 'gl_video_audio_copy_failed');
+    assert.deepEqual(failed.log_tail, []);
+    assert.deepEqual(job.chunks, []);
+    const muxed = Buffer.from('mock muxed MP4 artifact');
+    const succeeded = await job.run({ ...request, muxAudio: async file => {
+      assert.deepEqual(await fs.readFile(file), ARTIFACT);
+      await new Promise(resolve => job.output.write(muxed, resolve));
+    } });
+    assert.equal(succeeded.success, true);
+    assert.deepEqual(Buffer.concat(job.chunks), muxed);
+    assert.deepEqual(await fs.readdir(job.tempRoot), ['plan']);
+  } finally { await fs.unlink(planPath); }
 });
 
 test('requires free space for both output copies when the artifact and temporary volumes match', async t => {

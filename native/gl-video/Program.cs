@@ -8,7 +8,7 @@ namespace GlVideo;
 
 internal static class Program
 {
-    private const int MaxShaderBytes = 65_536;
+    private const int MaxShaderBytes = 128 * 1024;
 
     private static int Main(string[] args)
     {
@@ -25,7 +25,11 @@ internal static class Program
             if (isolated || isolatedChild)
                 args = args[1..];
 
-            bool probe = args is ["--probe"];
+            bool v2 = args is ["--v2", ..];
+            if (v2)
+                args = args[1..];
+
+            bool probe = !v2 && args is ["--probe"];
             int width = 0, height = 0, fps = 0, frames = 0;
             if (!probe && (args.Length != 4
                 || !TryReadInt(args[0], 3840, out width)
@@ -33,19 +37,22 @@ internal static class Program
                 || !TryReadInt(args[2], 60, out fps)
                 || !TryReadInt(args[3], fps * 7200, out frames)))
             {
-                throw new ArgumentException("Usage: GlVideo.exe [--isolated] (--probe | WIDTH HEIGHT FPS FRAMES)");
+                throw new ArgumentException("Usage: GlVideo.exe [--isolated] (--probe | [--v2] WIDTH HEIGHT FPS FRAMES)");
             }
 
             EnsureWindows();
             if (isolated)
-                return Isolation.Launch(args);
+                return Isolation.Launch(args, v2);
             if (isolatedChild)
                 Isolation.VerifyChild();
             else
                 using (Process process = Process.GetCurrentProcess())
                     process.PriorityClass = ProcessPriorityClass.BelowNormal;
 
-            // Validate custom source before creating a WGL context or calling the driver.
+            if (v2)
+                return RenderV2(width, height, fps, frames, isolatedChild);
+
+            // Legacy input fits in memory, so validate its shader before creating a WGL context.
             (float[] Bass, byte[] Texture, byte[]? Shader)? customInput = isolatedChild && !probe
                 ? ReadInput(width, height, frames, customShader: true)
                 : null;
@@ -57,7 +64,9 @@ internal static class Program
 
             var (bass, texture, shader) = customInput ?? ReadInput(width, height, frames, customShader: false);
             using Stream output = Console.OpenStandardOutput();
-            new Renderer(width, height, texture, shader).Render(bass, fps, output);
+            var renderer = new Renderer(width, height);
+            renderer.UploadLegacyTexture(texture);
+            renderer.Render(bass, null, fps, shader, output);
             return 0;
         }
         catch (Exception error)
@@ -77,20 +86,100 @@ internal static class Program
         int width, int height, int frames, bool customShader)
     {
         using Stream input = Console.OpenStandardInput();
-        var bass = new float[frames];
-        input.ReadExactly(MemoryMarshal.AsBytes(bass.AsSpan()));
+        float[] bass = ReadBass(input, frames);
+        byte[] texture = GC.AllocateUninitializedArray<byte>(width * height * 4);
+        input.ReadExactly(texture);
+        byte[]? shader = customShader ? ReadShader(input) : null;
+        VerifyEndOfInput(input);
+        return (bass, texture, shader);
+    }
+
+    private static int RenderV2(int width, int height, int fps, int frames, bool customShader)
+    {
+        using Stream input = Console.OpenStandardInput();
+        TextureDescriptor[] textures = ReadTextureDescriptors(input);
+        float[] bass = ReadBass(input, frames);
+        float[] data = ReadFloats(input, checked(frames * Renderer.DataValuesPerFrame));
+        foreach (float value in data)
+        {
+            if (!float.IsFinite(value))
+                throw new InvalidDataException("u_data values must be finite float32 values.");
+        }
+
+        using var context = new WglContext();
+        Console.Error.WriteLine($"GPU_RENDERER {context.Renderer}");
+        var renderer = new Renderer(width, height);
+        renderer.UploadTextures(input, textures);
+        byte[]? shader = customShader ? ReadShader(input) : null;
+        VerifyEndOfInput(input);
+
+        using Stream output = Console.OpenStandardOutput();
+        renderer.Render(bass, data, fps, shader, output);
+        return 0;
+    }
+
+    private static TextureDescriptor[] ReadTextureDescriptors(Stream input)
+    {
+        Span<byte> header = stackalloc byte[12];
+        input.ReadExactly(header);
+        if (!header[..4].SequenceEqual("GLV2"u8))
+            throw new InvalidDataException("Expected GLV2 renderer input.");
+
+        uint sampleRate = BinaryPrimitives.ReadUInt32LittleEndian(header[4..]);
+        if (sampleRate is not (44_100 or 48_000))
+            throw new InvalidDataException("The GLV2 PCM sample rate must be 44100 or 48000 Hz.");
+
+        uint count = BinaryPrimitives.ReadUInt32LittleEndian(header[8..]);
+        if (count is < 1 or > Renderer.MaxTextures)
+            throw new InvalidDataException($"GLV2 requires between 1 and {Renderer.MaxTextures} textures.");
+
+        var textures = new TextureDescriptor[count];
+        const TextureFlags allowedFlags = TextureFlags.Srgb | TextureFlags.Nearest |
+            TextureFlags.Repeat | TextureFlags.Mipmaps;
+        for (int index = 0; index < textures.Length; index++)
+        {
+            input.ReadExactly(header);
+            uint width = BinaryPrimitives.ReadUInt32LittleEndian(header);
+            uint height = BinaryPrimitives.ReadUInt32LittleEndian(header[4..]);
+            var flags = (TextureFlags)BinaryPrimitives.ReadUInt32LittleEndian(header[8..]);
+            if (width is < 1 or > 8192 || height is < 1 or > 8192)
+                throw new InvalidDataException($"GLV2 texture {index} dimensions must be between 1 and 8192.");
+            if ((flags & ~allowedFlags) != 0)
+                throw new InvalidDataException($"GLV2 texture {index} contains unknown flags (0x{(uint)flags:X}).");
+            textures[index] = new TextureDescriptor((int)width, (int)height, flags);
+        }
+        return textures;
+    }
+
+    private static float[] ReadBass(Stream input, int frames)
+    {
+        float[] bass = ReadFloats(input, frames);
         foreach (float sample in bass)
         {
             if (!float.IsFinite(sample) || sample < 0 || sample > 1)
                 throw new InvalidDataException("Bass values must be finite float32 values from 0 to 1.");
         }
 
-        byte[] texture = GC.AllocateUninitializedArray<byte>(width * height * 4);
-        input.ReadExactly(texture);
-        byte[]? shader = customShader ? ReadShader(input) : null;
+        return bass;
+    }
+
+    private static float[] ReadFloats(Stream input, int count)
+    {
+        float[] values = GC.AllocateUninitializedArray<float>(count);
+        Span<byte> bytes = MemoryMarshal.AsBytes(values.AsSpan());
+        input.ReadExactly(bytes);
+        if (!BitConverter.IsLittleEndian)
+        {
+            Span<int> words = MemoryMarshal.Cast<byte, int>(bytes);
+            BinaryPrimitives.ReverseEndianness(words, words);
+        }
+        return values;
+    }
+
+    private static void VerifyEndOfInput(Stream input)
+    {
         if (input.ReadByte() != -1)
             throw new InvalidDataException("Unexpected trailing renderer input.");
-        return (bass, texture, shader);
     }
 
     private static byte[] ReadShader(Stream input)

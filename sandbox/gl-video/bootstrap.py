@@ -25,12 +25,13 @@ OUTPUT = Path('/output')
 BLOCK_SIZE = 1024 * 1024
 MAX_HEADER = 256 * 1024
 MAX_INPUT = 256 * 1024 * 1024
+MAX_WGL_INPUT = 512 * 1024 * 1024
 MAX_EXPANDED = 1024 * 1024 * 1024
 MAX_OUTPUT = 20 * 1024**3
 MAX_ENTRIES = 4096
 WGL_PLAN_MAX_DURATION = 600
 WGL_PLAN_SAMPLE_RATE = 48000
-MAX_FRAGMENT_SHADER = 65536
+MAX_FRAGMENT_SHADER = 128 * 1024
 SEGMENT = re.compile(r'segment[0-9A-Za-z._-]{0,80}\.mp4')
 PROGRESS = re.compile(rb'PROGRESS ([0-9]{1,9})/([0-9]{1,9})')
 PROJECT_BENCHMARK = re.compile(rb'BENCHMARK ([ -~]{1,256})')
@@ -81,6 +82,14 @@ def read_settings(source, prepare_wgl=False):
     if not isinstance(entrypoint, str) or not entrypoint.endswith('.py'):
         raise WorkerError('entrypoint must be a relative .py file')
     archive_parts(entrypoint)
+    if 'plan_version' in settings:
+        if not prepare_wgl:
+            raise WorkerError('plan_version requires WGL preparation')
+        version = settings['plan_version']
+        if type(version) is not int or version not in (1, 2):
+            raise WorkerError('invalid plan_version')
+    if prepare_wgl:
+        settings.setdefault('plan_version', 1)
     if 'fragment_shader' in settings:
         if not prepare_wgl:
             raise WorkerError('fragment_shader requires WGL preparation')
@@ -91,12 +100,12 @@ def read_settings(source, prepare_wgl=False):
     return settings
 
 
-def receive_archive(source, path):
+def receive_archive(source, path, limit=MAX_INPUT):
     size = 0
     with path.open('xb') as archive:
         while chunk := source.read(BLOCK_SIZE):
             size += len(chunk)
-            if size > MAX_INPUT:
+            if size > limit:
                 raise WorkerError('project archive exceeds size limit')
             archive.write(chunk)
     if not size:
@@ -163,7 +172,7 @@ def read_fragment_shader(root, name):
     with path.open('rb') as source:
         shader = source.read(MAX_FRAGMENT_SHADER + 1)
     if not 0 < len(shader) <= MAX_FRAGMENT_SHADER:
-        raise WorkerError('project fragment_shader must contain 1 to 65536 bytes')
+        raise WorkerError(f'project fragment_shader must contain 1 to {MAX_FRAGMENT_SHADER} bytes')
     if INVALID_SHADER_BYTE.search(shader):
         raise WorkerError('project fragment_shader contains invalid ASCII bytes')
     return shader
@@ -204,6 +213,7 @@ def worker_options(settings, prepare_wgl=False):
     }
     if prepare_wgl:
         env['RELAY_GL_VIDEO_MODE'] = 'wgl-plan'
+        env['RELAY_GL_VIDEO_PLAN_VERSION'] = str(settings.get('plan_version', 1))
     else:
         env['NVIDIA_DRIVER_CAPABILITIES'] = 'graphics,video,compute,utility'
         env['LD_LIBRARY_PATH'] = '/usr/local/nvidia/lib:/usr/local/nvidia/lib64:/usr/lib/wsl/lib'
@@ -310,6 +320,8 @@ def wgl_plan_layout(settings):
     frames = math.floor(duration * settings['fps'] + 0.5)
     if frames < 1:
         raise WorkerError('WGL requires at least one video frame')
+    if settings.get('plan_version', 1) == 2:
+        return frames, None
     samples = math.floor(duration * WGL_PLAN_SAMPLE_RATE + 0.5)
     return frames, 4 * frames + 4 * settings['width'] * settings['height'] + 2 * samples
 
@@ -324,6 +336,44 @@ def stream_wgl_plan(path, layout, stdout, shader=None):
             raise WorkerError('invalid WGL bass envelope')
         stdout.write(bass)
         shutil.copyfileobj(source, stdout, BLOCK_SIZE)
+    append_wgl_shader(stdout, shader)
+
+
+def stream_wgl_plan_v2(path, frames, duration, stdout, shader=None):
+    size = regular_output(path)
+    with path.open('rb') as source:
+        header = source.read(12)
+        if len(header) != 12:
+            raise WorkerError('invalid WGL plan header')
+        magic, rate, count = struct.unpack('<4sII', header)
+        if magic != b'GLV2' or rate not in (44100, WGL_PLAN_SAMPLE_RATE) or not 1 <= count <= 8:
+            raise WorkerError('invalid WGL plan header')
+
+        descriptors = source.read(12 * count)
+        if len(descriptors) != 12 * count:
+            raise WorkerError('invalid WGL texture descriptors')
+        texture_bytes = 0
+        for width, height, flags in struct.iter_unpack('<III', descriptors):
+            if not (1 <= width <= 8192 and 1 <= height <= 8192 and flags <= 15):
+                raise WorkerError('invalid WGL texture descriptor')
+            texture_bytes += 4 * width * height
+
+        samples = math.floor(duration * rate + 0.5)
+        if size != len(header) + len(descriptors) + 4 * frames * 17 + texture_bytes + 4 * samples:
+            raise WorkerError('invalid WGL plan size')
+        bass = source.read(4 * frames)
+        if len(bass) != 4 * frames or any(not 0 <= value <= 1 for value, in struct.iter_unpack('<f', bass)):
+            raise WorkerError('invalid WGL bass envelope')
+        data = source.read(4 * frames * 16)
+        if len(data) != 4 * frames * 16 or any(not math.isfinite(value) for value, in struct.iter_unpack('<f', data)):
+            raise WorkerError('invalid WGL frame data')
+
+        source.seek(0)
+        shutil.copyfileobj(source, stdout, BLOCK_SIZE)
+    append_wgl_shader(stdout, shader)
+
+
+def append_wgl_shader(stdout, shader):
     if shader is not None:
         stdout.write(struct.pack('<I', len(shader)))
         stdout.write(shader)
@@ -425,6 +475,95 @@ def report_gpu(options, deadline):
     print(f'GPU_RENDERER {renderer}', file=sys.stderr, flush=True)
 
 
+class MuxInput:
+    """Keep the faststart video on fd 0 for FFmpeg, without buffered read-ahead."""
+    @staticmethod
+    def read(size):
+        data = bytearray()
+        while len(data) < size:
+            block = os.read(0, size - len(data))
+            if not block:
+                raise WorkerError('truncated audio-copy input')
+            data.extend(block)
+        return data
+
+
+def check_copy_audio(path, demuxer, options, deadline, duration=None):
+    probe = subprocess.run([
+        '/usr/bin/ffprobe', '-v', 'error', '-protocol_whitelist', 'file', '-f', demuxer,
+        '-select_streams', 'a:0', '-show_entries',
+        'stream=codec_name,profile,sample_rate,channels,start_time,duration', '-of', 'json', str(path),
+    ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=remaining(deadline, 30), **options)
+    streams = [] if probe.returncode else json.loads(probe.stdout).get('streams', [])
+    if len(streams) != 1:
+        raise WorkerError('audio_copy requires a readable audio track')
+    stream, = streams
+    codec = stream.get('codec_name')
+    if (codec not in ('aac', 'opus') or (codec == 'aac' and stream.get('profile') != 'LC')
+            or stream.get('sample_rate') != '48000' or stream.get('channels') != 2):
+        raise WorkerError('audio_copy requires stereo AAC-LC or Opus at 48000 Hz')
+    if duration is not None:
+        if (not abs(float(stream.get('start_time', -1))) < 0.001
+                or not abs(float(stream.get('duration', -1)) - duration) <= 0.025):
+            raise WorkerError('audio_copy source must match the video duration and start at zero')
+    return codec
+
+
+def mux_audio():
+    assert_isolation()
+    os.umask(0o077)
+    source = MuxInput()
+    settings = read_settings(source, prepare_wgl=True)
+    deadline = time.monotonic() + settings['timeout_sec']
+    wgl_plan_layout(settings)
+    name = settings['params'].get('audio_file')
+    if settings.get('audio_copy') is not True or settings['plan_version'] != 2 or not isinstance(name, str):
+        raise WorkerError('audio_copy requires plan_version 2 and params.audio_file')
+    parts = archive_parts(name)
+    demuxer = {'.mp4': 'mov', '.m4a': 'mov', '.aac': 'aac', '.ogg': 'ogg',
+               '.opus': 'ogg'}.get(Path(name).suffix.lower())
+    if not demuxer:
+        raise WorkerError('unsupported audio_copy container')
+    size, = struct.unpack('<Q', source.read(8))
+    if not 0 < size <= MAX_WGL_INPUT:
+        raise WorkerError('invalid audio_copy archive size')
+    JOB.resolve(strict=False).mkdir(mode=0o700)
+    archive = JOB / 'project.zip'
+    with archive.open('xb') as target:
+        while size:
+            chunk = source.read(min(size, BLOCK_SIZE))
+            target.write(chunk)
+            size -= len(chunk)
+    project = JOB / 'src'
+    extract_project(archive, project, settings['entrypoint'])
+    archive.unlink()
+    JOB.chmod(0o555)
+    audio = project.joinpath(*parts)
+    if not audio.is_file():
+        raise WorkerError('audio_copy source missing')
+    options = worker_options(settings, True)
+    verifier = options | {'user': VERIFY_UID, 'group': VERIFY_UID}
+    codec = check_copy_audio(audio, demuxer, verifier, deadline)
+    result = OUTPUT / 'video.mp4'
+    # Only the relay-generated faststart video uses stdin. No project code runs here.
+    mux = subprocess.run([
+        '/usr/bin/ffmpeg', '-v', 'error', '-nostdin', '-n',
+        '-protocol_whitelist', 'pipe', '-f', 'mov', '-i', 'pipe:0',
+        '-protocol_whitelist', 'file', '-f', demuxer, '-i', str(audio),
+        '-map', '0:v:0', '-map', '1:a:0', '-map_metadata', '-1', '-map_chapters', '-1',
+        '-c', 'copy', '-movflags', '+faststart', '-f', 'mp4', str(result),
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        timeout=remaining(deadline, settings['timeout_sec']), **(options | {'stdin': None}))
+    if mux.returncode:
+        raise WorkerError('audio_copy mux failed')
+    files = output_files(OUTPUT, 'mp4')
+    duration = verify_video(result, settings, verifier, deadline)
+    if (abs(duration - settings['duration_sec']) > 1 / settings['fps']
+            or check_copy_audio(result, 'mov', verifier, deadline, duration) != codec):
+        raise WorkerError('audio_copy output mismatch')
+    stream_output(files, 'mp4', sys.stdout.buffer)
+
+
 def main(prepare_wgl=False):
     assert_isolation()
     os.umask(0o077)
@@ -436,7 +575,7 @@ def main(prepare_wgl=False):
     options = worker_options(settings, prepare_wgl)
     JOB.resolve(strict=False).mkdir(mode=0o700)
     archive = JOB / 'project.zip'
-    receive_archive(source, archive)
+    receive_archive(source, archive, MAX_WGL_INPUT if prepare_wgl else MAX_INPUT)
     if not prepare_wgl:
         report_gpu(options, deadline)
 
@@ -455,7 +594,10 @@ def main(prepare_wgl=False):
     render_ms = round((time.monotonic() - render_started) * 1000)
     OUTPUT.chmod(0o555)
     if prepare_wgl:
-        stream_wgl_plan(output_path, layout, sys.stdout.buffer, shader)
+        if settings['plan_version'] == 2:
+            stream_wgl_plan_v2(output_path, layout[0], settings['duration_sec'], sys.stdout.buffer, shader)
+        else:
+            stream_wgl_plan(output_path, layout, sys.stdout.buffer, shader)
         total_ms = round((time.monotonic() - started) * 1000)
         print(f'BENCHMARK prepare_ms={render_ms} total_ms={total_ms}', file=sys.stderr, flush=True)
         return
@@ -477,6 +619,8 @@ if __name__ == '__main__':
     try:
         if sys.argv[1:] == ['--probe-gpu'] and os.geteuid() == PROJECT_UID:
             probe_gpu()
+        elif sys.argv[1:] == ['--mux-audio']:
+            mux_audio()
         else:
             main(prepare_wgl=sys.argv[1:] == ['--prepare-wgl'])
     except WorkerError as error:
