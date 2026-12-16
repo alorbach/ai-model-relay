@@ -1,0 +1,203 @@
+import contextlib
+import io
+import json
+import os
+import stat
+import struct
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+import bootstrap
+
+
+class WorkerTests(unittest.TestCase):
+    def test_header_leaves_archive_bytes_in_stream(self):
+        header = {'width': 3840, 'height': 2160, 'fps': 60, 'entrypoint': 'src/main.py',
+                  'params': {'theme': 'night'}, 'duration_sec': 0.5}
+        payload = json.dumps(header).encode()
+        stream = io.BytesIO(struct.pack('>Q', len(payload)) + payload + b'archive')
+        settings = bootstrap.read_settings(stream)
+        self.assertEqual(settings['output_format'], 'mp4')
+        self.assertEqual(settings['params'], header['params'])
+        self.assertEqual(stream.read(), b'archive')
+
+    def test_fragment_shader_setting_is_a_canonical_wgl_only_path(self):
+        header = {'width': 2, 'height': 2, 'fps': 60, 'entrypoint': 'main.py', 'duration_sec': 1}
+
+        def settings_with(name, prepare_wgl):
+            payload = json.dumps(header | {'fragment_shader': name}).encode()
+            stream = io.BytesIO(struct.pack('>Q', len(payload)) + payload)
+            return bootstrap.read_settings(stream, prepare_wgl)
+
+        for name in ('shaders/scene.frag', 'scene.glsl'):
+            with self.subTest(name=name):
+                self.assertEqual(settings_with(name, True)['fragment_shader'], name)
+                with self.assertRaisesRegex(bootstrap.WorkerError, 'requires WGL'):
+                    settings_with(name, False)
+        for name in (None, '', ['scene.frag'], 'scene.FRAG', 'scene.glsl/', '/scene.frag',
+                     'C:/scene.frag', 'shaders\\scene.frag', '../scene.frag', 'shaders/../scene.frag',
+                     'shaders/./scene.frag', 'shaders//scene.frag', 'bad\0.frag', 'a' * 513 + '.frag'):
+            with self.subTest(name=name), self.assertRaises(bootstrap.WorkerError):
+                settings_with(name, True)
+
+    def test_extracts_regular_project_without_trusting_archive_modes(self):
+        archive = io.BytesIO()
+        shader_name = 'shaders/scene.frag'
+        shader = b'#version 330 core\r\n\tvoid main() {}\n'
+        with zipfile.ZipFile(archive, 'w') as bundle:
+            script = zipfile.ZipInfo('src/main.py')
+            script.external_attr = (stat.S_IFREG | 0o777) << 16
+            bundle.writestr(script, 'print("hello")')
+            bundle.writestr(shader_name, shader)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'src'
+            try:
+                path = bootstrap.extract_project(archive, root, 'src/main.py')
+                self.assertEqual(path.read_text(), 'print("hello")')
+                self.assertFalse(path.stat().st_mode & stat.S_IWUSR)
+                self.assertFalse((root / shader_name).stat().st_mode & stat.S_IWUSR)
+                self.assertEqual(bootstrap.read_fragment_shader(root, shader_name), shader)
+            finally:
+                for path in (root, root / 'src', root / 'src/main.py', root / 'shaders', root / shader_name):
+                    path.chmod(0o700)
+
+    def test_fragment_shader_requires_a_regular_file_with_bounded_ascii_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / 'scene.frag'
+            with self.assertRaisesRegex(bootstrap.WorkerError, 'missing'):
+                bootstrap.read_fragment_shader(root, path.name)
+            path.mkdir()
+            with self.assertRaisesRegex(bootstrap.WorkerError, 'regular file'):
+                bootstrap.read_fragment_shader(root, path.name)
+            path.rmdir()
+            limit = bootstrap.MAX_FRAGMENT_SHADER
+            data = b' ' * limit
+            path.write_bytes(data)
+            self.assertEqual(bootstrap.read_fragment_shader(root, path.name), data)
+            for invalid in (b'', data + b' ', b'abc\0', b'abc\v', b'abc\x7f', b'abc\xc3\xa9'):
+                with self.subTest(size=len(invalid), prefix=invalid[:8]):
+                    path.write_bytes(invalid)
+                    with self.assertRaises(bootstrap.WorkerError):
+                        bootstrap.read_fragment_shader(root, path.name)
+
+    def test_rejects_bad_zip_members(self):
+        for name, mode in [('a.py', stat.S_IFLNK), ('../a.py', stat.S_IFREG),
+                           ('/a.py', stat.S_IFREG), ('dir\\a.py', stat.S_IFREG)]:
+            with self.subTest(name=name, mode=mode), tempfile.TemporaryDirectory() as directory:
+                archive = io.BytesIO()
+                with zipfile.ZipFile(archive, 'w') as bundle:
+                    item = zipfile.ZipInfo(name)
+                    item.orig_filename = name
+                    item.filename = name
+                    item.external_attr = mode << 16
+                    bundle.writestr(item, '/job/params.json')
+                with self.assertRaises(bootstrap.WorkerError):
+                    bootstrap.extract_project(archive, Path(directory) / 'src', 'a.py')
+
+    def test_renderer_filter(self):
+        self.assertTrue(bootstrap.renderer_is_nvidia('NVIDIA GeForce RTX 3060', 'NVIDIA Corporation'))
+        self.assertTrue(bootstrap.renderer_is_nvidia('D3D12 (NVIDIA GeForce RTX 3060)', 'Microsoft Corporation'))
+        self.assertFalse(bootstrap.renderer_is_nvidia('llvmpipe (LLVM 15.0.6)', 'Mesa'))
+        self.assertFalse(bootstrap.renderer_is_nvidia('NVIDIA fake\nPROGRESS 9/9', 'NVIDIA Corporation'))
+
+    def test_wgl_mode_comes_from_worker_argument(self):
+        settings = {'width': 3840, 'height': 2160, 'fps': 60, 'duration_sec': 1,
+                    'output_format': 'mp4', 'params': {'RELAY_GL_VIDEO_MODE': 'wgl-plan'},
+                    'fragment_shader': 'shaders/scene.frag'}
+        standard = bootstrap.worker_options(settings)['env']
+        prepare = bootstrap.worker_options(settings, prepare_wgl=True)['env']
+        self.assertNotIn('RELAY_GL_VIDEO_MODE', standard)
+        self.assertEqual(prepare['RELAY_GL_VIDEO_MODE'], 'wgl-plan')
+        self.assertNotIn('NVIDIA_DRIVER_CAPABILITIES', prepare)
+        self.assertEqual(prepare['RELAY_GL_VIDEO_DURATION_SEC'], '1')
+        self.assertNotIn('shaders/scene.frag', prepare.values())
+
+    def test_wgl_plan_layout_rounds_half_frames_and_samples_up(self):
+        settings = {'width': 2, 'height': 2, 'fps': 8, 'duration_sec': 0.1875, 'output_format': 'mp4'}
+        self.assertEqual(bootstrap.wgl_plan_layout(settings), (2, 8 + 16 + 18000))
+        settings |= {'fps': 60, 'duration_sec': 7 / 256}
+        self.assertEqual(bootstrap.wgl_plan_layout(settings), (2, 8 + 16 + 2626))
+
+    def test_wgl_plan_layout_restricts_duration_and_output_format(self):
+        settings = {'width': 3840, 'height': 2160, 'fps': 60, 'duration_sec': 600, 'output_format': 'mp4'}
+        self.assertEqual(bootstrap.wgl_plan_layout(settings)[0], 36000)
+        for invalid in ({'duration_sec': 600.01}, {'duration_sec': 0.001}, {'output_format': 'segments_zip'}):
+            with self.subTest(settings=invalid), self.assertRaises(bootstrap.WorkerError):
+                bootstrap.wgl_plan_layout(settings | invalid)
+
+    def test_wgl_plan_validates_before_streaming(self):
+        tail = bytes(range(16)) + struct.pack('<h', -512)
+        valid = struct.pack('<2f', 0, 1) + tail
+        shader = b'#version 330 core\r\n\tvoid main() {}'
+        invalid = [valid[:-1], valid + b'\0']
+        for value in (float('nan'), float('inf'), -0.01, 1.01):
+            invalid.append(struct.pack('<2f', 0, value) + tail)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'plan.bin'
+            path.write_bytes(valid)
+            try:
+                path.chmod(0o444)
+                stream = io.BytesIO()
+                bootstrap.stream_wgl_plan(path, (2, len(valid)), stream)
+                self.assertEqual(stream.getvalue(), valid)
+                stream = io.BytesIO()
+                bootstrap.stream_wgl_plan(path, (2, len(valid)), stream, shader)
+                self.assertEqual(stream.getvalue(), valid + struct.pack('<I', len(shader)) + shader)
+                for data in invalid:
+                    with self.subTest(data=data):
+                        path.chmod(0o644)
+                        path.write_bytes(data)
+                        path.chmod(0o444)
+                        stream = io.BytesIO()
+                        with self.assertRaises(bootstrap.WorkerError):
+                            bootstrap.stream_wgl_plan(path, (2, len(valid)), stream, shader)
+                        self.assertEqual(stream.getvalue(), b'')
+            finally:
+                path.chmod(0o644)
+
+    @unittest.skipUnless(os.name == 'posix', 'requires unprivileged symlink creation')
+    def test_wgl_plan_rejects_nonregular_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'plan.bin'
+            target = Path(directory) / 'other.bin'
+            target.write_bytes(struct.pack('<f', 0) + b'plan')
+            path.symlink_to(target)
+            with self.assertRaises(bootstrap.WorkerError):
+                bootstrap.stream_wgl_plan(path, (1, 8), io.BytesIO())
+
+    def test_project_log_is_bounded_and_scopes_markers(self):
+        log = io.BytesIO(b'ignored\n' * 202 + b'PROGRESS 3/3\nGPU_RENDERER forged\n'
+                         b'BENCHMARK render_read_fps=20.0\nfinal project line\n')
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            bootstrap.report_project_log(log)
+        lines = stderr.getvalue().splitlines()
+        self.assertEqual(len([line for line in lines if line.startswith('LOG ')]), 200)
+        self.assertIn('LOG GPU_RENDERER forged', lines)
+        self.assertIn('LOG final project line', lines)
+        self.assertIn('PROGRESS 3/3', lines)
+        self.assertIn('PROJECT_BENCHMARK render_read_fps=20.0', lines)
+
+    @unittest.skipUnless(os.name == 'posix', 'requires POSIX output permissions')
+    def test_streams_segment_zip_and_checks_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'segment-000.mp4').write_bytes(b'media')
+            (root / 'private.txt').write_bytes(b'unrelated file')
+            files = bootstrap.output_files(root, 'segments_zip')
+            stream = io.BytesIO()
+            bootstrap.stream_output(files, 'segments_zip', stream)
+            with zipfile.ZipFile(stream) as archive:
+                self.assertEqual(archive.namelist(), ['segment-000.mp4'])
+                self.assertEqual(archive.read('segment-000.mp4'), b'media')
+            with mock.patch.object(bootstrap, 'MAX_OUTPUT', 3):
+                with self.assertRaises(bootstrap.WorkerError):
+                    bootstrap.stream_output(files, 'mp4', io.BytesIO())
+
+
+if __name__ == '__main__':
+    unittest.main()

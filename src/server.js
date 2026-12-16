@@ -15,6 +15,8 @@ const { createRenderCapabilities } = require('./render-capabilities');
 const { createRenderUploadRoutes, renderUploadConfigFromEnv } = require('./render-upload-routes');
 const { createRenderUrlImportRoutes } = require('./render-url-import-routes');
 const { createBlenderRoutes, blenderConfigFromEnv } = require('./render-blender-routes');
+const { createGlVideoRoutes } = require('./render-gl-video-routes');
+const { createGlVideoSandbox } = require('./render-gl-video-sandbox');
 const { createRemotionRoutes, remotionConfigFromEnv } = require('./render-remotion-routes');
 const { createRemotionSandbox } = require('./render-remotion-sandbox');
 const { createStartupRemotionProbe, APPROVED_REMOTION_PROBE_IMAGE_ID } = require('./operator-gpu-coordinator');
@@ -1001,6 +1003,7 @@ async function route(req, res, context) {
 	if (await context.renderUploads.handle(req, res, url)) return;
 	if (await context.renderUrlImports.handle(req, res, url)) return;
 	if (await context.blenderRoutes.handle(req, res, url)) return;
+	if (await context.glVideoRoutes.handle(req, res, url)) return;
 	if (await context.remotionRoutes.handle(req, res, url)) return;
 	// Preserve the existing disabled-encode response contract for legacy POSTs.
 	const disabledLegacyEncode = req.method === 'POST' && !context.encodeRoutes.availability().enabled &&
@@ -1016,7 +1019,7 @@ async function route(req, res, context) {
 		const pairedOrigin = requirePairing(req, res, bridgeSecurity);
 		if (!pairedOrigin) return;
 		if (url.search) { sendErrorJson(req, res, 400, { success: false, category: 'validation', message: 'Render capabilities accepts no query parameters.' }, pairedOrigin); return; }
-		sendJson(res, 200, { ...await context.renderCapabilities.snapshot(), blender_sandbox: context.blenderRoutes.availability(), remotion_sandbox: context.remotionRoutes.availability(), encode_sandbox: context.encodeRoutes.availability(), asr_sandbox: context.asrRoutes.availability(), upscale_sandbox: context.upscaleRoutes.availability(), image_upscale_sandbox: context.imageUpscaleRoutes.availability() }, pairedOrigin);
+		sendJson(res, 200, { ...await context.renderCapabilities.snapshot(), blender_sandbox: context.blenderRoutes.availability(), gl_video_sandbox: context.glVideoRoutes.availability(), remotion_sandbox: context.remotionRoutes.availability(), encode_sandbox: context.encodeRoutes.availability(), asr_sandbox: context.asrRoutes.availability(), upscale_sandbox: context.upscaleRoutes.availability(), image_upscale_sandbox: context.imageUpscaleRoutes.availability() }, pairedOrigin);
 		return;
 	}
 	if (req.method === 'OPTIONS') {
@@ -1886,6 +1889,11 @@ function createServer(options = {}) {
 	context.renderUploads = createRenderUploadRoutes({ config: options.renderUploads, security: context.security, requirePairing, storageBudget: renderStorageBudget, getStorageSettings: getRenderStorageSettings });
 	context.renderUrlImports = createRenderUrlImportRoutes({ config: options.renderUploads, security: context.security, requirePairing, uploads: context.renderUploads.fileImports, download: options.renderUrlDownload });
 	context.blenderRoutes = createBlenderRoutes({ config: options.blenderSandbox, jobManager: context.jobManager, security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget, getBlenderSettings: () => context.relaySettings.settings().blender });
+	const glVideoConfig = options.glVideoSandbox || {};
+	context.glVideoRoutes = createGlVideoRoutes({
+		config: glVideoConfig, sandbox: createGlVideoSandbox(glVideoConfig), jobManager: context.jobManager,
+		security: context.security, requirePairing, uploads: context.renderUploads.blenderUploads, storageBudget: renderStorageBudget,
+	});
 	const remotionConfig = options.remotionSandbox || {};
 	const operatorRemotionMesa25 = options.operatorRemotionGpuProbe === 'd3d12-mesa25';
 	const operatorRemotionD3D12 = options.operatorRemotionGpuProbe === 'd3d12' || options.operatorRemotionGpuProbe === 'd3d12-surfaceless' || operatorRemotionMesa25;
@@ -1949,7 +1957,7 @@ function createServer(options = {}) {
 		reportAsr, reportImage,
 		report: evidence => appendLog('server', 'Operator media hardware probe batch.', evidence),
 	});
-	renderStorageBudget.initializeWith(() => Promise.all([context.renderUploads.initializeStorage(), context.blenderRoutes.initializeStorage(), context.encodeRoutes.initializeStorage(), context.asrRoutes.initializeStorage(), context.upscaleRoutes.initializeStorage()]));
+	renderStorageBudget.initializeWith(() => Promise.all([context.renderUploads.initializeStorage(), context.blenderRoutes.initializeStorage(), context.glVideoRoutes.initializeStorage(), context.encodeRoutes.initializeStorage(), context.asrRoutes.initializeStorage(), context.upscaleRoutes.initializeStorage()]));
 	let initialRefreshTimer;
 	if (options.backgroundRefresh !== false) {
 		initialRefreshTimer = setTimeout(() => context.statusCache.refresh(), 1000);
@@ -1979,6 +1987,7 @@ function createServer(options = {}) {
 	});
 	server.jobManager = context.jobManager;
 	// Local operator-only state for in-process diagnostics and tests.
+	server.glVideoRoutes = context.glVideoRoutes;
 	server.remotionRoutes = context.remotionRoutes;
 	server.operatorRemotionProbeStatus = operatorRemotionProbe.status;
 	server.operatorAsrProbeStatus = operatorAsrProbe.status;
@@ -1990,7 +1999,7 @@ function createServer(options = {}) {
 			// Invoke every closer, including when another throws synchronously, and
 			// retain one result across explicit and HTTP-event shutdown paths. Keep
 			// storage locked if any worker cannot establish its termination.
-			const closers = [context.blenderRoutes, context.remotionRoutes, operatorRemotionProbe, context.encodeRoutes, context.asrRoutes, operatorAsrProbe, context.upscaleRoutes, context.imageUpscaleRoutes, context.operatorImageUpscaleRoutes, operatorImageUpscaleProbe, operatorMediaProbeBatch, context.renderUrlImports];
+			const closers = [context.blenderRoutes, context.glVideoRoutes, context.remotionRoutes, operatorRemotionProbe, context.encodeRoutes, context.asrRoutes, operatorAsrProbe, context.upscaleRoutes, context.imageUpscaleRoutes, context.operatorImageUpscaleRoutes, operatorImageUpscaleProbe, operatorMediaProbeBatch, context.renderUrlImports];
 			const workers = closers.map(service => Promise.resolve().then(() => service.close()));
 			workers.push(context.jobManager.stopGpuWork());
 			cleanupPromise = Promise.allSettled(workers).then(results => {
@@ -2035,6 +2044,20 @@ function createServer(options = {}) {
 	return server;
 }
 
+function glVideoConfigFromEnv(env = process.env) {
+	return {
+		enabled: env.AI_MODEL_RELAY_GL_VIDEO_SANDBOX_ENABLED === '1',
+		backend: env.AI_MODEL_RELAY_GL_VIDEO_BACKEND || 'egl',
+		allowProjectShaders: env.AI_MODEL_RELAY_GL_VIDEO_PROJECT_SHADERS === '1',
+		rendererExecutable: env.AI_MODEL_RELAY_GL_VIDEO_RENDERER,
+		ffmpegExecutable: env.AI_MODEL_RELAY_GL_VIDEO_FFMPEG,
+		imageId: env.AI_MODEL_RELAY_GL_VIDEO_IMAGE || '',
+		dockerExecutable: env.AI_MODEL_RELAY_GL_VIDEO_DOCKER || '',
+		artifactRoot: env.AI_MODEL_RELAY_GL_VIDEO_ARTIFACT_ROOT,
+		artifactPrivateRootConfirmed: env.AI_MODEL_RELAY_GL_VIDEO_ARTIFACT_PRIVATE_ROOT_CONFIRMED === '1',
+	};
+}
+
 function startServer(options = {}) {
 	const requestedPort = Number(options.port || process.env.ALORBACH_CODEX_BRIDGE_PORT || 8765);
 	resetTempDebugLogs();
@@ -2042,6 +2065,7 @@ function startServer(options = {}) {
 		...options,
 		renderUploads: options.renderUploads !== undefined ? options.renderUploads : renderUploadConfigFromEnv(),
 		blenderSandbox: options.blenderSandbox !== undefined ? options.blenderSandbox : blenderConfigFromEnv(),
+		glVideoSandbox: options.glVideoSandbox !== undefined ? options.glVideoSandbox : glVideoConfigFromEnv(),
 		remotionSandbox: options.remotionSandbox !== undefined ? options.remotionSandbox : remotionConfigFromEnv(),
 		operatorRemotionGpuProbe: options.operatorRemotionGpuProbe === undefined
 			? operatorRemotionProbeMode(process.env[OPERATOR_REMOTION_GPU_PROBE_ENV]) : options.operatorRemotionGpuProbe,

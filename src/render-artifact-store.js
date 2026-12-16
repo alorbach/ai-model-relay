@@ -37,7 +37,7 @@
 // retries are verified while a reservation exists. A worker capability cannot be
 // reconstructed from JSON or recovered after a process interruption.
 //
-// Artifact download: openArtifactStream(boundRequest); consume OR destroy it.
+// Artifact download: openArtifactStream(boundRequest, {start,end}?); consume OR destroy it.
 // Active worker/reader leases prevent cleanup/delete/close. Existing readers and
 // workers may finish after TTL; new downloads/acquisitions reject expiry. A
 // published file is immutable. Publication does not imply execution safety.
@@ -451,7 +451,7 @@ class RenderArtifactStore {
     });
   }
 
-  _read(entry, name) {
+  _read(entry, name, { start = 0, end } = {}) {
     const owned = this.ownerReaders.get(entry.ownerHash) || 0;
     if (this.readers >= this.limits.maxReaders || owned >= this.limits.maxReadersPerOwner || entry.readers >= this.limits.maxReadersPerWorkspace) fail('READER_LIMIT_EXCEEDED', 'Open reader quota exceeded');
     this.readers++;
@@ -469,7 +469,9 @@ class RenderArtifactStore {
       if (!this.readers) for (const drained of this.readerDrains) drained();
     };
     try {
-      const stream = fs.createReadStream(path.join(this.root, entry.id, name), { start: HEADER, autoClose: true, emitClose: true });
+      const stream = fs.createReadStream(path.join(this.root, entry.id, name), {
+        start: HEADER + start, ...(end === undefined ? {} : { end: HEADER + end }), autoClose: true, emitClose: true,
+      });
       // Native ReadStream closes its descriptor before 'close', including open
       // and read errors. Releasing at 'error' would admit another reader while
       // the failing descriptor might still be open.
@@ -485,11 +487,15 @@ class RenderArtifactStore {
       return this._read(entry, inputName(index));
     });
   }
-  openArtifactStream(request) {
+  openArtifactStream(request, range) {
     return this._run(() => {
       const entry = this._entry(request);
       if (!entry.published) fail('ARTIFACT_UNPUBLISHED', 'Artifact is not published');
-      return this._read(entry, 'output.bin');
+      if (range !== undefined) {
+        integer(range.start, 0, entry.published.sizeBytes - 1, 'artifact range start');
+        integer(range.end, range.start, entry.published.sizeBytes - 1, 'artifact range end');
+      }
+      return this._read(entry, 'output.bin', range);
     });
   }
 

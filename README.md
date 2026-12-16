@@ -1,5 +1,7 @@
 # AI Model Relay
 
+The optional [GL video service](docs/render-gl-video.md) supports sandboxed EGL and a Windows WGL worker. Project fragment shaders run in a Windows AppContainer on WGL. Uploaded Python always runs inside Docker.
+
 **One local REST API for every AI model you can use: your subscription CLIs, your API keys, and models running on your own GPU.**
 
 AI Model Relay is a small Windows tray app that runs an HTTP server on `127.0.0.1`. Web apps send chat, image, video, transcription, and media-analysis jobs to that one stable API. The Relay translates each job for the provider you picked (Codex CLI, Claude API, Grok, Cursor Agent, Antigravity, any OpenAI-compatible endpoint, or a local model) and returns the result in one normalized shape.
