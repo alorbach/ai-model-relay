@@ -1,0 +1,38 @@
+README.md
+  s_a693de8e77e04c::t_4fa481bae2a989 75-76
+src/main.js
+  s_a693de8e77e04c::t_1224b55922bf30 29-32,40-42,238,395-403,457-466,481
+  s_a693de8e77e04c::t_2d08e687dd1eab 472
+  s_a693de8e77e04c::t_ab2ce5656c85c4 6,28,468-471,473
+  s_a693de8e77e04c::t_4fa481bae2a989 7,33-39,474-480
+src/login-gpu-profile.js
+  s_a693de8e77e04c::t_5446ead5b59a0a 36-39,86,93
+  s_a693de8e77e04c::t_a304f70750c648 51,53,55-57,61-63
+  s_a693de8e77e04c::t_d594cd718ee490 1-35,40-50,52,54,58-60,64-85,87-92
+package.json
+  s_a693de8e77e04c::t_a8a7f9baf45259 13
+test/login-gpu-profile.test.js
+  s_a693de8e77e04c::t_5446ead5b59a0a 29,54-55
+  s_a693de8e77e04c::t_d594cd718ee490 1-28,30,40-53,56
+  s_a693de8e77e04c::t_b64bbea096ac78 31-39
+test/main-operator-probe-once.test.js
+  s_a693de8e77e04c::t_ab2ce5656c85c4 25,46-52,93,166-168
+  s_a693de8e77e04c::t_2d08e687dd1eab 169-180
+  s_a693de8e77e04c::t_4fa481bae2a989 21,29-31,94,144-165,181-183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a9ef63a9115087289ad3de6496919c1d9c2e5388",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
