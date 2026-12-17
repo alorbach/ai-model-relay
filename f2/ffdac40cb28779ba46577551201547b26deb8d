@@ -1,0 +1,70 @@
+native/gl-video/Program.cs
+  s_a693de8e77e04c::t_d82b193ccf1e5b 114,118,190-216
+src/render-gl-video-sandbox.js
+  s_a693de8e77e04c::t_6d255ef3c4a7a2 455
+  s_a693de8e77e04c::t_42ae6a5af11cfc 21,134-136,180,186
+  s_a693de8e77e04c::t_8bb2a28a874595 24,40-43,47,350-351,357
+  s_a693de8e77e04c::t_0d216b50465936 202-209,220-226,253-255
+src/render-artifact-store.js
+  s_a693de8e77e04c::t_75b07e31dac5cb 323-338,530-539
+src/render-gl-video-routes.js
+  s_a693de8e77e04c::t_366db2e15b8285 141-142,146,149-150,176,197,362
+  s_a693de8e77e04c::t_75b07e31dac5cb 12,23,161-175,177-189,202-203,235-236,273-275,320-323,352-353,366,372,395-396,474,502,507-533,601
+  s_a693de8e77e04c::t_c4a8b7ade04b8d 67
+test/render-gl-video-routes.test.js
+  s_a693de8e77e04c::t_634f2473e539a3 234-238,278
+  s_a693de8e77e04c::t_0a8d9638deb1c4 250-253
+  s_a693de8e77e04c::t_68ed709490c46c 129-171
+test/gl-video-native.test.js
+  s_a693de8e77e04c::t_6d255ef3c4a7a2 44,81-88,415-434
+  s_a693de8e77e04c::t_049ac62d8f2dea 435-436
+native/gl-video/Renderer.cs
+  s_a693de8e77e04c::t_598d0ae888f8b7 39,47,57-59,68,71-72,74-77,103-109,111-112,124-125,127-138,149-150,152,154,156-168,205-223,226-227,276,287,290,300,303-330,366-383
+docs/render-gl-video.md
+  s_a693de8e77e04c::t_4c58af94d98f57 78-83,135-151,186-187
+src/server.js
+  s_a693de8e77e04c::t_a40a93cdff175e 1022
+src/gl-video-native.js
+  s_a693de8e77e04c::t_56466cf2d604e8 17,157,160-164,173,200,218-226,230-233,322,340,345,354-362,386,389-393,399-400,423,452-456,465,467,473,505
+  s_a693de8e77e04c::t_8bb2a28a874595 48-49,55,77-78,144-150
+native/gl-video/Gl.cs
+  s_a693de8e77e04c::t_97b18f13df35b3 71-72
+sandbox/gl-video/test_bootstrap.py
+  s_a693de8e77e04c::t_91e4a1115282dd 77-94,272-280
+  s_a693de8e77e04c::t_c933d9444d482e 136-146,152-158,160-171
+  s_a693de8e77e04c::t_f1ef46e8307b5f 147-151,159
+test/render-gl-video-sandbox.test.js
+  s_a693de8e77e04c::t_8561a5fa4ce4da 190-192,199,202-206
+  s_a693de8e77e04c::t_6d255ef3c4a7a2 60-69
+  s_a693de8e77e04c::t_c2d93f6c1bc805 314-329
+test/render-artifact-store.test.js
+  s_a693de8e77e04c::t_0a8d9638deb1c4 96,104-107
+examples/gl-video/bloom.frag
+  s_b82f11d228f94a::t_38f8d83171e721 1-17
+sandbox/gl-video/bootstrap.py
+  s_a693de8e77e04c::t_e4e732f9b0ee5d 93-98,100-101,103,347-349,381,594-595,608
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f2ffdac40cb28779ba46577551201547b26deb8d",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    },
+    "s_b82f11d228f94a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a283e3-7525-7fe2-919a-f0d279d0d512",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
