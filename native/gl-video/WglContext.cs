@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 
 namespace GlVideo;
 
@@ -12,9 +14,36 @@ internal sealed unsafe class WglContext : IDisposable
     private nint legacyContext;
     private nint coreContext;
     private bool registered;
+    private bool disposed;
 
     internal WglContext()
     {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("The WGL renderer requires Windows.");
+
+        try
+        {
+            Renderer = InitializeWithTemporaryAffinity();
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private string InitializeWithTemporaryAffinity()
+    {
+        using Process process = Process.GetCurrentProcess();
+        nint originalAffinity = process.ProcessorAffinity;
+        nint startupAffinity = unchecked(originalAffinity & -originalAffinity);
+        bool restrictAffinity = startupAffinity != originalAffinity;
+
+        // The NVIDIA WGL driver can fault on a background thread during startup with multiple processors available.
+        if (restrictAffinity)
+            process.ProcessorAffinity = startupAffinity;
+
         try
         {
             instance = GetModuleHandle(null);
@@ -80,12 +109,17 @@ internal sealed unsafe class WglContext : IDisposable
             {
                 throw new InvalidOperationException($"NVIDIA OpenGL required, found {vendor} / {renderer}.");
             }
-            Renderer = Program.OneLine(renderer);
+            return Program.OneLine(renderer);
         }
         catch
         {
             Dispose();
             throw;
+        }
+        finally
+        {
+            if (restrictAffinity)
+                process.ProcessorAffinity = originalAffinity;
         }
     }
 
@@ -101,6 +135,10 @@ internal sealed unsafe class WglContext : IDisposable
 
     public void Dispose()
     {
+        if (disposed)
+            return;
+        disposed = true;
+
         if (legacyContext != 0 || coreContext != 0)
             _ = wglMakeCurrent(0, 0);
         if (coreContext != 0)
