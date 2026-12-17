@@ -320,6 +320,22 @@ class RenderArtifactStore {
   }
   status(request) { return this._run(() => this._snapshot(this._entry(request))); }
 
+  quota(owner) {
+    const key = ownerHash(owner);
+    const total = { max_bytes: this.limits.maxTotalBytes, max_count: this.limits.maxWorkspaces, used_bytes: 0, used_count: 0 };
+    const bot = { max_bytes: this.limits.maxOwnerBytes, max_count: this.limits.maxOwnerWorkspaces, used_bytes: 0, used_count: 0 };
+    for (const entry of this.entries.values()) {
+      const charge = this._reservedBytes(entry);
+      total.used_bytes += charge;
+      total.used_count++;
+      if (entry.ownerHash === key) {
+        bot.used_bytes += charge;
+        bot.used_count++;
+      }
+    }
+    return { total, bot };
+  }
+
   async _streamWrite(request, allowExpired, prepare, perform, commit) {
     const operation = await this._run(() => {
       const entry = this._entry(request, allowExpired);
@@ -511,6 +527,16 @@ class RenderArtifactStore {
     this.storageBudget?.release(this.budgetScope, entry.id);
   }
   remove(request) { return this._run(() => this._delete(this._entry(request, true))); }
+  removePublishedJob(owner, jobId) {
+    return this._run(async () => {
+      const key = ownerHash(owner);
+      const entry = [...this.entries.values()].find(item => item.jobId === jobId && item.ownerHash === key);
+      if (!entry?.published || this._expiry(entry) <= Date.now()) fail('NOT_FOUND', 'Artifact not found');
+      const bytes = this._reservedBytes(entry);
+      await this._delete(entry);
+      return bytes;
+    });
+  }
   cleanup() {
     return this._run(async () => {
       let count = 0;

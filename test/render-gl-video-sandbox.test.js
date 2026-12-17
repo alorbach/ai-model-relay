@@ -57,6 +57,16 @@ function fixture(mode, options = {}) {
         case 'start': {
           runningChild = child;
           attachStarted();
+          if (mode === 'failed_attach_pipe') {
+            child.stdin.destroy(Object.assign(new Error('attach closed stdin'), { code: 'EPIPE' }));
+            setImmediate(() => {
+              if (child.killed) return;
+              child.stderr.write('old diagnostic\n'.repeat(215));
+              child.stderr.write('LOG GLSL compiler: 0(4): syntax error\nERROR project render failed');
+              close('', 1);
+            });
+            break;
+          }
           const parts = [];
           try {
             for await (const chunk of child.stdin) {
@@ -177,16 +187,23 @@ test('WGL v2 passes a private plan file including the shader trailer and removes
   shader.copy(planOutput, limit + 4);
   const mock = fixture('success', { ...wgl, tempRoot, allowProjectShaders: true, planOutput });
   const rendered = { success: true, code: null, termination_confirmed: true };
+  const compilerError = 'ERROR Could not compile the project fragment shader. 0(4): syntax error';
+  const failed = { ...rendered, success: false, code: 'gl_video_render_failed', log_tail: [compilerError] };
+  let nativeResult = rendered;
   const nativeCall = t.mock.method(require('../src/gl-video-native'), 'runNativeVideo', async ({ settings: nativeSettings, plan }) => {
     assert.equal(nativeSettings.plan_version, 2);
     assert.equal(path.dirname(path.dirname(plan.path)), tempRoot);
     assert.equal(plan.size, planOutput.length);
     assert.deepEqual(await fs.readFile(plan.path), planOutput);
     assert.equal(mock.calls.at(-1)[1], 'ls');
-    return rendered;
+    return nativeResult;
   });
   assert.deepEqual(await mock.runner.runStream(settings, {}, normalInput(), privateFeed()), rendered);
-  assert.equal(nativeCall.mock.callCount(), 1);
+  nativeResult = failed;
+  assert.deepEqual(await mock.runner.runStream(settings, {}, normalInput(), privateFeed()), {
+    ...failed, log_tail: ['LOG GPU_RENDERER NVIDIA fake', '[0mrender diagnostic', compilerError],
+  });
+  assert.equal(nativeCall.mock.callCount(), 2);
   assert.deepEqual(await fs.readdir(tempRoot), []);
 });
 
@@ -292,6 +309,22 @@ test('WGL audio copy reopens the upload and muxes the encoded video in a fresh C
     if (mode === 'mux_quarantine') assert.equal(mock.runner.availability().quarantined, true);
   }
   assert.equal(nativeCall.mock.callCount(), 4);
+});
+
+test('preserves bounded project stderr when Docker attach closes stdin before reporting failure', { timeout: 2000 }, async () => {
+  const mock = fixture('failed_attach_pipe');
+  const input = new PassThrough();
+  input.write(archive);
+  const chunks = [];
+  const result = await mock.runner.runStream(payload, {}, input, privateFeed(chunk => chunks.push(chunk)));
+  assert.equal(result.code, 'gl_video_render_failed');
+  assert.equal(result.termination_confirmed, true);
+  assert.equal(result.log_tail.length, 200);
+  assert.deepEqual(result.log_tail.slice(-2), ['LOG GLSL compiler: 0(4): syntax error', 'ERROR project render failed']);
+  assert.notEqual(mock.attachKilled, true);
+  assert.equal(input.destroyed, true);
+  assert.deepEqual(chunks, []);
+  assert.equal(mock.calls.at(-1)[1], 'ls');
 });
 
 test('uses fixed container flags, frames stdin, and reports trusted metadata after cleanup', async () => {

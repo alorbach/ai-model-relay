@@ -75,6 +75,12 @@ For a complete 10-second 4K60 example, ZIP only [render_job_v2.py](../examples/g
 
 The top strip shows four groups of `u_data`. At (480,108), the first three floats switch from black to white on zero-based frame 120 and back to black on frame 180, repeating every 240 frames. The other patches are green, blue and white. The eight textures switch each second. `u_text` aliases `u_tex0`. Input RGB values use the shader's color space. V2 maps full RGB to limited BT.709 by default. Overriding primaries or transfer tags does not transform the shader gamut or transfer curve.
 
+### Optional post-processing pass
+
+On WGL v2, check `gl_video_sandbox.post_fragment_shader` and add `"post_fragment_shader":"bloom.frag"` alongside `fragment_shader`. Include [bloom.frag](../examples/gl-video/bloom.frag) at that ZIP path. Update the Docker image, Relay and native worker together. The same per-file path, ASCII, directive and 128 KiB limits apply to both shaders. Docker snapshots both sources before executing Python. The bootstrap appends a second length-prefixed source after the primary trailer. The Python plan stays unchanged.
+
+The second pass can read `uniform sampler2D u_scene_tex` at the same UVs as the scene. The intermediate RGBA16F texture preserves highlights above 1.0, uses linear filtering and clamp-to-edge, and requires another 8 bytes per pixel (63.3 MiB at 3840 × 2160). It uses texture unit 8, leaving all eight project textures and per-frame uniforms available. Both passes run inside the same AppContainer. A failed post shader fails the job. Without the option, rendering remains single-pass.
+
 ### Copy an existing audio track
 
 Set `"plan_version":2,"audio_copy":true,"params":{"duration_sec":10,"audio_file":"music.m4a"}` and include the file at that ZIP path. Omit `audio_bitrate`. The first audio stream must be stereo 48 kHz AAC-LC or Opus in M4A/MP4, ADTS AAC, or Ogg/Opus. An independent offline CPU container remuxes the original track with the NVENC video. It checks start time and duration (25 ms tolerance for packet boundaries). Incompatible tracks fail the job. The plan still includes PCM, which the example decodes for analysis. No compressed upload is parsed by native Windows FFmpeg.
@@ -126,6 +132,23 @@ POST returns HTTP 202. An abbreviated response looks like
 
 Poll job.status_url until completed, failed, cancelled or quarantined. DELETE that URL or POST job.cancel_url to cancel. Quarantine reserves the shared GPU slot until the worker is reconciled. Progress lines `PROGRESS 60/600` update job.progress between 0 and 1 and job.fps (average). Status includes elapsed_seconds and gpu_renderer when available. Failed jobs include log_tail, bounded to the last 200 lines and 16 KiB. Treat all project logs as untrusted. Successful outputs include artifacts[0].url, mime_type, size_bytes and sha256. Worker timing is in benchmark and optional project measurements in project_benchmark.
 
+### Artifact quota and release
+
+Read `gl_video_sandbox.artifact_quota` in the paired capabilities response. The example below shows an empty store. Use the actual response for the active shared storage limit.
+
+```json
+{
+  "total": {"max_bytes":68719476736,"used_bytes":0,"max_count":512,"used_count":0},
+  "bot": {"max_bytes":34359738368,"used_bytes":0,"max_count":128,"used_count":0},
+  "shared_storage": {"max_total_bytes":53687091200,"reserved_bytes":0,"shared":true},
+  "max_output_bytes":21474836480
+}
+```
+
+`bot` covers the current Origin and token. Counts include active reservations and retained results, including workspaces recovered after restart. A running job reserves up to 20 GiB plus its serialized control data. After publication only the file and control data count. Shared storage also covers uploads and other render services. A `gl_video_artifact_quota` failure includes `message`, `required_bytes` and `artifact_quota` in the job status or admission error. For `gl_video_render_failed`, inspect `job.log_tail` for bounded preparation, compiler and encoder diagnostics.
+
+After verifying the downloaded SHA-256, issue an authenticated, bodyless `DELETE /v1/relay/jobs/render/gl-video/{job_id}/artifacts`. The response contains `success`, `released_bytes` and the updated `artifact_quota`. This leaves the upload intact. While the manifest is retained, polling shows `artifacts: []` and `artifacts_deleted: true`, replaying the same request ID does not render again, and repeated deletion releases zero bytes. An in-progress job or active download returns 409. Unknown and foreign jobs return 404. After a Relay restart the owner can still release a retained result by job ID, even though polling is process-local. DELETE on the job itself still requests cancellation.
+
 ## Example with Bash, curl, jq and zip
 
 Set BASE to the configured Relay origin, ORIGIN to your paired origin and TOKEN to the corresponding secret via your secret manager. On Cloudflare supply CF_ID and CF_SECRET as well. Run from repository root.
@@ -160,6 +183,8 @@ sha=$(jq -er '.artifacts[0].sha256' <<<"$job")
 api --range 0-1048575 "$BASE$url" -o "$tmp/movie.mp4"
 api -C - "$BASE$url" -o "$tmp/movie.mp4"
 echo "$sha  $tmp/movie.mp4" | sha256sum -c -
+# Optional, only after successful verification:
+# api -X DELETE "$BASE$status/artifacts"
 ```
 
 Single byte ranges return 206 with Accept-Ranges, Content-Range and a strong SHA-256 ETag. Unsatisfiable or multiple ranges return 416. A mismatched If-Range requests the full file. For large inputs behind a proxy use the [chunked upload API](render-upload-store.md).

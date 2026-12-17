@@ -68,6 +68,8 @@ internal sealed unsafe class Gl
         (delegate* unmanaged[Stdcall]<uint, uint, int, int, void>)WglContext.Resolve("glRenderbufferStorage");
     internal readonly delegate* unmanaged[Stdcall]<uint, uint, uint, uint, void> FramebufferRenderbuffer =
         (delegate* unmanaged[Stdcall]<uint, uint, uint, uint, void>)WglContext.Resolve("glFramebufferRenderbuffer");
+    internal readonly delegate* unmanaged[Stdcall]<uint, uint, uint, uint, int, void> FramebufferTexture2D =
+        (delegate* unmanaged[Stdcall]<uint, uint, uint, uint, int, void>)WglContext.Resolve("glFramebufferTexture2D");
     internal readonly delegate* unmanaged[Stdcall]<uint, uint> CheckFramebufferStatus =
         (delegate* unmanaged[Stdcall]<uint, uint>)WglContext.Resolve("glCheckFramebufferStatus");
     internal readonly delegate* unmanaged[Stdcall]<uint, void> ActiveTexture =

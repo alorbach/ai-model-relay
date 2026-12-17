@@ -36,6 +36,7 @@ internal sealed unsafe class Renderer
     internal const int MaxTextures = 8;
     internal const int DataValuesPerFrame = 16;
     private const int TextureUploadBufferBytes = 4 * 1024 * 1024;
+    private const int SceneBytesPerPixel = 8; // GL_RGBA16F
     private const uint ArrayBuffer = 0x8892;
     private const uint PixelPackBuffer = 0x88EB;
     private const uint Framebuffer = 0x8D40;
@@ -43,6 +44,7 @@ internal sealed unsafe class Renderer
     private const uint ColorAttachment0 = 0x8CE0;
     private const uint Texture2D = 0x0DE1;
     private const uint Texture0 = 0x84C0;
+    private const uint SceneTextureUnit = Texture0 + MaxTextures;
     private const uint UnsignedByte = 0x1401;
     private const uint Rgb = 0x1907;
     private const uint Rgba = 0x1908;
@@ -52,10 +54,9 @@ internal sealed unsafe class Renderer
     private readonly int height;
     private readonly int frameBytes;
     private readonly uint[] readbacks = new uint[3];
-    private int timeUniform;
-    private int bassUniform;
-    private int frameUniform = -1;
-    private (int Index, int Location)[] dataUniforms = [];
+
+    private sealed record ShaderPass(uint Program, uint VertexArray, int TimeUniform, int BassUniform,
+        int FrameUniform, (int Index, int Location)[] DataUniforms, bool Clear);
 
     internal Renderer(int width, int height)
     {
@@ -64,13 +65,16 @@ internal sealed unsafe class Renderer
         frameBytes = width * height * 3;
     }
 
-    private void Initialize(byte[]? fragmentSource, bool v2)
+    private ShaderPass CreatePass(byte[]? fragmentSource, bool v2, bool postprocess = false)
     {
         bool customShader = fragmentSource is not null;
-        uint program = LinkProgram(fragmentSource);
+        string kind = postprocess ? "GLV2 postprocessing" : customShader ? "custom" : "fixed";
+        uint program = LinkProgram(fragmentSource, kind);
         gl.UseProgram(program);
-        timeUniform = GetLocation(program, "u_time\0"u8, gl.GetUniformLocation, required: !customShader);
-        bassUniform = GetLocation(program, "u_bass\0"u8, gl.GetUniformLocation, required: !customShader);
+        int timeUniform = GetLocation(program, "u_time\0"u8, gl.GetUniformLocation, required: !customShader);
+        int bassUniform = GetLocation(program, "u_bass\0"u8, gl.GetUniformLocation, required: !customShader);
+        int frameUniform = -1;
+        (int Index, int Location)[] dataUniforms = [];
         gl.Uniform1i(GetLocation(program, "u_text\0"u8, gl.GetUniformLocation, required: !customShader), 0);
         if (v2)
         {
@@ -96,9 +100,16 @@ internal sealed unsafe class Renderer
             frameUniform = GetLocation(program, "u_frame\0"u8, gl.GetUniformLocation, required: false);
             gl.Uniform2f(GetLocation(program, "u_resolution\0"u8, gl.GetUniformLocation, required: false), width, height);
         }
-        CreateVertices((uint)GetLocation(program, "in_pos\0"u8, gl.GetAttribLocation));
-        CreateTarget();
+        if (postprocess)
+            gl.Uniform1i(GetLocation(program, "u_scene_tex\0"u8, gl.GetUniformLocation, required: false), MaxTextures);
 
+        uint vertexArray = CreateVertices((uint)GetLocation(program, "in_pos\0"u8, gl.GetAttribLocation));
+        CheckError($"setting up the {kind} shader program");
+        return new ShaderPass(program, vertexArray, timeUniform, bassUniform, frameUniform, dataUniforms, customShader);
+    }
+
+    private void CreateReadbacks()
+    {
         fixed (uint* names = readbacks)
             gl.GenBuffers(readbacks.Length, names);
         foreach (uint name in readbacks)
@@ -110,10 +121,21 @@ internal sealed unsafe class Renderer
         CheckError("setting up the renderer");
     }
 
-    internal void Render(float[] bass, float[]? data, int fps, byte[]? fragmentSource, Stream output)
+    internal void Render(float[] bass, float[]? data, int fps, byte[]? fragmentSource, Stream output,
+        byte[]? postSource = null)
     {
-        bool customShader = fragmentSource is not null;
-        Initialize(fragmentSource, v2: data is not null);
+        ShaderPass scene = CreatePass(fragmentSource, v2: data is not null);
+        ShaderPass? post = null;
+        uint sceneTarget = 0, sceneTexture = 0;
+        if (postSource is not null)
+        {
+            EnsureSceneCapacity();
+            post = CreatePass(postSource, v2: true, postprocess: true);
+            (sceneTarget, sceneTexture) = CreateSceneTarget();
+        }
+        uint target = CreateTarget();
+        CreateReadbacks();
+
         long renderTicks = 0;
         long start = Stopwatch.GetTimestamp();
         int nextFrame = 0;
@@ -124,22 +146,27 @@ internal sealed unsafe class Renderer
             // A ring of pixel pack buffers lets GPU work continue while stdout is blocked.
             while (nextFrame < bass.Length && nextFrame - frame < readbacks.Length)
             {
-                gl.Uniform1f(timeUniform, (float)((double)nextFrame / fps));
-                gl.Uniform1f(bassUniform, bass[nextFrame]);
-                if (data is not null)
+                float time = (float)((double)nextFrame / fps);
+                if (post is null)
                 {
-                    int offset = nextFrame * DataValuesPerFrame;
-                    foreach (var (index, location) in dataUniforms)
-                        gl.Uniform1f(location, data[offset + index]);
+                    DrawFrame(scene, nextFrame, time, bass[nextFrame], data);
                 }
-                if (customShader)
+                else
                 {
-                    if (frameUniform >= 0)
-                        gl.Uniform1i(frameUniform, nextFrame);
-                    // A fragment shader may discard pixels and leave the attachment unwritten.
-                    Gl.glClear(0x00004000); // GL_COLOR_BUFFER_BIT
+                    // The scene texture is bound for sampling only while the output framebuffer is active.
+                    gl.ActiveTexture(SceneTextureUnit);
+                    Gl.glBindTexture(Texture2D, 0);
+                    gl.BindFramebuffer(Framebuffer, sceneTarget);
+                    gl.UseProgram(scene.Program);
+                    gl.BindVertexArray(scene.VertexArray);
+                    DrawFrame(scene, nextFrame, time, bass[nextFrame], data);
+
+                    gl.BindFramebuffer(Framebuffer, target);
+                    Gl.glBindTexture(Texture2D, sceneTexture);
+                    gl.UseProgram(post.Program);
+                    gl.BindVertexArray(post.VertexArray);
+                    DrawFrame(post, nextFrame, time, bass[nextFrame], data);
                 }
-                Gl.glDrawArrays(0x0005, 0, 4); // GL_TRIANGLE_STRIP
                 gl.BindBuffer(PixelPackBuffer, readbacks[nextFrame % readbacks.Length]);
                 // OpenGL's bottom row first matches the example's framebuffer read.
                 Gl.glReadPixels(0, 0, width, height, Rgb, UnsignedByte, null);
@@ -175,12 +202,29 @@ internal sealed unsafe class Renderer
             $"BENCHMARK render_ms={renderMs:F3} total_ms={Stopwatch.GetElapsedTime(start).TotalMilliseconds:F3}"));
     }
 
-    private uint LinkProgram(byte[]? fragmentSource)
+    private void DrawFrame(ShaderPass pass, int frame, float time, float bass, float[]? data)
     {
-        bool customShader = fragmentSource is not null;
+        gl.Uniform1f(pass.TimeUniform, time);
+        gl.Uniform1f(pass.BassUniform, bass);
+        if (data is not null)
+        {
+            int offset = frame * DataValuesPerFrame;
+            foreach (var (index, location) in pass.DataUniforms)
+                gl.Uniform1f(location, data[offset + index]);
+        }
+        if (pass.FrameUniform >= 0)
+            gl.Uniform1i(pass.FrameUniform, frame);
+        // A fragment shader may discard pixels and leave the attachment unwritten.
+        if (pass.Clear)
+            Gl.glClear(0x00004000); // GL_COLOR_BUFFER_BIT
+        Gl.glDrawArrays(0x0005, 0, 4); // GL_TRIANGLE_STRIP
+    }
+
+    private uint LinkProgram(byte[]? fragmentSource, string kind)
+    {
         uint vertex = CompileShader(0x8B31, ReadFixedShader("Vertex"), "fixed Vertex");
-        uint fragment = CompileShader(0x8B30, fragmentSource ?? ReadFixedShader("Fragment"),
-            customShader ? "custom fragment" : "fixed Fragment");
+        string fragmentDescription = fragmentSource is null ? "fixed Fragment" : $"{kind} fragment";
+        uint fragment = CompileShader(0x8B30, fragmentSource ?? ReadFixedShader("Fragment"), fragmentDescription);
         uint program = gl.CreateProgram();
         gl.AttachShader(program, vertex);
         gl.AttachShader(program, fragment);
@@ -194,7 +238,6 @@ internal sealed unsafe class Renderer
             byte* log = stackalloc byte[512];
             int length;
             gl.GetProgramInfoLog(program, 512, &length, log);
-            string kind = customShader ? "custom" : "fixed";
             throw new InvalidOperationException($"Could not link the {kind} shader program. {ReadLog(log, length)}");
         }
         return program;
@@ -230,7 +273,7 @@ internal sealed unsafe class Renderer
         return shader;
     }
 
-    private void CreateVertices(uint position)
+    private uint CreateVertices(uint position)
     {
         uint vao, vertices;
         gl.GenVertexArrays(1, &vao);
@@ -241,9 +284,10 @@ internal sealed unsafe class Renderer
         gl.BufferData(ArrayBuffer, 8 * sizeof(float), points, 0x88E4); // GL_STATIC_DRAW
         gl.EnableVertexAttribArray(position);
         gl.VertexAttribPointer(position, 2, 0x1406, 0, 2 * sizeof(float), null); // GL_FLOAT
+        return vao;
     }
 
-    private void CreateTarget()
+    private uint CreateTarget()
     {
         uint target, color;
         gl.GenFramebuffers(1, &target);
@@ -253,11 +297,37 @@ internal sealed unsafe class Renderer
         gl.RenderbufferStorage(Renderbuffer, 0x8051, width, height); // GL_RGB8
         CheckError("allocating the framebuffer");
         gl.FramebufferRenderbuffer(Framebuffer, ColorAttachment0, Renderbuffer, color);
-        uint status = gl.CheckFramebufferStatus(Framebuffer);
-        if (status != 0x8CD5) // GL_FRAMEBUFFER_COMPLETE
-            throw new InvalidOperationException($"The OpenGL framebuffer is incomplete (0x{status:X}).");
+        VerifyFramebuffer("framebuffer");
         Gl.glReadBuffer(ColorAttachment0);
         Gl.glViewport(0, 0, width, height);
+        return target;
+    }
+
+    private (uint Target, uint Texture) CreateSceneTarget()
+    {
+        uint target, texture;
+        gl.GenFramebuffers(1, &target);
+        gl.BindFramebuffer(Framebuffer, target);
+        gl.ActiveTexture(SceneTextureUnit);
+        Gl.glGenTextures(1, &texture);
+        Gl.glBindTexture(Texture2D, texture);
+        Gl.glTexParameteri(Texture2D, 0x2801, 0x2601); // GL_TEXTURE_MIN_FILTER, GL_LINEAR
+        Gl.glTexParameteri(Texture2D, 0x2800, 0x2601); // GL_TEXTURE_MAG_FILTER, GL_LINEAR
+        Gl.glTexParameteri(Texture2D, 0x2802, 0x812F); // GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE
+        Gl.glTexParameteri(Texture2D, 0x2803, 0x812F); // GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE
+        Gl.glTexImage2D(Texture2D, 0, 0x881A, width, height, 0, Rgba, 0x140B, null); // GL_RGBA16F, GL_HALF_FLOAT
+        CheckError("allocating the GLV2 scene texture");
+        gl.FramebufferTexture2D(Framebuffer, ColorAttachment0, Texture2D, texture, 0);
+        VerifyFramebuffer("GLV2 scene framebuffer");
+        Gl.glBindTexture(Texture2D, 0);
+        return (target, texture);
+    }
+
+    private void VerifyFramebuffer(string description)
+    {
+        uint status = gl.CheckFramebufferStatus(Framebuffer);
+        if (status != 0x8CD5) // GL_FRAMEBUFFER_COMPLETE
+            throw new InvalidOperationException($"The OpenGL {description} is incomplete (0x{status:X}).");
     }
 
     internal void UploadLegacyTexture(byte[] text)
@@ -293,9 +363,24 @@ internal sealed unsafe class Renderer
                 throw new InvalidOperationException($"Texture {index} exceeds the GPU's {maxTextureSize}-pixel texture limit.");
         }
 
-        // Budget four bytes per framebuffer pixel plus the three RGB readback buffers.
-        long requiredBytes = textures.Sum(texture => texture.EstimateBytes()) +
-            (long)width * height * 4 + (long)frameBytes * readbacks.Length;
+        EnsureVramCapacity(textures.Sum(texture => texture.EstimateBytes()) + OutputVramBytes());
+    }
+
+    private void EnsureSceneCapacity()
+    {
+        Gl.glGetIntegerv(0x0D33, out int maxTextureSize); // GL_MAX_TEXTURE_SIZE
+        if (width > maxTextureSize || height > maxTextureSize)
+            throw new InvalidOperationException($"The GLV2 scene texture exceeds the GPU's {maxTextureSize}-pixel texture limit.");
+
+        // The uploaded textures already count against the driver's available VRAM.
+        EnsureVramCapacity(OutputVramBytes() + (long)width * height * SceneBytesPerPixel);
+    }
+
+    // Budget four bytes per framebuffer pixel plus the three RGB readback buffers.
+    private long OutputVramBytes() => (long)width * height * 4 + (long)frameBytes * readbacks.Length;
+
+    private static void EnsureVramCapacity(long requiredBytes)
+    {
         Gl.glGetIntegerv(0x9049, out int availableKiB); // GL_GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX
         if (Gl.glGetError() != 0 || availableKiB < 0)
             throw new InvalidOperationException("The NVIDIA driver could not report available GPU VRAM.");

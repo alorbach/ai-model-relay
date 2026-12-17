@@ -18,9 +18,10 @@ const WGL_MAX_TEXTURE_BYTES = 8 * 4 * 8192 ** 2;
 const MAX_OUTPUT_BYTES = 20 * 1024 ** 3;
 const MAX_HEADER_BYTES = 256 * 1024;
 const CONTROL_TIMEOUT_MS = 5000;
+const FAILURE_LOG_DRAIN_MS = 500;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const IMAGE = /^sha256:[a-f0-9]{64}$/;
-const PAYLOAD_KEYS = new Set(['upload_id', 'entrypoint', 'fragment_shader', 'params', 'width', 'height', 'fps', 'duration_sec', 'output_format', 'timeout_sec', ...WGL_OPTION_KEYS]);
+const PAYLOAD_KEYS = new Set(['upload_id', 'entrypoint', 'fragment_shader', 'post_fragment_shader', 'params', 'width', 'height', 'fps', 'duration_sec', 'output_format', 'timeout_sec', ...WGL_OPTION_KEYS]);
 
 function preparePayload(payload, native) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).some(key => !PAYLOAD_KEYS.has(key))) return null;
@@ -36,12 +37,14 @@ function preparePayload(payload, native) {
     !['mp4', 'segments_zip'].includes(output_format) || !inRange(timeout_sec, 1, 7200)) return null;
   const settings = { upload_id, entrypoint, params, width, height, fps, duration_sec, output_format, timeout_sec };
   if (!normalizeWglOptions(payload, settings, native)) return null;
-  if (Object.hasOwn(payload, 'fragment_shader')) {
-    const file = payload.fragment_shader;
+  for (const key of ['fragment_shader', 'post_fragment_shader']) {
+    if (!Object.hasOwn(payload, key)) continue;
+    if (key === 'post_fragment_shader' && (settings.plan_version !== 2 || !settings.fragment_shader)) return null;
+    const file = payload[key];
     if (!native || typeof file !== 'string' || !/\.(frag|glsl)$/.test(file) || Buffer.byteLength(file) > 512 ||
       /[\\:\p{C}\p{Z}]/u.test(file.replaceAll(' ', '')) ||
       file.split('/').some(part => !part || part === '.' || part === '..')) return null;
-    settings.fragment_shader = file;
+    settings[key] = file;
   }
   if (native && (duration_sec > 600 || Math.round(duration_sec * fps) < 1 || output_format !== 'mp4')) return null;
   try {
@@ -128,7 +131,9 @@ function inputWire(input, json, maxBytes, mux) {
       yield archiveLength;
     }
     let bytes = 0;
-    for await (const chunk of input) {
+    // The attach CLI may close stdin before reporting the worker's failure on stderr.
+    // The caller owns upload destruction, including when that pipe closes early.
+    for await (const chunk of input.iterator?.({ destroyOnReturn: false }) ?? input) {
       const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       bytes += data.length;
       if (bytes > maxBytes || (mux && bytes > mux.archiveSize)) {
@@ -172,12 +177,13 @@ function createGlVideoSandbox({ enabled, imageId, dockerExecutable, platform = p
   function cli(args, { lifetime, input, output, closeOutput = false, outputLimit = MAX_OUTPUT_BYTES,
     onStderr, timeout = CONTROL_TIMEOUT_MS } = {}) {
     return new Promise(resolve => {
-      let child, timer, sink, settled = false, bytes = 0, stderrBytes = 0;
+      let child, timer, sink, inputPipeDrain, settled = false, bytes = 0, stderrBytes = 0;
       const parts = [];
       const settle = (code, reason) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        clearTimeout(inputPipeDrain);
         lifetime?.signal.removeEventListener('abort', abort);
         resolve({ ok: code === 0 && !reason, code, reason, started: Boolean(child), stdout: Buffer.concat(parts), bytes });
       };
@@ -193,6 +199,14 @@ function createGlVideoSandbox({ enabled, imageId, dockerExecutable, platform = p
         sink?.destroy();
       };
       const abort = () => stop(lifetime.signal.reason);
+      const drainInputPipeFailure = () => {
+        // A failed attach can close stdin before delivering its exit status and diagnostics.
+        if (!settled && !inputPipeDrain) inputPipeDrain = setTimeout(() => stop('input_error'), FAILURE_LOG_DRAIN_MS);
+      };
+      const inputFailure = error => {
+        if (['EPIPE', 'EOF', 'ECONNRESET', 'ERR_STREAM_PREMATURE_CLOSE'].includes(error.code)) drainInputPipeFailure();
+        else stop(error.code === 'input_limit' ? 'input_limit' : 'input_error');
+      };
       if (lifetime?.signal.aborted) { abort(); return; }
       try {
         child = spawnProcess(dockerExecutable, ['--host', platform === 'win32' ? 'npipe:////./pipe/dockerDesktopLinuxEngine' : 'unix:///var/run/docker.sock', ...args], {
@@ -203,7 +217,13 @@ function createGlVideoSandbox({ enabled, imageId, dockerExecutable, platform = p
         });
         child.once('error', () => stop('cli_error'));
         child.stderr.once('error', () => stop('cli_error'));
-        const feed = input && pipeline(input, child.stdin).catch(error => stop(error.code === 'input_limit' ? 'input_limit' : 'input_error'));
+        if (input) {
+          child.stdin.on('error', inputFailure);
+          child.stdin.once('close', () => {
+            if (!child.stdin.writableFinished) drainInputPipeFailure();
+          });
+        }
+        const feed = input && pipeline(input, child.stdin).catch(inputFailure);
         let transfer;
         if (output) {
           const limit = new Transform({ transform(chunk, encoding, done) {
@@ -230,7 +250,9 @@ function createGlVideoSandbox({ enabled, imageId, dockerExecutable, platform = p
           else onStderr?.(chunk);
         });
         child.once('close', code => {
-          Promise.all([feed, transfer]).then(() => settle(code));
+          // A failed attach no longer needs upload data. Its source may still be waiting for bytes.
+          const uploaded = code === 0 && !inputPipeDrain ? feed : undefined;
+          Promise.all([uploaded, transfer]).then(() => settle(code, code === 0 && inputPipeDrain ? 'input_error' : undefined));
         });
         timer = setTimeout(() => stop('timeout'), timeout);
         lifetime?.signal.addEventListener('abort', abort, { once: true });
@@ -325,13 +347,14 @@ function createGlVideoSandbox({ enabled, imageId, dockerExecutable, platform = p
       const planV2 = native && settings.plan_version === 2;
       const frameBytes = 4 * Math.round(settings.duration_sec * settings.fps);
       const samples48k = Math.round(settings.duration_sec * 48000);
-      const shaderBytes = settings.fragment_shader ? 4 + WGL_MAX_FRAGMENT_SHADER_BYTES : 0;
+      const shaderCount = settings.post_fragment_shader ? 2 : settings.fragment_shader ? 1 : 0;
+      const shaderBytes = shaderCount * (4 + WGL_MAX_FRAGMENT_SHADER_BYTES);
       const baseBytes = 4 * settings.width * settings.height + frameBytes + 2 * samples48k;
       const maxPlanBytes = planV2
         ? 12 + 8 * 12 + 17 * frameBytes + WGL_MAX_TEXTURE_BYTES + 4 * samples48k + shaderBytes
         : baseBytes + shaderBytes;
       const minPlanV2Bytes = 12 + 12 + 17 * frameBytes + 4 + 4 * Math.round(settings.duration_sec * 44100)
-        + (shaderBytes ? 5 : 0);
+        + 5 * shaderCount;
       const plan = native && !planV2 ? Buffer.alloc(maxPlanBytes) : null;
       let received = 0;
       let destination = plan ? new Writable({ write(chunk, encoding, done) {
@@ -429,7 +452,7 @@ function createGlVideoSandbox({ enabled, imageId, dockerExecutable, platform = p
             rendered = await runNativeVideo({ settings, plan: planV2 ? { path: planPath, size: received } : plan.subarray(0, received),
               rendererExecutable, ffmpegExecutable, artifactRoot, output, signal: lifetime.signal, onProgress,
               ...(settings.audio_copy ? { muxAudio } : {}) });
-            if (settings.audio_copy) rendered = { ...rendered, log_tail: logTail(rendered.log_tail) };
+            if (!rendered.success || settings.audio_copy) rendered = { ...rendered, log_tail: logTail(rendered.log_tail) };
             if (rendered.termination_confirmed !== true) quarantined = true;
           }
           if (!cleaned) quarantined = true;

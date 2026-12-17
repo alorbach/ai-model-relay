@@ -14,6 +14,7 @@ const MAX_OUTPUT_BYTES = 20 * 1024 ** 3;
 // FFmpeg can finish a packet and update the MP4 index beyond its -fs threshold.
 const ENCODER_FILE_LIMIT = MAX_OUTPUT_BYTES - 64 * 1024 ** 2;
 const MAX_LOG_BYTES = 8 * 1024 ** 2;
+const FAILURE_LOG_DRAIN_MS = 500;
 const SAMPLE_RATE = 48000;
 const AAC_SAMPLES_PER_FRAME = 1024;
 const MAX_SHADER_BYTES = 128 * 1024;
@@ -44,12 +45,14 @@ function readVideoSettings(settings) {
     colorspace: matrix = 'bt709', color_range: range = 'tv' } = options;
   const pixels = width * height;
   const custom = Object.hasOwn(settings, 'fragment_shader');
+  const post = Object.hasOwn(settings, 'post_fragment_shader');
+  if (post && (!custom || version !== 2)) return null;
   const color = version === 2 || ['color_primaries', 'color_trc', 'colorspace', 'color_range']
     .some(field => Object.hasOwn(settings, field)) ? { primaries, transfer, matrix, range } : null;
   return {
     args: [...(custom ? ['--isolated'] : []), ...(version === 2 ? ['--v2'] : []),
       ...[width, height, fps, frames].map(String)],
-    version, custom, size: `${width}x${height}`, fps, frames, seconds, pixels, rawVideoBytes: frames * pixels * 3,
+    version, custom, post, size: `${width}x${height}`, fps, frames, seconds, pixels, rawVideoBytes: frames * pixels * 3,
     codec, bitrate, color, audioCopy,
   };
 }
@@ -71,7 +74,8 @@ function validShader(buffer) {
 }
 
 function validTrailerSize(video, size) {
-  return video.custom ? size >= 5 && size <= MAX_SHADER_BYTES + 4 : size === 0;
+  const count = video.post ? 2 : video.custom ? 1 : 0;
+  return size >= count * 5 && size <= count * (MAX_SHADER_BYTES + 4);
 }
 
 function readPlanV1(video, plan) {
@@ -137,14 +141,26 @@ async function readPlanV2(video, file, size) {
       if (!Number.isFinite(data.readFloatLE(offset))) return null;
     }
   }
-  if (video.custom && !validShader(await readPlanBytes(file, pcmEnd, size - pcmEnd))) return null;
+  if (video.custom) {
+    const trailer = await readPlanBytes(file, pcmEnd, size - pcmEnd);
+    const end = 4 + trailer.readUInt32LE(0);
+    if (end < 5 || end > MAX_SHADER_BYTES + 4 || end > trailer.length || !validShader(trailer.subarray(0, end))) return null;
+    const remaining = trailer.length - end;
+    if (video.post ? remaining < 5 || remaining > MAX_SHADER_BYTES + 4 || !validShader(trailer.subarray(end)) : remaining !== 0) return null;
+  }
   return { pcmBytes, pcmRate, channels: 2, pcm: streamPlanRanges(file, [[textureEnd, pcmEnd]]),
     input: streamPlanRanges(file, [[0, textureEnd], [pcmEnd, size]]) };
 }
 
 function observeDiagnostics(frames, onProgress) {
   const log = [];
+  const finishers = [];
   let bytes = 0, lastFrame = -1, start = 0, gpuRenderer = null, benchmark = null;
+
+  function append(message) {
+    log.push(message);
+    if (log.length > 200) log.shift();
+  }
 
   function report(frame) {
     const elapsed = Math.max(performance.now() - start, 1) / 1000;
@@ -154,7 +170,7 @@ function observeDiagnostics(frames, onProgress) {
 
   function attach(stream, renderer, stop) {
     const decoder = new StringDecoder('utf8');
-    let line = '', overflow = false;
+    let line = '', overflow = false, finished = false;
     function completeLine() {
       const raw = line.replace(/\r$/, '');
       if (renderer && !overflow) {
@@ -181,10 +197,7 @@ function observeDiagnostics(frames, onProgress) {
         }
       }
       const clean = raw.replace(/[\x00-\x1f\x7f-\x9f]/g, '').trim();
-      if (clean) {
-        log.push(overflow ? `${clean}…` : clean);
-        if (log.length > 200) log.shift();
-      }
+      if (clean) append(overflow ? `${clean}…` : clean);
     }
     function consume(text) {
       for (const [index, part] of text.split('\n').entries()) {
@@ -202,11 +215,22 @@ function observeDiagnostics(frames, onProgress) {
       if (bytes > MAX_LOG_BYTES) stop('log_limit');
       else consume(decoder.write(chunk));
     });
-    stream.once('end', () => { consume(decoder.end()); completeLine(); });
+    function finish() {
+      if (finished) return;
+      finished = true;
+      consume(decoder.end());
+      completeLine();
+    }
+    finishers.push(finish);
+    stream.once('end', finish);
+    stream.once('close', finish);
     stream.once('error', () => stop('render_failed'));
   }
 
-  return { attach, log, get gpuRenderer() { return gpuRenderer; }, get benchmark() { return benchmark; } };
+  return { attach, append, tail() {
+    for (const finish of finishers) finish();
+    return log.slice();
+  }, get gpuRenderer() { return gpuRenderer; }, get benchmark() { return benchmark; } };
 }
 
 function encoderArgs(video, pcmFile, resultFile) {
@@ -295,7 +319,7 @@ function createNativeVideoRunner({
       success: code === null,
       code: code === null ? null : `gl_video_${code}`,
       termination_confirmed: confirmed,
-      log_tail: diagnostics.log.slice(),
+      log_tail: diagnostics.tail(),
       gpu_renderer: diagnostics.gpuRenderer,
       benchmark: code === null ? diagnostics.benchmark : null,
     });
@@ -313,11 +337,12 @@ function createNativeVideoRunner({
     Object.assign(video, input, { profileId: video.custom ? randomUUID() : null });
 
     const lifetime = new AbortController();
-    let notifyStop;
+    let notifyStop, failureDrain;
     const stopped = new Promise(resolve => { notifyStop = resolve; });
     const children = [];
     const stop = code => {
       if (lifetime.signal.aborted) return;
+      clearTimeout(failureDrain);
       lifetime.abort(code);
       for (const { child, closed } of children) {
         if (!closed && child.exitCode === null && child.signalCode === null) {
@@ -325,6 +350,15 @@ function createNativeVideoRunner({
         }
       }
       notifyStop();
+    };
+    const renderFailure = () => {
+      if (lifetime.signal.aborted || failureDrain) return;
+      // Stdio can close before the exiting worker's independent stderr pipe has drained.
+      failureDrain = setTimeout(() => stop('render_failed'), FAILURE_LOG_DRAIN_MS);
+    };
+    const pipeFailure = error => {
+      if (['EPIPE', 'EOF', 'ECONNRESET', 'ERR_STREAM_PREMATURE_CLOSE'].includes(error?.code)) renderFailure();
+      else stop('render_failed');
     };
     const cancel = () => stop(cancellationCode(signal));
     const outputFailure = () => stop('stream_error');
@@ -349,17 +383,21 @@ function createNativeVideoRunner({
         });
       });
       state.done = new Promise(resolve => {
-        child.once('close', code => {
+        child.once('close', (code, signal) => {
           state.closed = true;
           state.failed = code !== 0;
-          if (code !== 0) stop('render_failed');
+          if (state.failed && !lifetime.signal.aborted && !child.stderr.readableDidRead) {
+            const reason = Number.isInteger(code) ? `exit code ${code} (0x${(code >>> 0).toString(16).padStart(8, '0')})` : signal || 'unknown exit';
+            diagnostics.append(`${isRenderer ? 'WGL renderer' : 'FFmpeg'}: ${reason}, no stderr received.`);
+          }
+          if (code !== 0) renderFailure();
           resolve();
         });
       });
       child.on('error', () => stop('render_failed'));
       // These pipes can close before both processes are ready to start piping.
-      child.stdin.on('error', () => stop('render_failed'));
-      child.stdout?.on('error', () => stop('render_failed'));
+      child.stdin.on('error', pipeFailure);
+      child.stdout?.on('error', pipeFailure);
       diagnostics.attach(child.stderr, isRenderer, stop);
       return state;
     }
@@ -382,7 +420,7 @@ function createNativeVideoRunner({
             cleanup.once('close', code => resolve(code === 0));
           } catch { resolve(false); }
         });
-        if (!profileClean) diagnostics.log.push('AppContainer profile cleanup unconfirmed');
+        if (!profileClean) diagnostics.append('AppContainer profile cleanup unconfirmed');
       }
       try {
         for (const file of [pcmFile, resultFile]) {
@@ -411,7 +449,11 @@ function createNativeVideoRunner({
           let videoBytes = 0;
           const rawLimit = new Transform({ transform(chunk, encoding, done) {
             videoBytes += chunk.length;
-            done(videoBytes > video.rawVideoBytes ? new Error('Invalid RGB frame stream') : null, chunk);
+            if (videoBytes > video.rawVideoBytes) {
+              stop('render_failed');
+              return done(new Error('Invalid RGB frame stream'));
+            }
+            done(null, chunk);
           } });
           monitor = setInterval(() => {
             fs.stat(resultFile).then(stat => {
@@ -420,15 +462,15 @@ function createNativeVideoRunner({
           }, 500);
           const options = { signal: lifetime.signal };
           const feed = pipeline(Readable.from(video.input, { objectMode: false }), renderer.child.stdin, options)
-            .catch(() => stop('render_failed'));
+            .catch(pipeFailure);
           const encode = pipeline(renderer.child.stdout, rawLimit, encoder.child.stdin, options)
-            .catch(() => stop('render_failed'));
+            .catch(pipeFailure);
           await Promise.race([Promise.all([feed, encode, renderer.done, encoder.done]), stopped]);
           clearTimeout(shaderWatch);
           shaderWatch = undefined;
           clearInterval(monitor);
           if (!lifetime.signal.aborted) {
-            if (videoBytes !== video.rawVideoBytes) stop('render_failed');
+            if (failureDrain || videoBytes !== video.rawVideoBytes) stop('render_failed');
             else if (!diagnostics.gpuRenderer) stop('gpu_unconfirmed');
             else if (!diagnostics.benchmark) stop('native_benchmark_invalid');
             else {
@@ -460,6 +502,7 @@ function createNativeVideoRunner({
       }
     } catch { stop('native_failed'); }
     finally {
+      clearTimeout(failureDrain);
       clearTimeout(shaderWatch);
       shaderWatch = undefined;
       clearInterval(monitor);

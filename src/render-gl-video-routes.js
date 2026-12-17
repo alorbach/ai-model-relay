@@ -9,7 +9,7 @@ const { validateGlVideoPayload, MAX_INPUT_BYTES, WGL_MAX_INPUT_BYTES, MAX_OUTPUT
 const { WGL_CAPABILITIES } = require('./gl-video-options');
 
 const PREFIX = '/v1/relay/jobs/render/gl-video';
-const ITEM = new RegExp(`^${PREFIX}/([0-9a-f-]{36})(?:/(cancel|artifacts/result))?$`);
+const ITEM = new RegExp(`^${PREFIX}/([0-9a-f-]{36})(?:/(cancel|artifacts|artifacts/result))?$`);
 const MAX_BODY = 64 * 1024;
 const RETENTION_MS = 24 * 60 * 60 * 1000;
 const MAX_WORKSPACES = 512;
@@ -20,6 +20,7 @@ const MAX_LOG_LINES = 200;
 const MAX_LOG_BYTES = 16 * 1024;
 
 const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
+const pairingKey = (origin, token) => `${origin}\n${sha256(token)}`;
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function canonicalJson(value) {
@@ -63,6 +64,7 @@ function failureLogTail(lines) {
   let bytes = 0;
   for (const rawLine of lines.slice(-MAX_LOG_LINES).reverse()) {
     const line = printable(rawLine, 512);
+    if (!line.trim()) continue;
     bytes += Buffer.byteLength(line) + 1;
     if (bytes > MAX_LOG_BYTES) break;
     tail.push(line);
@@ -136,13 +138,16 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
   function availability() {
     const state = sandbox?.availability();
     const workerQuarantined = quarantined || state?.quarantined === true;
+    const operational = configured && !closing && !storageFault && state?.operational === true && !workerQuarantined;
+    const projectShaders = native && config.allowProjectShaders === true && operational;
     return {
       enabled,
       configured,
-      operational: configured && !closing && !storageFault && state?.operational === true && !workerQuarantined,
+      operational,
       quarantined: enabled && workerQuarantined,
       backend: native ? 'wgl' : 'egl',
-      project_shaders: native && config.allowProjectShaders === true && state?.operational === true && configured && !closing && !storageFault && !workerQuarantined,
+      project_shaders: projectShaders,
+      post_fragment_shader: projectShaders,
       ...(native ? { shader: 'ambient-v1', input_protocol: 'wgl-plan', ...WGL_CAPABILITIES } : {}),
       process_local_only: true,
       streaming: { configured, max_width: 3840, max_height: 2160, max_fps: 60, max_duration_sec: native ? 600 : 7200,
@@ -153,6 +158,35 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
     };
   }
 
+  function quota(store, ownerKey) {
+    return {
+      ...store.quota(sha256(ownerKey)),
+      ...(storageBudget ? { shared_storage: storageBudget.snapshot() } : {}),
+      max_output_bytes: MAX_OUTPUT_BYTES,
+    };
+  }
+
+  async function capabilities(origin, token) {
+    if (!configured || closing || storageFault) return availability();
+    try {
+      await storageBudget?.ready();
+      const store = await initializeStorage();
+      return { ...availability(), artifact_quota: quota(store, pairingKey(origin, token)) };
+    } catch {
+      return { ...availability(), operational: false, project_shaders: false, post_fragment_shader: false, artifact_quota: null };
+    }
+  }
+
+  function quotaError(store, ownerKey, required, freeBytes) {
+    const snapshot = quota(store, ownerKey);
+    const describe = scope => `${scope.used_bytes}/${scope.max_bytes} bytes, ${scope.used_count}/${scope.max_count} slots`;
+    const shared = snapshot.shared_storage;
+    const message = `GL video quota (used/limit): total ${describe(snapshot.total)}, bot ${describe(snapshot.bot)}` +
+      (shared ? `, shared storage ${shared.reserved_bytes}/${shared.max_total_bytes} bytes` : '') +
+      (freeBytes !== undefined ? `, disk free ${freeBytes} bytes` : '') + `. Job requires ${required} bytes and one slot.`;
+    return { message, artifact_quota: snapshot, required_bytes: required };
+  }
+
   function manifest(job) {
     const active = jobManager.running.get(job.managerId) || jobManager.queue.find(entry => entry.id === job.managerId);
     const artifact = job.artifact;
@@ -160,10 +194,13 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
     return {
       id: job.id, request_id: job.requestId, status: active?.status || job.status,
       ...(native ? { shader: job.custom ? 'project' : 'ambient-v1', plan_version: job.planVersion } : {}),
+      ...(job.postPass ? { post_processing: true } : {}),
       backend: native ? 'wgl' : 'egl',
       status_url: `${PREFIX}/${job.id}`, cancel_url: `${PREFIX}/${job.id}/cancel`,
       progress: job.progress, fps: job.fps, elapsed_seconds: Math.floor(elapsed) / 1000, gpu_renderer: job.gpuRenderer,
       ...(job.code ? { code: job.code } : {}),
+      ...job.quotaError,
+      ...(job.artifactsDeleted ? { artifacts_deleted: true } : {}),
       ...(job.benchmark ? { benchmark: job.benchmark } : {}),
       ...(job.projectBenchmark ? { project_benchmark: job.projectBenchmark } : {}),
       ...(job.terminationConfirmed === undefined ? {} : { termination_confirmed: job.terminationConfirmed }),
@@ -195,7 +232,8 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
     try {
       const disk = await statfs(config.artifactRoot, { bigint: true });
       if (disk.bavail * disk.bsize < BigInt(MAX_OUTPUT_BYTES + control.length)) {
-        throw Object.assign(new Error('Insufficient disk space for artifact reservation'), { code: 'LIMIT_EXCEEDED' });
+        throw Object.assign(new Error('Insufficient disk space for artifact reservation'), {
+          code: 'LIMIT_EXCEEDED', freeBytes: disk.bavail * disk.bsize });
       }
       if (!storageBudget) await store.cleanup();
       const owner = sha256(job.ownerKey);
@@ -232,6 +270,9 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
       const code = !terminationConfirmed ? 'gl_video_termination_unconfirmed'
         : error.code === 'LIMIT_EXCEEDED' ? 'gl_video_artifact_quota'
           : result?.success ? 'gl_video_artifact_write_failed' : 'gl_video_preparation_failed';
+      if (code === 'gl_video_artifact_quota') {
+        job.quotaError = quotaError(store, job.ownerKey, MAX_OUTPUT_BYTES + control.length, error.freeBytes);
+      }
       return { success: false, code, termination_confirmed: terminationConfirmed };
     } finally {
       output.destroy();
@@ -276,6 +317,10 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
       job.projectBenchmark = result.project_benchmark;
     } else {
       job.logTail = job.workerLogTail || [];
+      if (job.code === 'gl_video_render_failed' && !job.logTail.length) {
+        job.logTail = ['Render worker failed without emitting diagnostics.'];
+      }
+      if (job.quotaError) job.logTail = [job.quotaError.message];
     }
     delete job.pendingArtifact;
     delete job.workerLogTail;
@@ -304,7 +349,8 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
     if (payload.fragment_shader && !availability().project_shaders) { fail(503, 'gl_video_project_shaders_disabled'); return; }
     const retained = [...jobs.values()];
     const owned = retained.filter(job => job.ownerKey === owner.ownerKey);
-    if (retained.length >= MAX_WORKSPACES || owned.length >= MAX_OWNER_WORKSPACES ||
+    // Keep idempotency records after release without consuming an artifact slot.
+    if (retained.length >= 4 * MAX_WORKSPACES || owned.length >= 4 * MAX_OWNER_WORKSPACES ||
       retained.filter(job => job.expiresAt === undefined).length >= MAX_ACTIVE_JOBS ||
       owned.filter(job => job.expiresAt === undefined).length >= MAX_ACTIVE_OWNER_JOBS) {
       fail(429, 'gl_video_queue_full');
@@ -313,16 +359,17 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
     let preparationDone;
     const job = { ...owner, key, hash, id: crypto.randomUUID(), requestId: body.request_id, status: 'preparing', custom: !!payload.fragment_shader,
       planVersion: payload.plan_version ?? 1,
+      postPass: !!payload.post_fragment_shader,
       progress: 0, fps: null, gpuRenderer: null, prepared: new Promise(resolve => { preparationDone = resolve; }) };
     jobs.set(job.id, job);
     idempotency.set(key, job);
-    let lease;
+    let lease, store;
     try {
       if (storageBudget) {
         try { await storageBudget.ready(); }
         catch { storageFault = true; job.admissionFailure = [503, 'gl_video_storage_unavailable']; return; }
       }
-      const store = await initializeStorage();
+      store = await initializeStorage();
       if (!availability().operational) { job.admissionFailure = [503, 'gl_video_unavailable']; return; }
       lease = await uploads.pin({ id: payload.upload_id, origin: owner.origin, token });
       if (!availability().operational) { job.admissionFailure = [503, 'gl_video_unavailable']; return; }
@@ -345,7 +392,8 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
     } catch (error) {
       if (error.code === 'NOT_FOUND' || error.code === 'UPLOAD_EXPIRED') job.admissionFailure = [404, 'gl_video_upload_not_found'];
       else if (error.code === 'UPLOAD_INCOMPLETE') job.admissionFailure = [409, 'gl_video_upload_incomplete'];
-      else if (error.code === 'LIMIT_EXCEEDED') job.admissionFailure = [429, 'gl_video_artifact_quota'];
+      else if (error.code === 'LIMIT_EXCEEDED' && store) job.admissionFailure = [429, 'gl_video_artifact_quota', {},
+        quotaError(store, owner.ownerKey, MAX_OUTPUT_BYTES + control.length)];
       else job.admissionFailure = [503, 'gl_video_storage_unavailable'];
     } finally {
       if (!job.managerId) {
@@ -423,7 +471,7 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
       res.writeHead(status, { ...headers(), 'Content-Type': 'application/json', ...extra });
       res.end(status === 204 ? undefined : JSON.stringify(body));
     };
-    const fail = (status, code, extra) => send(status, { success: false, code }, extra);
+    const fail = (status, code, extra, details) => send(status, { success: false, code, ...details }, extra);
     res.setHeader('Connection', 'close');
     if (req.url.includes('?') || raw !== url.pathname || raw.includes('%') || raw.includes('\\')) {
       fail(400, 'gl_video_request_invalid');
@@ -451,12 +499,38 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
     if (origin !== req.headers.origin) { fail(403, 'origin_not_paired'); return true; }
     if (!enabled || closing) { fail(503, 'gl_video_unavailable'); return true; }
     const ownerHash = sha256(token);
-    const owner = { origin, ownerHash, ownerKey: `${origin}\n${ownerHash}` };
+    const owner = { origin, ownerHash, ownerKey: pairingKey(origin, token) };
     prune();
     if (raw !== PREFIX) {
       const match = ITEM.exec(raw);
       const job = match && jobs.get(match[1]);
-      if (!job || job.ownerKey !== owner.ownerKey || !job.managerId) {
+      if (match?.[2] === 'artifacts' && req.method === 'DELETE') {
+        if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) {
+          fail(400, 'gl_video_request_invalid');
+        } else if (job && (job.ownerKey !== owner.ownerKey || !job.managerId)) {
+          fail(404, 'gl_video_job_not_found');
+        } else if (job && job.status !== 'completed') {
+          fail(409, 'gl_video_artifact_not_ready');
+        } else if (storageFault || !configured) {
+          fail(503, 'gl_video_storage_unavailable');
+        } else {
+          try {
+            await storageBudget?.ready();
+            const store = await initializeStorage();
+            // Recovered artifacts outlive process-local manifests.
+            const released = job?.artifactsDeleted ? 0 : await store.removePublishedJob(sha256(owner.ownerKey), match[1]);
+            if (job) {
+              delete job.artifact;
+              job.artifactsDeleted = true;
+            }
+            send(200, { success: true, released_bytes: released, artifact_quota: quota(store, owner.ownerKey) });
+          } catch (error) {
+            if (error.code === 'NOT_FOUND') fail(404, 'gl_video_job_not_found');
+            else if (error.code === 'WORKSPACE_BUSY') fail(409, 'gl_video_artifact_busy');
+            else fail(503, 'gl_video_storage_unavailable');
+          }
+        }
+      } else if (!job || job.ownerKey !== owner.ownerKey || !job.managerId) {
         fail(404, 'gl_video_job_not_found');
       } else if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) {
         fail(400, 'gl_video_request_invalid');
@@ -524,7 +598,7 @@ function createGlVideoRoutes({ config = {}, sandbox, jobManager, security, requi
     return closePromise;
   }
 
-  return { handle, availability, initializeStorage, close };
+  return { handle, availability, capabilities, initializeStorage, close };
 }
 
 module.exports = { createGlVideoRoutes };

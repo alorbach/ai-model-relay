@@ -111,10 +111,11 @@ internal static class Program
         var renderer = new Renderer(width, height);
         renderer.UploadTextures(input, textures);
         byte[]? shader = customShader ? ReadShader(input) : null;
+        byte[]? postShader = customShader ? ReadOptionalPostShader(input) : null;
         VerifyEndOfInput(input);
 
         using Stream output = Console.OpenStandardOutput();
-        renderer.Render(bass, data, fps, shader, output);
+        renderer.Render(bass, data, fps, shader, output, postShader);
         return 0;
     }
 
@@ -186,7 +187,33 @@ internal static class Program
     {
         Span<byte> size = stackalloc byte[sizeof(uint)];
         input.ReadExactly(size);
-        uint length = BinaryPrimitives.ReadUInt32LittleEndian(size);
+        return ReadShader(input, BinaryPrimitives.ReadUInt32LittleEndian(size));
+    }
+
+    private static byte[]? ReadOptionalPostShader(Stream input)
+    {
+        Span<byte> size = stackalloc byte[sizeof(uint)];
+        int read = input.Read(size);
+        if (read == 0)
+            return null;
+
+        try
+        {
+            input.ReadExactly(size[read..]);
+            return ReadShader(input, BinaryPrimitives.ReadUInt32LittleEndian(size));
+        }
+        catch (EndOfStreamException error)
+        {
+            throw new InvalidDataException("The GLV2 post shader input is truncated.", error);
+        }
+        catch (InvalidDataException error)
+        {
+            throw new InvalidDataException($"Invalid GLV2 post shader. {error.Message}", error);
+        }
+    }
+
+    private static byte[] ReadShader(Stream input, uint length)
+    {
         if (length is 0 or > MaxShaderBytes)
             throw new InvalidDataException($"The custom GLSL must be between 1 and {MaxShaderBytes} bytes.");
 

@@ -90,12 +90,17 @@ def read_settings(source, prepare_wgl=False):
             raise WorkerError('invalid plan_version')
     if prepare_wgl:
         settings.setdefault('plan_version', 1)
-    if 'fragment_shader' in settings:
+    if 'post_fragment_shader' in settings:
+        if not prepare_wgl or settings.get('plan_version') != 2 or 'fragment_shader' not in settings:
+            raise WorkerError('post_fragment_shader requires WGL plan_version 2 and fragment_shader')
+    for key in ('fragment_shader', 'post_fragment_shader'):
+        if key not in settings:
+            continue
         if not prepare_wgl:
-            raise WorkerError('fragment_shader requires WGL preparation')
-        shader = settings['fragment_shader']
+            raise WorkerError(f'{key} requires WGL preparation')
+        shader = settings[key]
         if not isinstance(shader, str) or not shader.endswith(('.frag', '.glsl')):
-            raise WorkerError('fragment_shader must be a relative .frag or .glsl file')
+            raise WorkerError(f'{key} must be a relative .frag or .glsl file')
         archive_parts(shader)
     return settings
 
@@ -339,7 +344,9 @@ def stream_wgl_plan(path, layout, stdout, shader=None):
     append_wgl_shader(stdout, shader)
 
 
-def stream_wgl_plan_v2(path, frames, duration, stdout, shader=None):
+def stream_wgl_plan_v2(path, frames, duration, stdout, shader=None, post_shader=None):
+    if post_shader is not None and shader is None:
+        raise WorkerError('post_fragment_shader requires fragment_shader')
     size = regular_output(path)
     with path.open('rb') as source:
         header = source.read(12)
@@ -371,6 +378,7 @@ def stream_wgl_plan_v2(path, frames, duration, stdout, shader=None):
         source.seek(0)
         shutil.copyfileobj(source, stdout, BLOCK_SIZE)
     append_wgl_shader(stdout, shader)
+    append_wgl_shader(stdout, post_shader)
 
 
 def append_wgl_shader(stdout, shader):
@@ -583,6 +591,8 @@ def main(prepare_wgl=False):
     script = extract_project(archive, project, settings['entrypoint'])
     archive.unlink()
     shader = read_fragment_shader(project, settings['fragment_shader']) if 'fragment_shader' in settings else None
+    post_shader = (read_fragment_shader(project, settings['post_fragment_shader'])
+                   if 'post_fragment_shader' in settings else None)
     params = JOB / 'params.json'
     params.write_text(json.dumps(settings['params'], allow_nan=False, ensure_ascii=True), encoding='utf-8')
     params.chmod(0o444)
@@ -595,7 +605,7 @@ def main(prepare_wgl=False):
     OUTPUT.chmod(0o555)
     if prepare_wgl:
         if settings['plan_version'] == 2:
-            stream_wgl_plan_v2(output_path, layout[0], settings['duration_sec'], sys.stdout.buffer, shader)
+            stream_wgl_plan_v2(output_path, layout[0], settings['duration_sec'], sys.stdout.buffer, shader, post_shader)
         else:
             stream_wgl_plan(output_path, layout, sys.stdout.buffer, shader)
         total_ms = round((time.monotonic() - started) * 1000)

@@ -74,6 +74,24 @@ class WorkerTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaisesRegex(bootstrap.WorkerError, 'invalid plan_version'):
                 read({'plan_version': value}, True)
 
+    def test_post_shader_requires_v2_primary_and_safe_relative_path(self):
+        header = {'width': 2, 'height': 2, 'fps': 60, 'entrypoint': 'main.py', 'duration_sec': 1}
+        def read(overrides, prepare=True):
+            data = json.dumps(header | overrides).encode()
+            return bootstrap.read_settings(io.BytesIO(struct.pack('>Q', len(data)) + data), prepare)
+
+        valid = {'plan_version': 2, 'fragment_shader': 'scene.frag', 'post_fragment_shader': 'post/bloom.glsl'}
+        self.assertEqual(read(valid)['post_fragment_shader'], 'post/bloom.glsl')
+        for overrides, prepare in ((valid, False), (valid | {'plan_version': 1}, True),
+                                   ({'post_fragment_shader': 'post.frag'}, True),
+                                   ({'plan_version': 2, 'post_fragment_shader': 'post.frag'}, True)):
+            with self.subTest(overrides=overrides, prepare=prepare), self.assertRaises(bootstrap.WorkerError):
+                read(overrides, prepare)
+        for name in (None, '', ['post.frag'], '/post.frag', '../post.frag', 'post\\bloom.frag',
+                     'x/./post.frag', 'post.FRAG', 'a' * 513 + '.frag'):
+            with self.subTest(name=name), self.assertRaises(bootstrap.WorkerError):
+                read(valid | {'post_fragment_shader': name})
+
     def test_extracts_regular_project_without_trusting_archive_modes(self):
         archive = io.BytesIO()
         shader_name = 'shaders/scene.frag'
@@ -114,6 +132,42 @@ class WorkerTests(unittest.TestCase):
                     path.write_bytes(invalid)
                     with self.assertRaises(bootstrap.WorkerError):
                         bootstrap.read_fragment_shader(root, path.name)
+
+    def test_main_snapshots_both_shaders_before_project_runs(self):
+        settings = {'width': 2, 'height': 2, 'fps': 1, 'duration_sec': 1, 'timeout_sec': 10,
+                    'output_format': 'mp4', 'entrypoint': 'main.py', 'params': {}, 'plan_version': 2,
+                    'fragment_shader': 'scene.frag', 'post_fragment_shader': 'post.frag'}
+        with tempfile.TemporaryDirectory() as directory:
+            job = Path(directory) / 'job'
+            project = job / 'src'
+            output = Path(directory) / 'output'
+            output.mkdir()
+            def receive(source, archive, limit):
+                archive.write_bytes(b'archive')
+            def extract(*args):
+                project.mkdir()
+                (project / 'scene.frag').write_bytes(b'scene')
+                (project / 'post.frag').write_bytes(b'post')
+                return project / 'main.py'
+            def run(*args):
+                (project / 'scene.frag').write_bytes(b'changed scene')
+                (project / 'post.frag').write_bytes(b'changed post')
+            with mock.patch.object(bootstrap, 'JOB', job), mock.patch.object(bootstrap, 'OUTPUT', output), \
+                    mock.patch.object(bootstrap, 'assert_isolation'), \
+                    mock.patch.object(bootstrap, 'read_settings', return_value=settings), \
+                    mock.patch.object(bootstrap, 'receive_archive', side_effect=receive), \
+                    mock.patch.object(bootstrap, 'extract_project', side_effect=extract), \
+                    mock.patch.object(bootstrap, 'run_project', side_effect=run), \
+                    mock.patch.object(bootstrap, 'stream_wgl_plan_v2') as stream, \
+                    mock.patch.object(bootstrap.sys, 'stdin', mock.Mock(buffer=io.BytesIO())), \
+                    mock.patch.object(bootstrap.sys, 'stdout', mock.Mock(buffer=io.BytesIO())), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    bootstrap.main(True)
+                    self.assertEqual(stream.call_args.args[-2:], (b'scene', b'post'))
+                finally:
+                    job.chmod(0o700)
+                    output.chmod(0o700)
 
     def test_rejects_bad_zip_members(self):
         for name, mode in [('a.py', stat.S_IFLNK), ('../a.py', stat.S_IFREG),
@@ -215,6 +269,15 @@ class WorkerTests(unittest.TestCase):
                         stream = io.BytesIO()
                         bootstrap.stream_wgl_plan_v2(path, frames, duration, stream, shader)
                         self.assertEqual(stream.getvalue(), plan + struct.pack('<I', len(shader)) + shader)
+                        post = b'#version 330 core\n// post\n'
+                        stream = io.BytesIO()
+                        bootstrap.stream_wgl_plan_v2(path, frames, duration, stream, shader, post)
+                        self.assertEqual(stream.getvalue(), plan + struct.pack('<I', len(shader)) + shader
+                                         + struct.pack('<I', len(post)) + post)
+                        stream = io.BytesIO()
+                        with self.assertRaises(bootstrap.WorkerError):
+                            bootstrap.stream_wgl_plan_v2(path, frames, duration, stream, None, post)
+                        self.assertEqual(stream.getvalue(), b'')
                         path.chmod(0o644)
 
                 for offset, replacement in ((0, b'GLV1'), (4, struct.pack('<I', 32000)),

@@ -41,7 +41,7 @@ function makeV2Plan({ rate = 44100, shader, frames = 2, seconds = 1 } = {}) {
   return { bytes: Buffer.concat([rendererInput, pcm, trailer]), rendererInput: Buffer.concat([rendererInput, trailer]), pcm };
 }
 
-async function fixture(t, { rendererLogs, encoderLogs, rendererBytes = 24, hold = false, unconfirmed = false,
+async function fixture(t, { rendererLogs, encoderLogs, rendererBytes = 24, rendererPipeFailure = false, hold = false, unconfirmed = false,
   stat, statfs = async () => ({ bsize: 1n, bavail: MAX_BYTES * 3n }) } = {}) {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'relay-native-test-'));
   t.after(() => fs.rmdir(tempRoot));
@@ -78,6 +78,14 @@ async function fixture(t, { rendererLogs, encoderLogs, rendererBytes = 24, hold 
       if (!(unconfirmed && renderer)) close(null);
     };
     child.stdin.on('data', data => input.push(data));
+    if (renderer && rendererPipeFailure) child.stdin.once('data', () => {
+      child.stdin.destroy(Object.assign(new Error('renderer closed stdin'), { code: 'EPIPE' }));
+      setImmediate(() => {
+        if (call.kills.length) return;
+        for (const chunk of rendererLogs) child.stderr.write(chunk);
+        close(1);
+      });
+    });
     child.stdin.once('end', async () => {
       if (hold) { events.emit('held'); return; }
       if (renderer) {
@@ -402,6 +410,28 @@ test('short and excess RGB output can never reach the artifact stream', async t 
     assert.equal(result.termination_confirmed, true);
     assert.deepEqual(job.chunks, []);
   }
+});
+
+test('reports the Windows renderer exit status when stderr is empty', async t => {
+  const job = await fixture(t, { rendererPipeFailure: true, rendererLogs: [] });
+  const result = await job.run(job.request);
+  assert.equal(result.code, 'gl_video_render_failed');
+  assert.ok(result.log_tail.some(line => line.includes('WGL renderer: exit code 1 (0x00000001)')));
+});
+
+test('preserves bounded compiler stderr when the renderer closes stdin first', async t => {
+  const diagnostic = Buffer.from('ERROR Could not compile the project fragment shader. 0(4): syntax error in naïve');
+  const split = diagnostic.indexOf(0xc3) + 1;
+  const job = await fixture(t, { rendererPipeFailure: true, rendererLogs: [
+    'old diagnostic\n'.repeat(220), diagnostic.subarray(0, split), diagnostic.subarray(split),
+  ] });
+  const result = await job.run(job.request);
+  assert.equal(result.code, 'gl_video_render_failed');
+  assert.equal(result.termination_confirmed, true);
+  assert.equal(result.log_tail.length, 200);
+  assert.equal(result.log_tail.at(-1), diagnostic.toString());
+  assert.deepEqual(job.chunks, []);
+  assert.deepEqual(await fs.readdir(job.tempRoot), []);
 });
 
 test('cancellation kills both children and waits for close before removing files', async t => {

@@ -126,6 +126,49 @@ async function setup(t, overrides = {}) {
     counts: () => ({ pins, opens, releases }), setToken(value) { token = value; } };
 }
 
+test('GL quota counts charged bytes per pairing and release leaves idempotency intact', async t => {
+  const app = await setup(t);
+  const quota = async (site = origin) => (await app.routes.capabilities(site, 'first-pairing')).artifact_quota;
+  const initial = await quota();
+  assert.equal(initial.total.max_count, 512);
+  assert.equal(initial.bot.max_count, 128);
+  assert.equal(initial.total.max_bytes, 64 * 1024 ** 3);
+  assert.equal(initial.bot.max_bytes, 32 * 1024 ** 3);
+  const job = await app.waitForStatus((await app.submit('release')).json.job, 'completed');
+  const used = await quota();
+  assert.equal(used.bot.used_count, 1);
+  assert.equal(used.total.used_bytes, used.bot.used_bytes);
+  assert.ok(used.bot.used_bytes > output.length);
+  assert.equal((await quota(otherOrigin)).bot.used_bytes, 0);
+  const url = job.status_url + '/artifacts';
+  assert.equal((await app.request('DELETE', url, undefined, { Origin: otherOrigin })).status, 404);
+  app.setToken('rotated');
+  assert.equal((await app.request('DELETE', url)).status, 404);
+  app.setToken('first-pairing');
+  assert.equal((await app.request('DELETE', url, {})).status, 400);
+  const released = await app.request('DELETE', url);
+  assert.equal(released.status, 200);
+  assert.equal(released.json.released_bytes, used.bot.used_bytes);
+  assert.deepEqual(await quota(), initial);
+  assert.equal((await app.request('DELETE', url)).json.released_bytes, 0);
+  assert.equal((await app.request('GET', job.artifacts[0].url)).status, 404);
+  const replay = (await app.submit('release')).json.job;
+  assert.equal(replay.id, job.id);
+  assert.equal(replay.artifacts_deleted, true);
+  assert.deepEqual(replay.artifacts, []);
+});
+
+test('shared budget failure reports the actual requesting quota and required reservation', async t => {
+  const app = await setup(t);
+  app.storageBudget.getMaximum = () => 2048;
+  const failed = await app.waitForStatus((await app.submit('over')).json.job, 'failed');
+  assert.equal(failed.code, 'gl_video_artifact_quota');
+  assert.match(failed.message, /shared storage 0\/2048 bytes/);
+  assert.equal(failed.artifact_quota.bot.used_count, 0);
+  assert.ok(failed.required_bytes > 20 * 1024 ** 3);
+  assert.deepEqual(failed.log_tail, [failed.message]);
+});
+
 test('GL video requires its private storage and explicit enablement', async t => {
   const disabled = await setup(t, { enabled: false });
   assert.equal(disabled.routes.availability().enabled, false);
@@ -188,6 +231,11 @@ test('custom shaders require operator opt-in, a safe path and their own idempote
   assert.equal((await egl.submit('egl', shader)).status, 400);
   const app = await setup(t, { backend: 'wgl', allowProjectShaders: true });
   assert.equal(app.routes.availability().project_shaders, true);
+  assert.equal(app.routes.availability().post_fragment_shader, true);
+  const post = { plan_version: 2, post_fragment_shader: 'bloom.frag' };
+  assert.equal((await app.submit('no-primary', post)).status, 400);
+  assert.equal((await app.submit('no-v2', { ...shader, post_fragment_shader: 'bloom.frag' })).status, 400);
+  assert.equal((await app.submit('unsafe', { ...shader, ...post, post_fragment_shader: '../b.frag' })).status, 400);
   for (const file of ['../test.frag', 'a//file.glsl', '/x.frag', 'C:/test.frag', 'a\\b.frag', null, 'test.py']) {
     assert.equal((await app.submit('invalid', { fragment_shader: file })).status, 400);
   }
@@ -199,6 +247,10 @@ test('custom shaders require operator opt-in, a safe path and their own idempote
   assert.equal((await app.submit('custom', { fragment_shader: 'b.glsl' })).status, 409);
   assert.equal((await app.submit('custom', {})).status, 409);
   await app.waitForStatus(response.json.job, 'completed');
+  const twoPass = await app.submit('two-pass', { ...shader, ...post });
+  assert.equal(twoPass.json.job.post_processing, true);
+  assert.equal((await app.submit('two-pass', { ...shader, ...post, post_fragment_shader: 'other.frag' })).status, 409);
+  await app.waitForStatus(twoPass.json.job, 'completed');
 });
 
 test('GL video shares the GPU lane, pins once, and streams whole and ranged artifacts', async t => {
@@ -223,6 +275,7 @@ test('GL video shares the GPU lane, pins once, and streams whole and ranged arti
     assert.equal(attempts.filter(result => result.json.replayed).length, 1);
     const submitted = attempts[0].json.job;
     assert.equal(submitted.status, 'queued');
+    assert.equal((await app.request('DELETE', submitted.status_url + '/artifacts')).status, 409);
     assert.equal(submitted.id, attempts[1].json.job.id);
     assert.equal((await app.submit('render-1', { duration_sec: 2 })).status, 409);
     assert.equal((await app.request('GET', submitted.status_url, undefined, { Origin: otherOrigin })).status, 404);

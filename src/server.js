@@ -1019,7 +1019,7 @@ async function route(req, res, context) {
 		const pairedOrigin = requirePairing(req, res, bridgeSecurity);
 		if (!pairedOrigin) return;
 		if (url.search) { sendErrorJson(req, res, 400, { success: false, category: 'validation', message: 'Render capabilities accepts no query parameters.' }, pairedOrigin); return; }
-		sendJson(res, 200, { ...await context.renderCapabilities.snapshot(), blender_sandbox: context.blenderRoutes.availability(), gl_video_sandbox: context.glVideoRoutes.availability(), remotion_sandbox: context.remotionRoutes.availability(), encode_sandbox: context.encodeRoutes.availability(), asr_sandbox: context.asrRoutes.availability(), upscale_sandbox: context.upscaleRoutes.availability(), image_upscale_sandbox: context.imageUpscaleRoutes.availability() }, pairedOrigin);
+		sendJson(res, 200, { ...await context.renderCapabilities.snapshot(), blender_sandbox: context.blenderRoutes.availability(), gl_video_sandbox: await context.glVideoRoutes.capabilities(pairedOrigin, bridgeToken(req)), remotion_sandbox: context.remotionRoutes.availability(), encode_sandbox: context.encodeRoutes.availability(), asr_sandbox: context.asrRoutes.availability(), upscale_sandbox: context.upscaleRoutes.availability(), image_upscale_sandbox: context.imageUpscaleRoutes.availability() }, pairedOrigin);
 		return;
 	}
 	if (req.method === 'OPTIONS') {

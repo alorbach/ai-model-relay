@@ -93,6 +93,7 @@ async function collect(stream) { const parts = []; for await (const part of stre
     await store.releaseWorker(request(entry), worker);
     await rejects(store.openInputStream(request(entry), worker, 0), 'INVALID_CAPABILITY');
     const reader = await store.openArtifactStream(request(entry));
+    await rejects(store.removePublishedJob(owner, entry.jobId), 'WORKSPACE_BUSY');
     await rejects(store.remove(request(entry)), 'WORKSPACE_BUSY');
     await rejects(store.close(), 'WORKSPACE_BUSY');
     assert.deepEqual(await collect(reader), Buffer.from('out'));
@@ -100,7 +101,10 @@ async function collect(stream) { const parts = []; for await (const part of stre
     const recovered = await open('basic');
     assert.equal((await recovered.status(request(entry))).published, true);
     assert.deepEqual(await collect(await recovered.openArtifactStream(request(entry))), Buffer.from('out'));
-    await recovered.remove(request(entry));
+    assert.equal(recovered.quota(owner).bot.used_bytes, 8);
+    await rejects(recovered.removePublishedJob('another-owner', entry.jobId), 'NOT_FOUND');
+    assert.equal(await recovered.removePublishedJob(owner, entry.jobId), 8);
+    assert.equal(recovered.quota(owner).total.used_count, 0);
     await rejects(recovered.status(request(entry)), 'NOT_FOUND');
     await close(recovered);
 
