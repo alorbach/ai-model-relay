@@ -1,0 +1,20 @@
+native/gl-video/WglContext.cs
+  s_a693de8e77e04c::t_95e1083e56a0ae 17,21-46,112,119-123,138-141
+  s_a693de8e77e04c::t_6d2562eaa4a71a 1,4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ef1b5322ddf0361d0db4150b7fe9518d890d7ede",
+  "prompts": {},
+  "sessions": {
+    "s_a693de8e77e04c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2266b-0024-7113-8909-9c79ab9cae59",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Andre Lorbach <alorbach@adiscon.com>"
+    }
+  }
+}
